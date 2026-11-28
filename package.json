@@ -62,13 +62,13 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=18.0.0",
+    "node": ">=22.12.0",
     "dsh": ">=0.1.7-rc.2 <0.3.0-0"
   },
   "scripts": {
     "build": "node build.mjs",
     "prepack": "node build.mjs",
-    "test": "node build.mjs && node test-bundle.mjs && node test-admission.mjs && node test-daemon-security.mjs && node test-render.mjs && node test-integration.mjs && node test-launcher.mjs && node test-ux.mjs && node test-downloader.mjs && node test-security-provenance.mjs && node test-capabilities.mjs && node test-origin.mjs && node test-cors.mjs && node test-diagnostics.mjs && node test-rescue-profile.mjs && node test-host-strip.mjs && node test-self-update.mjs && node test-mod-list.mjs && node test-boot-diff.mjs && node test-watchdog.mjs && node test-isolation.mjs && node test-channels.mjs && node test-docs.mjs",
+    "test": "node build.mjs && node test-bundle.mjs && node test-admission.mjs && node test-daemon-security.mjs && node test-render.mjs && node test-integration.mjs && node test-launcher.mjs && node test-ux.mjs && node test-downloader.mjs && node test-security-provenance.mjs && node test-capabilities.mjs && node test-origin.mjs && node test-cors.mjs && node test-diagnostics.mjs && node test-rescue-profile.mjs && node test-host-strip.mjs && node test-self-update.mjs && node test-mod-list.mjs && node test-boot-diff.mjs && node test-watchdog.mjs && node test-sources.mjs && node test-isolation.mjs && node test-channels.mjs && node test-docs.mjs",
     "test:isolation": "node test-isolation.mjs",
     "test:channels": "node test-channels.mjs",
     "test:host-strip": "node test-host-strip.mjs",
@@ -76,6 +76,7 @@
     "test:mod-list": "node test-mod-list.mjs",
     "test:boot-diff": "node test-boot-diff.mjs",
     "test:watchdog": "node test-watchdog.mjs",
+    "test:sources": "node test-sources.mjs",
     "channels": "node tools/dev/channels.mjs",
     "test:admission": "node test-admission.mjs",
     "test:launcher": "node test-launcher.mjs",

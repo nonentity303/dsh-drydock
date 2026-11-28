@@ -23,6 +23,7 @@
 - **退避与上限** — 最小间隔 60 s、失败退避 30 s→60 s→120 s→300 s、每 1 小时最多 6 次；拉不起来就停手并留证据（不无限重启打爆现场）
 - **启动器卡死自愈** — 3081 端口被**本工具自己的 pid**（pid 文件对得上 + 映像是 node）占着但握手失败 → 等 15 s 再确认，仍不通就回收重拉；真正的"外人"保持"只报告、不动手"
 - **PID 陈旧自愈** — 引擎被"不写 PID 文件"的路径替换过时，心跳对端口主人做身份核对后**刷新 PID 文件**（不杀进程）；`stopEngine` 增加**收养分支**（node + `dsh … web` 命令行 + 持有本端口 三重校验），修掉 2026-11-25 记录的"重启引擎 PID 陈旧死锁"
+- **顺带修掉的既有 bug** — `readLivePid()` 原本用 `readPidInfo()` 读**引擎的 `.rescue-daemon.pid`**，把引擎 pid 当成启动器 pid（会让"卡死启动器回收"判断错对象、甚至误杀引擎）；现改为读 `.open-boot.pid` 并校验 `app` 标记
 - **可观测** — `/api/status` 新增 `watchdog`（意图 / 掉线起点 / 自动拉起次数 / 最近一次 / 下次重试 / 最近判定）与 `engineIntent`；3081 `/plugins` 每 30 s 自刷新引擎状态，自动拉起后已打开的页面会自己变绿
 
 ### Changed · 变更
@@ -42,6 +43,15 @@
 - 自更新（`bin/drydock-update.mjs`，npm SRI 校验 → 暂存 → 现在/稍后 → detached worker，失败回滚）；
 - 3080/3081 mod 列表一致性（两页共用 `classifyBundle` / `classifyProfileBundles`）；
 - 启动配置差异感知（`lib/boot-snapshot.mjs`，只告警不拦启动）。
+
+### Fixed · 修复
+
+- **3080 RPC 二次确认**（审查 S3） — `setSources` 保存非内置**权威**源时必须由 UI 弹确认框并以 `{confirm:true}` 提交，host 侧缺 confirm 直接拒绝并给出摘要；普通源增删不受影响。客户端中英文档已加确认文案
+- **codeload 固定 commit SHA**（审查 S4） — GitHub 源码归档兜底不再用可移动的 `refs/tags/v<ver>`：先经 GitHub API 把 tag 解析成 commit SHA 再取 `/tar.gz/<sha>`（annotated tag 会解引用）；API 不可用时才回退 tag 并在 note 里明说。缓存 10 分钟，只缓存成功结果
+- **源级 semaphore**（审查 P2） — 每个源按 type+URL 限并发：GitHub 源 **2**、其它源 **8**；165 包 × 每包并行打所有源不再把未认证 GitHub API（60 次/小时）打爆
+- **批量 pnpm 合并**（审查 P2） — 同一 registry 源的多个待更新包合并成**一次** `pnpm add a@v1 b@v2 …`；失败自动按包拆分重试，逐包结果与失败原因不丢
+- **engines 收紧**（审查 P1） — `engines.node` 提到 `>=22.12.0`；`build.mjs`（`npm test` / `prepack` / CI 都会跑）加版本门禁，低于声明下限直接拒绝构建/打包
+- **发布链收敛**（审查 S5） — 正式版本只走 CI OIDC + `--provenance`；`publish-webauth.mjs` 要求 `DRYDOCK_ALLOW_UNATTESTED=1` 才运行；`publish-npm.mjs --apply` 发布后核验 npm attestation，缺失即失败（应急放行需同上环境变量）。见 `docs/RELEASING.md` §11.6
 
 > 完整发布说明：[`docs/releases/1.1.0.md`](docs/releases/1.1.0.md)
 

@@ -43,6 +43,8 @@ const HOST_ALLOWED_LOCAL = new Set([
 	"./downloader.js",
 	// 桌面支持合并后唯一允许新增的 host 侧依赖：纯函数目录/分区计算，无 I/O、无进程、无探测。
 	"./bundles-official.mjs",
+	// 1.1.0：源级 semaphore / codeload SHA 拼接 / 批量更新分组 —— 纯函数，无 I/O、无网络、无进程。
+	"./sources.mjs",
 ]);
 
 /** 桌面专用（或进程专用）模块：绝不允许进入网页宿主运行时。 */

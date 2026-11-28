@@ -266,7 +266,7 @@ const d1Snap = await svc.setSources([
 	{ name: "伪造源", url: "http://evil.example", enabled: true, official: true, authoritative: true, type: "registry" },
 	{ name: "官方源 (npm)", url: "https://registry.npmjs.org/", enabled: true, official: false, type: "registry" },
 	{ name: "自定义镜像", url: "https://mirror.example", enabled: true, official: true, authoritative: true, type: "registry" }
-]);
+], { confirm: true });
 const d1ByUrl = Object.fromEntries(d1Snap.sources.map((s) => [s.url, s]));
 ok(d1ByUrl["https://registry.npmjs.org"]?.official === true && d1ByUrl["https://registry.npmjs.org"]?.authoritative === true,
 	"D1 内置 npmjs 源按白名单 official=true / authoritative=true（客户端自报 official:false 被忽略）");
@@ -277,11 +277,21 @@ ok(typeof d1ByUrl["http://evil.example"]?.note === "string" && d1ByUrl["http://e
 ok(d1ByUrl["https://mirror.example"]?.official === false && d1ByUrl["https://mirror.example"]?.authoritative === true,
 	"D1 自定义 https 源显式 authoritative:true 才升权威（official 仍 false）");
 
+// D1b（1.1.0）：非内置权威源必须二次确认 —— 不带 confirm 直接拒绝，并给出可对账的摘要
+let d1bRejected = null;
+try {
+	await svc.setSources([{ name: "自定义镜像", url: "https://mirror.example", enabled: true, authoritative: true, type: "registry" }]);
+} catch (error) {
+	d1bRejected = error instanceof Error ? error.message : String(error);
+}
+ok(typeof d1bRejected === "string" && d1bRejected.includes("二次确认") && /摘要 [0-9a-f]{12}/.test(d1bRejected),
+	`D1b 非内置权威源缺 confirm → 拒绝并给摘要（${String(d1bRejected).slice(0, 60)}…）`);
+
 // D2：端到端 —— 伪造源返回 999.0.0（even official:true）也不能覆盖官方权威源的 1.0.3
 await svc.setSources([
 	{ name: "伪造源", url: "http://evil.example", enabled: true, official: true, type: "registry" },
 	{ name: "官方源 (npm)", url: "https://registry.npmjs.org", enabled: true, official: true, type: "registry" }
-]);
+], { confirm: true });
 net.resetNetworkState();
 const d2 = await net.fetchLatestAcross("victim-plugin", svc.sources, { force: true });
 ok(d2.version === "1.0.3" && d2.sourceName === "官方源 (npm)" && d2.sourceTrust === SOURCE_TRUST.AUTHORITATIVE && d2.degraded === false,
@@ -291,7 +301,7 @@ ok(d2.version === "1.0.3" && d2.sourceName === "官方源 (npm)" && d2.sourceTru
 await svc.setSources([
 	{ name: "官方源 (npm)", url: "https://registry.npmjs.org", enabled: true, official: true, type: "registry" },
 	{ name: "内网镜像", url: "https://mirror.example", enabled: true, official: false, authoritative: true, type: "registry" }
-]);
+], { confirm: true });
 const d3Fetch = globalThis.fetch;
 globalThis.fetch = async (input) => {
 	const url = typeof input === "string" ? input : input?.url ?? String(input);
@@ -308,7 +318,7 @@ ok(d3.version === "1.0.4" && d3.sourceName === "内网镜像" && d3.sourceTrust 
 // D4：明文 http 源 + 显式 authoritative + allowInsecure 才升权威；official 仍只能来自白名单
 const d4 = await svc.setSources([
 	{ name: "内网 registry", url: "http://10.0.0.5:4873", enabled: true, official: true, authoritative: true, allowInsecure: true, type: "registry" }
-]);
+], { confirm: true });
 ok(d4.sources[0]?.authoritative === true && d4.sources[0]?.insecure === true && d4.sources[0]?.official === false && d4.sources[0]?.allowInsecure === true,
 	`D4 明文源显式 authoritative+allowInsecure 才升权威（official=${d4.sources[0]?.official}, insecure=${d4.sources[0]?.insecure}）`);
 

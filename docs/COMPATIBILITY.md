@@ -5,7 +5,7 @@
 ## 一、环境要求
 
 - **平台**：Windows 10/11 · macOS · Linux（`/rescue` 与三个 bin 工具全平台可用；**开机自启管理目前为 Windows**，macOS / Linux 请用 `--supervise` 配合 systemd / launchd）。
-- **Node.js**：`engines.node` 声明 **`>=18.0.0`**（本版**未收紧**，收紧排在 1.1.x）。但 Node 18 已 EOL、pnpm 11 也不再支持 18/20/21，**实际请在 Node 22 LTS 或更新上运行**。
+- **Node.js**：`engines.node` 声明 **`>=22.12.0`**（1.1.0 起收紧；`build.mjs` 在 `npm test` / `prepack` 里做同口径门禁，低于下限直接拒绝构建/打包）。Node 18 已 EOL、pnpm 11 也不再支持 18/20/21；DSH 本体要求 Node ≥24.9，**实际请用 Node 24.x**。
 - **DeepSeek Harness**：`dsh`（全局安装或 npx），引擎版本要求见下方矩阵。
 - **pnpm**：`dsh plugin` 与更新功能依赖 pnpm（`dsh plugin add` 底层即 pnpm）。
 - **本地回环端口**（均只监听 `127.0.0.1`）：

@@ -437,11 +437,17 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		});
 	};
 
-	const saveSources = (sources) => run("sources", () => setSources(sources)).then((snapshot) => {
-		if (snapshot) setFeedback({ severity: "success", message: t("sourcesSaved") });
-		// host 保存后已在后台并行重检所有源；延迟 400ms 让"已保存"反馈先渲染，再刷新列表
-		setTimeout(() => refreshAll(), 400);
-	});
+	const saveSources = (sources) => {
+		// 1.0.2 审查 S3：非内置权威源会决定版本裁决与安装来源，保存前必须人确认一次；
+		// 确认结果以 { confirm: true } 交给 host 复核（host 侧缺 confirm 会直接拒绝）。
+		const risky = Array.isArray(sources) && sources.some((s) => s && s.authoritative === true && s.official !== true);
+		if (risky && !window.confirm(t("sourcesAuthoritativeConfirm"))) return;
+		return run("sources", () => setSources(sources, risky ? { confirm: true } : null)).then((snapshot) => {
+			if (snapshot) setFeedback({ severity: "success", message: t("sourcesSaved") });
+			// host 保存后已在后台并行重检所有源；延迟 400ms 让"已保存"反馈先渲染，再刷新列表
+			setTimeout(() => refreshAll(), 400);
+		});
+	};
 
 	const toggleSection = (key) => {
 		setOpen((current) => {
@@ -2482,9 +2488,11 @@ function PluginManagerProPage(props) {
 		</div>
 	);
 	const saveSources = async (sources) => {
+		const risky = Array.isArray(sources) && sources.some((s) => s && s.authoritative === true && s.official !== true);
+		if (risky && !window.confirm(t("sourcesAuthoritativeConfirm"))) return;
 		setBusy("sources");
 		try {
-			const next = await props.setSources(sources);
+			const next = await props.setSources(sources, risky ? { confirm: true } : null);
 			setSnapshot(next);
 		} finally {
 			setBusy(null);
@@ -2673,6 +2681,7 @@ const zh = {
 	sourcesTitle: "更新源配置",
 	sourcesHint: "版本检查与更新从启用的源获取；官方 npm 源、npmmirror 与 GitHub 官方仓库已预填。自定义源默认只作兜底（degraded），不与官方源混比版本；要让它参与权威裁决需显式勾选「权威」。http:// 源默认标注「明文·仅兜底」，升权威还须同时勾选「允许明文」。GitHub 源适用于仓库根 package.json 的 name 匹配包名、并以 GitHub Releases 发版的插件。",
 	sourcesSaved: "更新源已保存，正在重新检查版本…",
+	sourcesAuthoritativeConfirm: "将把非内置源升为「权威」：版本裁决与安装来源都以它为准。确认只对可信的内网/离线镜像开启？",
 	resetSources: "恢复默认源",
 	authoritative: "权威",
 	authoritativeHint: "把该源升为权威层：版本裁决与安装以它为准（官方源不可用时仍可用）。只对可信的内网镜像/离线源开启。",
@@ -2929,6 +2938,7 @@ const en = {
 	sourcesTitle: "Update sources",
 	sourcesHint: "Version checks and updates use the enabled sources; the official npm source, npmmirror and the GitHub official repo are pre-filled. A custom source only acts as a fallback (degraded) by default — it does not compete with the official source unless you explicitly mark it authoritative. http:// sources are labelled plaintext·fallback-only; making one authoritative also requires the explicit allow-plaintext confirmation. A GitHub source applies to packages whose repo-root package.json name matches and which release via GitHub Releases.",
 	sourcesSaved: "Sources saved; re-checking versions…",
+	sourcesAuthoritativeConfirm: "This will promote a non-built-in source to authoritative: version resolution and installs will follow it. Enable only for a trusted internal mirror / offline registry?",
 	resetSources: "Reset to defaults",
 	authoritative: "authoritative",
 	authoritativeHint: "Trust this source as authoritative: version resolution and installs use it (still usable when the official source is unreachable). Enable only for a trusted internal mirror / offline registry.",
@@ -3117,7 +3127,7 @@ async function apply(ctx) {
 			refresh: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.refresh(), "检查更新", 120000)),
 			setEnabled: async (entryId, enabled) => unwrap(await withTimeout(scope.remote.pluginManagerPro.setEnabled(entryId, enabled), "切换插件状态")),
 			update: async (packageNames) => unwrap(await withTimeout(scope.remote.pluginManagerPro.update(packageNames), "更新插件")),
-			setSources: async (sources) => unwrap(await withTimeout(scope.remote.pluginManagerPro.setSources(sources), "保存更新源")),
+			setSources: async (sources, options) => unwrap(await withTimeout(scope.remote.pluginManagerPro.setSources(sources, options ?? null), "保存更新源")),
 			resetToggles: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.resetToggles(), "重置开关")),
 			diagnose: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.diagnose(), "诊断")),
 			quarantine: async (entryIds) => unwrap(await withTimeout(scope.remote.pluginManagerPro.quarantine(entryIds), "隔离插件")),

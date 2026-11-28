@@ -576,3 +576,13 @@ CI 路径不变：`git tag v<version>` + push → `release.yml` 自己派生 dis
 - 分支只表达轨道，**不要在分支名里写版本号**：`track/desktop`、`track/community`、`release/<线>`；发布前另开 `release/<版本>` 或直接在当前线打 tag。
 - Issue / PR 模板见 `.github/ISSUE_TEMPLATE/` 与 `.github/pull_request_template.md`；流程规范见 `.github/CONTRIBUTING.md`。
   兼容性问题请用 **宿主兼容性报告** 模板（它把 `dsh-drydock-doctor --json` 的输出列为必填 —— 让 issue 自带可复现证据）。
+
+### 11.6 发布链收敛（1.1.0，审查 S5）：正式版本只走 CI OIDC
+
+- **唯一正式通道**：`release.yml` 的 `npm publish --provenance`（OIDC / Trusted Publishing），registry 上会留 npm attestation。
+- **手工 `_authToken` / webauth 是应急例外**，不是第二条轨道：
+  - `tools/dev/publish-webauth.mjs` 启动即要求 `DRYDOCK_ALLOW_UNATTESTED=1`，否则 exit 2；
+  - `tools/dev/publish-npm.mjs --apply` 发布后会核验 registry 的 `/-/npm/v1/attestations/<pkg>@<ver>`：
+    不存在 → 报错退出（1），除非同样设置了 `DRYDOCK_ALLOW_UNATTESTED=1`；
+    网络核验不了 → 只警告，不据此判失败（避免把可用发布误判成失败）。
+- 应急发布后必须在 `docs/releases/<version>.md` 写明「本次无 attestation，原因：…」；下次正式版自动恢复由 CI 发布。

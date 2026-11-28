@@ -140,6 +140,39 @@ console.log(`   dist-tags.latest：${latest}`);
 const tarballUrl = `https://registry.npmjs.org/${pkg.name}/-/${pkg.name}-${VERSION}.tgz`;
 console.log(`   tarball：${tarballUrl}`);
 
+// ── 3.5) provenance / attestation 收敛检查（1.1.0，审查 S5）──────────────
+// 只有 CI OIDC（release.yml 的 `npm publish --provenance`）才会在 registry 上留下 attestation；
+// 手工 `_authToken` / webauth 发布永远没有。正式版本必须走 CI；应急发布要显式设置
+// DRYDOCK_ALLOW_UNATTESTED=1 并在发布记录里写明原因。
+{
+	const url = `https://registry.npmjs.org/-/npm/v1/attestations/${pkg.name}@${VERSION}`;
+	let attested = null; // null = 无法核验（网络问题），不据此判失败
+	try {
+		const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+		if (response.ok) {
+			const body = await response.json();
+			attested = Array.isArray(body?.attestations) && body.attestations.length > 0;
+		} else if (response.status === 404) {
+			attested = false;
+		}
+	} catch {
+		attested = null;
+	}
+	if (attested === true) {
+		console.log("   attestation：✅ 存在（CI OIDC / --provenance 发布）");
+	} else if (attested === false) {
+		console.error("   attestation：❌ 不存在（这次是手工发布，registry 上没有 provenance）");
+		if (process.env.DRYDOCK_ALLOW_UNATTESTED !== "1") {
+			console.error("\n✘ 发布链未收敛：正式版本应走 CI（release.yml，OIDC + --provenance），不要把没有 attestation 的包留在 latest。");
+			console.error("  应急确认：设置 DRYDOCK_ALLOW_UNATTESTED=1 后重跑，并在发布记录里写明原因。");
+			process.exit(1);
+		}
+		console.error("  已按 DRYDOCK_ALLOW_UNATTESTED=1 放行（应急发布，请写入发布记录）。");
+	} else {
+		console.warn("   attestation：⚠ 无法核验（网络/registry 暂不可达）——不据此判失败，请稍后手动确认。");
+	}
+}
+
 console.log(`
 ✅ 已发布 ${pkg.name}@${VERSION}
 

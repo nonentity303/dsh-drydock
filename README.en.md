@@ -72,7 +72,7 @@ dsh web                                                   # restart to apply
 ## Requirements
 
 - Windows 10/11 · macOS · Linux (rescue toolchain and all three bins are cross-platform; **autostart management is Windows-only**).
-- Node.js: `engines.node` declares `>=18.0.0` (not tightened in this release), but Node 18 is EOL and pnpm 11 no longer supports 18/20/21 — **run Node 22 LTS or newer**.
+- Node.js: `engines.node` declares `>=22.12.0` (tightened in 1.1.0, enforced in build/pack); Node 18 is EOL and pnpm 11 no longer supports 18/20/21 — **run Node 24.x** (same as DSH itself).
 - DSH `dsh` ≥ `0.1.7-rc.2` (`<0.3.0-0`) and `pnpm` (`dsh plugin` and updates depend on it).
 - Loopback ports `3080` (engine) · `3081` (launcher) · `3082` (backup rescue) · `4081` (supervisor lock = 3081+1000), all bound to `127.0.0.1`.
 

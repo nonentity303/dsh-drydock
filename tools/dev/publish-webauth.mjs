@@ -44,6 +44,14 @@ if (TAG === "" || !/^(latest|next|beta|rc|[a-z][a-z0-9._-]*)$/i.test(TAG)) {
 }
 
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+// 1.1.0（审查 S5 / P1「发布链收敛」）：正式版本只走 CI OIDC + `--provenance` 一条路。
+// 本脚本是**应急例外**（token 没有 2FA 绕过能力时才会用到），必须显式承认"这次没有 attestation"。
+if (process.env.DRYDOCK_ALLOW_UNATTESTED !== "1") {
+	console.error("✘ 拒绝执行 publish-webauth：这是「没有 provenance/attestation」的应急发布通道。");
+	console.error("  正式版本请走 CI：release.yml 用 OIDC + `npm publish --provenance`（无需任何长期 token）。");
+	console.error("  确需应急：设置环境变量 DRYDOCK_ALLOW_UNATTESTED=1 后重跑，并在发布记录里写明原因。");
+	process.exit(2);
+}
 const REG = "https://registry.npmjs.org";
 const UA = `npm/11.19.0 node/${process.versions.node} win32 x64`;
 

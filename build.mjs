@@ -1,6 +1,27 @@
 import { build } from "esbuild";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+
+// 1.1.0（审查 P1「engines 收紧」）：构建/发布前先做 Node 版本门禁。
+// 为什么放在 build.mjs：`npm test` 与 `prepack` 都会先跑它 → CI（release.yml 跑 npm test）与
+// 本机打包都受同一道闸约束；比只写 engines 字段（npm 默认只警告不拦）更硬。
+{
+	const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+	const floor = String(pkg.engines?.node ?? "");
+	const match = /(\d+)(?:\.(\d+))?/.exec(floor.replace(/^[^0-9]*/, ""));
+	if (match !== null) {
+		const needMajor = Number.parseInt(match[1], 10);
+		const needMinor = Number.parseInt(match[2] ?? "0", 10);
+		const [curMajor, curMinor] = process.versions.node.split(".").map((part) => Number.parseInt(part, 10));
+		const tooOld = curMajor < needMajor || (curMajor === needMajor && curMinor < needMinor);
+		if (tooOld) {
+			console.error(`✘ Node ${process.versions.node} 低于 engines.node（${pkg.engines.node}）——拒绝构建/打包。`);
+			console.error("  drydock 要读写 cordis.patch.yml、拉起引擎、下载安装包；pnpm 11 也不支持 Node 18/20/21。");
+			console.error("  请升级 Node（建议 24.x）后重试。");
+			process.exit(1);
+		}
+	}
+}
 
 mkdirSync("lib", { recursive: true });
 
