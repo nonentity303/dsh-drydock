@@ -12,6 +12,39 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.1.0] - 2026-11-28
+
+> 发布日期：待发布（本地测试 → 3080 真机验收 → 发布，顺序见 `docs/RELEASING.md`） 通道：latest（`npm dist-tag latest`）；`desktop` 通道继续保留 `1.1.0-desktop.3`，不会因本版被顶掉。 相对 `1.0.4` 的增量 = 1.1.0-desktop.3 的全部内容（桌面版支持 / 首启剥离 / 自更新 / 3080–3081 列表一致性 / 启动配置差异感知） ＋ 2026-11-28 的引擎掉线调查与"外灾"看门狗（本版新增）。
+
+### Added · 新增
+
+- **自动拉起引擎** — 每轮巡检（默认 60 s）查 `engineHealth(3080)`；**连续 2 次**不健康才动手（单次抖动/引擎启动窗口不误判），用与「重启引擎」同一条 `startEngineWithQuarantine` 直达启动（不弹窗、不走 `dsh-boot`）
+- **不跟用户对着干** — `<profile>/.drydock/engine-intent.json` 记录意图：用户点「停止引擎」→ `stop`，看门狗闭嘴；「重启」→ 让路 2 分钟；启动成功 → `start`
+- **退避与上限** — 最小间隔 60 s、失败退避 30 s→60 s→120 s→300 s、每 1 小时最多 6 次；拉不起来就停手并留证据（不无限重启打爆现场）
+- **启动器卡死自愈** — 3081 端口被**本工具自己的 pid**（pid 文件对得上 + 映像是 node）占着但握手失败 → 等 15 s 再确认，仍不通就回收重拉；真正的"外人"保持"只报告、不动手"
+- **PID 陈旧自愈** — 引擎被"不写 PID 文件"的路径替换过时，心跳对端口主人做身份核对后**刷新 PID 文件**（不杀进程）；`stopEngine` 增加**收养分支**（node + `dsh … web` 命令行 + 持有本端口 三重校验），修掉 2026-11-25 记录的"重启引擎 PID 陈旧死锁"
+- **可观测** — `/api/status` 新增 `watchdog`（意图 / 掉线起点 / 自动拉起次数 / 最近一次 / 下次重试 / 最近判定）与 `engineIntent`；3081 `/plugins` 每 30 s 自刷新引擎状态，自动拉起后已打开的页面会自己变绿
+
+### Changed · 变更
+
+- **不是 dsh 的空闲自杀。** 在 dsh `0.2.2-rc.5` 的全部 `@deepseek-ai/*` 包里搜 `autoExit / idleShutdown / exitWhenIdle / noClient / 空闲退出`：**0 命中**；`exitOnStdinEnd` 只用于 acp-app / sdk-app 两类 stdio 应用，`dsh-web-app` 不挂；引擎连续运行 11 小时以上（supervisor 心跳可证）也不会自己退出。
+- **不是 Windows 休眠。** `powercfg /a` 显示本机只有 S0 低电量待机（Modern Standby），S3/休眠不可用；活动电源方案的**交流电空闲睡眠 = 0（永不）**；11-27 12:26 ~ 11-28 00:40 与 11-28 10:23 至今，系统事件日志里**没有任何** `Kernel-Power 42/506/507`（睡眠 / 连接待机进出）记录。
+- **真实故障是两类（见 `open-boot-supervisor.log`）**：
+- **引擎单独掉线**：11-27 16:32–18:32 心跳连续报 `引擎 3080 未就绪`，3081 一直是好的 —— 但**没有任何东西去拉起引擎**；
+- **引擎掉线 + 启动器自己卡死**：11-28 11:13–13:06，3081 端口仍被本工具自己的 pid 14820 占着，但 HTTP 身份握手失败；守护把它判成 "foreign" 后**永远不再动它**。用户 13:06 回来手动点「重启引擎」， 13:07:50 由 open-boot 直达拉起（`<profile>/.rescue-daemon.pid` 的 `startedAt` / `launcherPid` 可证）。
+- **为什么"启动"不行、"重启"才行**：`/api/boot` 的可见窗口路径（`dsh-boot` 窗口）45 s 内没等到健康就直接报失败，**不回退**到「重启引擎」用的直达启动；两条路径能力不对等。
+- 首启环境探测 + 非本环境模块自动剥离（`lib/envprobe.mjs` / `lib/host-profile.mjs`）；
+- 能力门控（`lib/capabilities.mjs`，中文理由，UI 按表渲染）；
+- 离线只读诊断（`dsh-drydock-doctor`，`--json` / `--include-logs` / `--out`）；
+- 官方目录三分区（`lib/bundles-official.mjs`，读官方 `PROTECTED_PLUGINS` / `HIDDEN_BUNDLES`）；
+- 官方恢复后自愈（`dsh-drydock-boot --heal-recovery`，默认 dry-run，真写要双确认）；
+- 官方通道重建救援 profile（`--rescue-profile`，桌面形态拒绝执行）；
+- 自更新（`bin/drydock-update.mjs`，npm SRI 校验 → 暂存 → 现在/稍后 → detached worker，失败回滚）；
+- 3080/3081 mod 列表一致性（两页共用 `classifyBundle` / `classifyProfileBundles`）；
+- 启动配置差异感知（`lib/boot-snapshot.mjs`，只告警不拦启动）。
+
+> 完整发布说明：[`docs/releases/1.1.0.md`](docs/releases/1.1.0.md)
+
 ## [1.0.4] - 2026-11-27
 
 > 一句话：把"雷霆大 README"拆成第一屏就能看懂（特色 + 安装 + 升级自查）的入口页，细节移进 `docs/`；同时给 0.9.1 之前的旧包旧版加强弃用提示，并把 1.0.3 攻击测试发现的两处安全残留收口。

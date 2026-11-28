@@ -81,9 +81,14 @@ import { entryUrlOf, launcherPortFromEnv, lockPortOf, rescuePortFromEnv } from "
 import {
 	ENGINE_PORT, LAUNCHER_APP, bootWindowPlan, chdirStable, corsPreflightResponse, corsResponseHeaders, createSingleFlight, detectAvailableTerminals, engineHealth,
 	guardWriteRequest, isAlive, killTreeForce, launchViaCandidates, launcherHealth, looksLikeProfileDir, newApiToken, portOwner,
-	portOwnerProbe, probe, processImage, processImageProbe, readPidInfo, resolveEngineCwd, startEngineWithQuarantine, stopEngine,
+	portOwnerProbe, probe, processImage, processImageProbe, readPidInfo, refreshEnginePid, resolveEngineCwd, startEngineWithQuarantine, stopEngine,
 	validateCliValue, validateIntegerValue, validatePortValue, waitForEngine, writeOriginPolicyFromEnv
 } from "../lib/enginectl.mjs";
+// 1.1.0（2026-11-28）：引擎"外灾"看门狗（纯函数；判定与状态收敛都可在假时钟下单测）。
+import {
+	WATCHDOG_DEFAULTS, applyHealthCheck, applyStartAttempt, decideWatchdogAction,
+	emptyWatchdogState, isOwnLauncherOwner, normalizeWatchdogState, watchdogStatus
+} from "../lib/watchdog.mjs";
 // 1.1.0：官方 bundle 目录（三分区）+ 核心组件判定，与 3080 管理台同源（不再两页各算一套）。
 import { DRYDOCK_LOCKED_CORE_PACKAGES, FALLBACK_HIDDEN_BUNDLES, bundleNameOf, classifyBundle, isEngineProvidedBundle, officialCatalog } from "../lib/bundles-official.mjs";
 // 1.1.0：启动配置快照 + 启动前差异告警（对齐 docs/review/DESIGN_1.0.5_启动配置差异感知.md）
@@ -124,6 +129,89 @@ const RESCUE_DAEMON_PORT = rescuePortFromEnv();
 function readVersion() {
 	try { return JSON.parse(readFileSync(join(dirname(SELF), "..", "package.json"), "utf8")).version || null; }
 	catch { return null; }
+}
+
+// ── 引擎意图 / 看门狗状态（2026-11-28）────────────────────────────────────────
+// 为什么放 profile 下：3081 / 3082 / 看门狗 / 管理台可能在不同进程里动作，
+// 需要一份跨进程可见的"用户意图"（start / stop / restart）与"看门狗战绩"。
+// 写入一律原子（tmp → rename），坏 JSON 一律当"没有状态"处理，绝不让读状态失败拖垮启动。
+const DRYDOCK_STATE_DIR = ".drydock";
+const ENGINE_INTENT_FILE = "engine-intent.json";
+const WATCHDOG_STATE_FILE = "watchdog.json";
+
+function statePathOf(args, file) {
+	return join(args.profile, DRYDOCK_STATE_DIR, file);
+}
+
+function writeJsonAtomic(file, value) {
+	try {
+		mkdirSync(dirname(file), { recursive: true });
+		const tmp = `${file}.tmp-${process.pid}`;
+		writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
+		renameSync(tmp, file);
+		return true;
+	} catch { return false; }
+}
+
+/** 读"引擎意图"：{action:"start"|"stop"|"restart", at, source}。坏数据/缺失 → null。 */
+function readEngineIntent(args) {
+	const raw = readJsonFile(statePathOf(args, ENGINE_INTENT_FILE));
+	if (raw === null || typeof raw !== "object" || typeof raw.action !== "string") return null;
+	return { action: raw.action, at: typeof raw.at === "string" ? raw.at : null, source: typeof raw.source === "string" ? raw.source : null };
+}
+
+/** 写"引擎意图"。只记事实，不做判定（判定在 lib/watchdog.mjs）。 */
+function writeEngineIntent(args, action, extra = {}) {
+	return writeJsonAtomic(statePathOf(args, ENGINE_INTENT_FILE), {
+		action, at: new Date().toISOString(), source: extra.source ?? null, ...extra
+	});
+}
+
+function readWatchdogState(args) {
+	const raw = readJsonFile(statePathOf(args, WATCHDOG_STATE_FILE));
+	return normalizeWatchdogState(raw ?? emptyWatchdogState());
+}
+
+function writeWatchdogState(args, state) {
+	return writeJsonAtomic(statePathOf(args, WATCHDOG_STATE_FILE), state);
+}
+
+/**
+ * 看门狗动作：引擎不健康时按 `decideWatchdogAction` 的判定决定是否直达拉起。
+ * 直达 = `startEngineWithQuarantine`（与「重启引擎」同一条路，不弹窗、不走 dsh-boot 窗口）——
+ * 这正是 2026-11-28 事故里唯一验证过能成功的路径。
+ * @returns {Promise<{ok:boolean, skipped:boolean, decision:object, start?:object}>}
+ */
+async function runWatchdogStart(args) {
+	const state = readWatchdogState(args);
+	const intent = readEngineIntent(args);
+	const decision = decideWatchdogAction({ now: Date.now(), engineOk: false, state, intent });
+	if (decision.action !== "start") {
+		// 只记"值得记"的：观察中/让路/限流；避免每分钟刷日志
+		if (decision.action === "rate-limited" || (decision.action === "wait" && decision.retryAt !== null)) {
+			supLog(args, `【看门狗】暂不拉起：${decision.reason}`);
+		}
+		return { ok: false, skipped: true, decision };
+	}
+	supLog(args, `【看门狗】${decision.reason}；直达启动（不弹窗、不走 dsh-boot）…`);
+	let start = null;
+	try {
+		start = await startEngineWithQuarantine({ profileDir: args.profile, dshCmd: args.dsh, waitMs: args.waitMs, cwd: args.cwd });
+	} catch (error) {
+		start = { ok: false, message: error instanceof Error ? error.message : String(error) };
+	}
+	const next = applyStartAttempt(readWatchdogState(args), {
+		now: Date.now(), ok: start.ok === true, error: start.ok ? null : start.message, trigger: "watchdog"
+	});
+	writeWatchdogState(args, next);
+	if (start.ok) {
+		writeEngineIntent(args, "start", { source: "watchdog" });
+		recordStartedSnapshot(args, { ok: true });
+		supLog(args, `【看门狗】引擎已自动拉起（pid ${start.pid ?? "?"}）。`);
+	} else {
+		supLog(args, `【看门狗】自动拉起失败：${String(start.message ?? "").slice(0, 300)}`);
+	}
+	return { ok: start.ok === true, skipped: false, decision, start };
 }
 
 /**
@@ -669,6 +757,7 @@ async function boot(args, onLog = () => {}) {
 	// 引擎健康 = HTTP 握手 + 身份指纹（审计③ L4）：裸 TCP 可连不算"引擎就绪"
 	const health = await engineHealth(ENGINE_PORT);
 	if (health.ok) {
+		writeEngineIntent(args, "start", { source: "boot" });
 		return { ok: true, alreadyRunning: true, healthy: true, entryUrl: await latestTokenUrlWithRetry(), message: `引擎已在 ${ENGINE_PORT} 运行（HTTP 握手正常），直接打开主界面。` };
 	}
 	if (await probe(ENGINE_PORT)) {
@@ -720,6 +809,7 @@ async function boot(args, onLog = () => {}) {
 		// 1.1.0（DESIGN_1.0.5 A/D）：拉起前先跟"上次成功启动"比对一次配置，有差异只告警、不拦启动。
 		recordPreStartDiff(args);
 		const start = await startEngineWithQuarantine({ profileDir: args.profile, dshCmd: args.dsh, isolateFailedEntries, waitMs: args.waitMs, cwd: args.cwd });
+		if (start.ok) writeEngineIntent(args, "start", { source: "boot-silent" });
 		// 起来之后才写快照：只有真正成功的启动才是下次 diff 的地面真值。
 		recordStartedSnapshot(args, { ok: start.ok });
 		return {
@@ -733,12 +823,31 @@ async function boot(args, onLog = () => {}) {
 
 	// 窗口模式：等窗口里的启动序列把引擎拉起来（同样用 HTTP 健康判定）
 	const up = await waitForEngine(ENGINE_PORT, args.waitMs, 300, engineHealth);
-	recordStartedSnapshot(args, { ok: up });
+	if (up) {
+		writeEngineIntent(args, "start", { source: "boot-window" });
+		recordStartedSnapshot(args, { ok: true });
+		return {
+			ok: true, alreadyRunning: false, verifyOk: verify.ok, issues: verify.issues, fixed,
+			window: windowInfo, quarantined: [], logPath: engineLogPathOf(args),
+			entryUrl: up ? await latestTokenUrlWithRetry() : null,
+			message: `引擎已启动并就绪（${ENGINE_PORT}）。`
+		};
+	}
+	// 2026-11-28：窗口路径失败**不再直接判死**——回退到「重启引擎」用的直达启动（同一条 startEngine 路径）。
+	// 用户体感：以前"启动"不行、必须点"重启"；现在两条路能力对齐。
+	onLog(`窗口路径 ${Math.round(args.waitMs / 1000)}s 内未就绪，回退直达启动（与「重启引擎」同路径）…`);
+	recordPreStartDiff(args);
+	const fallback = await startEngineWithQuarantine({ profileDir: args.profile, dshCmd: args.dsh, isolateFailedEntries, waitMs: args.waitMs, cwd: args.cwd });
+	recordStartedSnapshot(args, { ok: fallback.ok });
+	if (fallback.ok) writeEngineIntent(args, "start", { source: "boot-fallback" });
 	return {
-		ok: up, alreadyRunning: false, verifyOk: verify.ok, issues: verify.issues, fixed,
-		window: windowInfo, quarantined: [], logPath: engineLogPathOf(args),
-		entryUrl: up ? await latestTokenUrlWithRetry() : null,
-		message: up ? `引擎已启动并就绪（${ENGINE_PORT}）。` : `引擎启动超时（${Math.round(args.waitMs / 1000)}s），请看启动窗口/日志：${engineLogPathOf(args)}`
+		ok: fallback.ok, alreadyRunning: false, verifyOk: verify.ok, issues: verify.issues, fixed,
+		window: windowInfo, fallback: "direct", quarantined: fallback.quarantined, quarantineMessage: fallback.quarantineMessage,
+		start: fallback, logPath: fallback.log || engineLogPathOf(args),
+		entryUrl: fallback.ok ? await latestTokenUrlWithRetry() : null,
+		message: fallback.ok
+			? `可见启动窗口在 ${Math.round(args.waitMs / 1000)}s 内未就绪，已回退直达启动成功：${fallback.message}`
+			: `可见启动窗口未就绪；回退直达启动也失败：${fallback.message}`
 	};
 }
 
@@ -763,13 +872,18 @@ function readLivePid(args) {
 		if (!existsSync(file)) return null;
 		const age = Date.now() - statSync(file).mtimeMs;
 		if (age > 24 * 60 * 60 * 1000) return null; // 超过一天的 PID 文件不再可信
-		const info = readPidInfo(args.profile);
-		if (!info) return null;
-		const pid = info.pid;
+		// 2026-11-28 修：这里原本读的是 `readPidInfo()`（= 引擎的 `.rescue-daemon.pid`），
+		// 把**引擎 pid 当成启动器 pid**——既会让"卡死启动器回收"判断错对象，也可能误杀引擎。
+		// 启动器自己的归属文件是 `.open-boot.pid`，必须读它并校验 app 标记。
+		const info = readJsonFile(file);
+		if (info === null || typeof info !== "object") return null;
+		if (info.app !== LAUNCHER_APP) return null;
+		const pid = Number(info.pid);
+		if (!Number.isInteger(pid) || pid <= 0) return null;
 		if (!isAlive(pid)) return null;
 		const image = processImage(pid);
 		if (image !== null && !/^node(\.exe)?$/.test(image)) {
-			supLog(args, `pid 文件里的 ${pid} 现在是 ${image}（不是 node），忽略以免误杀`);
+			supLog(args, `启动器 pid 文件里的 ${pid} 现在是 ${image}（不是 node），忽略以免误杀`);
 			return null;
 		}
 		return pid;
@@ -790,10 +904,34 @@ async function ensureServer(args) {
 		const retry = await launcherHealth(args.port);
 		if (retry.ok) return { ok: true, alreadyRunning: true, state: "up", identity: retry.identity, pid: retry.json?.pid ?? null };
 		const owner = portOwner(args.port);
-		return {
-			ok: false, alreadyRunning: false, state: "foreign", portOwner: owner,
-			message: `端口 ${args.port} 被非本工具进程占用（pid ${owner ?? "未知"}）：本工具不会在此端口重复拉起，也不会结束别人的进程。请结束该进程或改用 --port（并把浏览器主页改成新端口）。`
-		};
+		// 2026-11-28 事故：3081 端口被**本工具自己卡死的启动器**占着时，旧逻辑判 "foreign" 永远不回收，
+		// 于是守护陪着一起僵住（11:13–13:06 两小时空窗）。这里先核对"占用者 = pid 文件里的自己 + node"，
+		// 是就先给 15s 再握手；仍不通才回收重拉。真正的"外人"保持原来的只报告、不动手。
+		const recorded = readLivePid(args);
+		const ownerImage = owner === null ? null : processImage(owner);
+		if (isOwnLauncherOwner({ owner, recordedPid: recorded, image: ownerImage })) {
+			supLog(args, `端口 ${args.port} 被本工具的启动器 pid ${owner} 占用但身份握手失败：等待 15s 再确认`);
+			if (await waitForEngine(args.port, 15000, 500, launcherHealth)) {
+				return { ok: true, alreadyRunning: true, state: "up" };
+			}
+			supLog(args, `启动器 pid ${owner} 持续无响应，回收后重拉`);
+			try {
+				process.kill(owner);
+			} catch (error) {
+				supLog(args, `无法回收 pid ${owner}：${error instanceof Error ? error.message : String(error)}`);
+				return { ok: false, alreadyRunning: false, state: "stuck", message: `启动器 pid ${owner} 无响应且无法结束：${error instanceof Error ? error.message : String(error)}` };
+			}
+			// 等端口真正空出来（Windows 回收进程后监听者通常几百毫秒内消失）
+			for (let i = 0; i < 10; i++) {
+				if (!(await probe(args.port))) break;
+				await sleep(500);
+			}
+		} else {
+			return {
+				ok: false, alreadyRunning: false, state: "foreign", portOwner: owner,
+				message: `端口 ${args.port} 被非本工具进程占用（pid ${owner ?? "未知"}）：本工具不会在此端口重复拉起，也不会结束别人的进程。请结束该进程或改用 --port（并把浏览器主页改成新端口）。`
+			};
+		}
 	}
 
 	const livePid = readLivePid(args);
@@ -881,9 +1019,22 @@ async function supervise(args) {
 	supLog(args, `守护启动：每 ${args.interval}s 检查 ${args.port}（锁端口 ${lockPort}，心跳每 ${args.heartbeatMin} 分钟，pid ${process.pid}）`);
 	let lastHeartbeatAt = 0;
 	let lastState = null;
+	let lastEngineOk = null;
 	for (;;) {
 		try {
 			const result = await ensureServer(args);
+			// 2026-11-28：守护除了"保证 3081 有服务"，现在也盯引擎健康（引擎掉线是本次事故的主症状）。
+			const engine = await engineHealth(ENGINE_PORT);
+			writeWatchdogState(args, applyHealthCheck(readWatchdogState(args), { now: Date.now(), engineOk: engine.ok }));
+			if (engine.ok) {
+				// D（§14 六）：引擎被"不写 PID 文件"的路径替换过时，心跳顺手把 PID 文件刷成真实端口主人（只核对后刷新，不杀进程）。
+				const refreshed = refreshEnginePid(args.profile, ENGINE_PORT);
+				if (refreshed.ok && refreshed.changed) {
+					supLog(args, `【看门狗】PID 文件陈旧：已刷新为端口主人 pid ${refreshed.pid}（原记录 ${refreshed.previousPid ?? "无"}）。`);
+				}
+			} else if (lastEngineOk !== false) {
+				supLog(args, `【看门狗】引擎 ${ENGINE_PORT} 不健康（连续第 1 次）——继续观察（阈值 ${WATCHDOG_DEFAULTS.downThreshold} 次）。`);
+			}
 			const stateKey = `${result.state}:${result.identity || ""}`;
 			if (stateKey !== lastState) {
 				const detail = result.state === "up"
@@ -896,10 +1047,16 @@ async function supervise(args) {
 				lastState = stateKey;
 				lastHeartbeatAt = Date.now();
 			} else if (Date.now() - lastHeartbeatAt >= heartbeatMs) {
-				const engine = await engineHealth(ENGINE_PORT);
-				supLog(args, `心跳：${args.port} ${result.ok ? "正常" : "异常"}（${result.identity || result.state}）；引擎 ${ENGINE_PORT} ${engine.ok ? "正常" : "未就绪"}；pid ${process.pid}`);
+				const wd = readWatchdogState(args);
+				const lastRestart = wd.lastRestartAt === null ? "" : `（最近 ${new Date(wd.lastRestartAt).toLocaleString("zh-CN", { hour12: false })}）`;
+				supLog(args, `心跳：${args.port} ${result.ok ? "正常" : "异常"}（${result.identity || result.state}）；引擎 ${ENGINE_PORT} ${engine.ok ? "正常" : "未就绪"}；自动拉起 ${wd.autoRestarts} 次${lastRestart}；pid ${process.pid}`);
 				lastHeartbeatAt = Date.now();
 			}
+			if (!engine.ok) {
+				// 判定/退避/上限全在 lib/watchdog.mjs（假时钟可单测）；这里只负责执行与落日志。
+				await runWatchdogStart(args);
+			}
+			lastEngineOk = engine.ok;
 		} catch (error) {
 			supLog(args, `检查异常：${error.message}`);
 			lastState = null;
@@ -2320,6 +2477,9 @@ function healthReport(args) {
  */
 async function restartEngine(args, flight, entered) {
 	try {
+		// 让守护在"重启进行中"让路（lib/watchdog.mjs 对 intent=restart 有 2 分钟窗口）；
+		// 重启失败时意图会陈旧，2 分钟后看门狗可以接手自动拉起，不会因为一次失败就永久停摆。
+		writeEngineIntent(args, "restart", { source: "plugins" });
 		const stop = await stopEngine(args.profile, { port: ENGINE_PORT });
 		const stillUp = await probe(ENGINE_PORT);
 		if (!stop.ok && stillUp) {
@@ -2333,8 +2493,9 @@ async function restartEngine(args, flight, entered) {
 		}
 		// 走到这里 = ①停成功 ②引擎本来就不在（PID 文件缺失但端口空闲）
 		const start = await startEngineWithQuarantine({ profileDir: args.profile, dshCmd: args.dsh, waitMs: args.waitMs, cwd: args.cwd });
+		if (start.ok) writeEngineIntent(args, "start", { source: "plugins" });
 		return {
-			ok: start.ok, stoppedPid: stop.pid ?? null,
+			ok: start.ok, stoppedPid: stop.pid ?? null, adopted: stop.adopted ?? null,
 			quarantined: start.quarantined ?? [], quarantineMessage: start.quarantineMessage ?? null,
 			entryUrl: start.ok ? await latestTokenUrlWithRetry() : null,
 			message: (stop.ok ? `旧引擎已停（${stop.message}）→ ` : "") + (start.message || "")
@@ -3104,20 +3265,35 @@ document.getElementById("userRows").addEventListener("change", async function(ev
 	await loadBundles();
 });
 var engineUp = false;
+var engineWatchdog = null;
+var engineIntent = null;
 function setEngineState(up){
 	engineUp = up;
 	var s = document.getElementById("engstate");
-	s.textContent = up ? "引擎：运行中（端口 " + ENGINE_PORT + "）" : "引擎：未运行（重启按钮可拉起）";
+	var extra = "";
+	if (engineWatchdog && engineWatchdog.autoRestarts > 0) {
+		var t = engineWatchdog.lastRestartAt ? new Date(engineWatchdog.lastRestartAt).toLocaleString() : "";
+		extra = "（看门狗已自动拉起 " + engineWatchdog.autoRestarts + " 次" + (t ? "，最近 " + t : "") + "）";
+	} else if (!up) {
+		extra = engineIntent === "stop"
+			? "（已按你的要求停止，看门狗不会自动拉起）"
+			: "（看门狗会在约 2 分钟后自动尝试拉起）";
+	}
+	s.textContent = (up ? "引擎：运行中（端口 " + ENGINE_PORT + "）" : "引擎：未运行（重启按钮可拉起）") + extra;
 	s.className = up ? "ok" : "warn";
 	renderRows();
 }
 async function loadEngine(){
 	return guard(async function(){
 		var st = await fetch("/api/status").then(function(x){ return x.json(); });
+		engineWatchdog = st.watchdog || null;
+		engineIntent = (st.engineIntent && st.engineIntent.action) || (st.watchdog && st.watchdog.intent) || null;
 		setEngineState(Boolean(st.engineUp));
 	});
 }
 loadBundles(); loadEngine();
+// 2026-11-28：每 30s 刷新一次引擎状态——看门狗自动拉起后，已打开的本页也能自己变绿（不必手动刷新）。
+setInterval(function(){ loadEngine(); }, 30000);
 // U1：结果区（#updPanel / #healthPanel / #stepPanel）已前移到用户插件列表之上，
 // 因此 #health 直达既能看见结果，也不会被长列表顶出视口；再靠 revealPanel 的滚动+高亮给落点。
 if (location.hash === "#health") runHealth(); // 3080 RescuePanel 的「mod 体检」入口直达（/plugins#health）
@@ -3275,6 +3451,12 @@ function startServer(args) {
 			const sub = pathname.slice("/rescue".length) || "/api/status";
 			if (req.method === "POST" && rejectWrite(req, res)) return;
 			await handleRescueApi(sub, req.method, req, res, url, rescueCtx);
+			// 2026-11-28：记录用户显式意图（只影响看门狗是否会自动拉起；写失败不影响救援响应本身）。
+			// 用户点「停止」后看门狗必须闭嘴；点「启动」/「重启」则恢复自动兜底。
+			if (req.method === "POST" && (sub === "/api/stop" || sub === "/api/start" || sub === "/api/restart")) {
+				const action = sub === "/api/stop" ? "stop" : sub === "/api/restart" ? "restart" : "start";
+				writeEngineIntent(args, action, { source: "rescue" });
+			}
 			return;
 		}
 		// 1.0.0-rc.1：启动器内置插件管理页 —— mod 全被禁用、引擎 UI 没有插件页可用时，
@@ -3411,11 +3593,16 @@ function startServer(args) {
 		if (pathname === "/api/status") {
 			// app/identity 字段供 enginectl.launcherHealth 做 HTTP 握手身份校验（读取类接口不加防护）
 			const engine = await engineHealth(ENGINE_PORT);
+			const intent = readEngineIntent(args);
+			const wd = readWatchdogState(args);
 			sendJson(res, 200, {
 				app: LAUNCHER_APP, identity: LAUNCHER_APP, pid: process.pid, port: args.port,
 				profile: args.profile, startedAt, version: readVersion(),
 				engineUp: engine.ok, enginePort: ENGINE_PORT,
 				engineMarker: engine.marker || null, engineHttpStatus: engine.status ?? null,
+				// 2026-11-28：引擎"外灾"可观测性——掉线起点、自动拉起次数、下次重试时间、用户意图
+				watchdog: watchdogStatus(wd, { intent }),
+				engineIntent: intent,
 				window: args.window,
 				pluginsPage: "/plugins", pluginsApiPrefix: "/plugins/api",
 				dshLauncherCmd: launcherCmdPath,

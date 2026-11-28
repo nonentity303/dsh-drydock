@@ -11,7 +11,7 @@
 
 > Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, which is deprecated on npm but not deleted; kept for installing historical versions) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows / macOS / Linux).
 >
-> **Current version: 1.1.0-desktop.3** (this doc tracks `master`). **Trust the badges**, not this line: the three badges above are the **live** `latest` / `desktop` / `next` channel versions. If you are reading a **snapshot** of this README on the npm page or in a third-party catalog (ADP etc.), the text may lag — take versions and install commands from the badges, `npm view dsh-drydock dist-tags`, or <https://github.com/nonentity303/dsh-drydock/blob/master/status.json>.
+> **Current version: 1.1.0** (this doc tracks `master`). **Trust the badges**, not this line: the three badges above are the **live** `latest` / `desktop` / `next` channel versions. If you are reading a **snapshot** of this README on the npm page or in a third-party catalog (ADP etc.), the text may lag — take versions and install commands from the badges, `npm view dsh-drydock dist-tags`, or <https://github.com/nonentity303/dsh-drydock/blob/master/status.json>.
 > ⚠️ A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly if it does not install (see "Install" below).
 
 ## Four signature features
@@ -25,8 +25,8 @@ Impact preview + pre-uninstall verdict (safe / caution / risky) → backup → r
 ### ③ Update-source trust model + download provenance
 Defaults are npm official `registry.npmjs.org` / GitHub official repo / npmmirror, and **the registry version is authoritative**; custom sources are `authoritative: false` by default and **fallback only** (never mixed with the official ones); `http://` sources are allowed but labelled "**plaintext · fallback only**" and need explicit `authoritative: true` + `allowInsecure: true` to take part in version decisions; only `@deepseek-ai/*` uses the `next` track; auto-install from the downloads folder requires a matching **provenance** record (name + version + source + digest, valid 7 days). → [docs/SECURITY.md](docs/SECURITY.md)
 
-### ④ 3081 fallback page + cross-platform Chinese UI
-With the engine down, `http://127.0.0.1:3081/plugins` still enables / disables, updates, uninstalls and restarts it; fully localised (Chinese) UI, light/dark theme following the system; Windows / macOS / Linux (`--install-autostart` is Windows-only). → [docs/USAGE.md](docs/USAGE.md)
+### ④ 3081 fallback page + engine watchdog
+With the engine down, `http://127.0.0.1:3081/plugins` still enables / disables, updates, uninstalls and restarts it. The resident supervisor now also watches engine health: **two consecutive failed health probes → it starts the engine directly** (same path as "Restart engine"), recycles a hung launcher of its own, and stays quiet after you explicitly stop the engine. Fully localised (Chinese) UI, light/dark theme following the system; Windows / macOS / Linux (`--install-autostart` is Windows-only). → [docs/USAGE.md](docs/USAGE.md)
 
 ## Install (30 seconds)
 

@@ -11,7 +11,7 @@
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包，仅保留供历史版本安装）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
 >
-> **本页对应版本：1.1.0-desktop.3**（本文档随 master 更新）。**以徽章为准**：上面三个徽章是**实时**的 `latest` / `desktop` / `next` 通道版本 —— 如果你是在 npm 页面或第三方目录（ADP 等）看到这份文档的**快照**，那里的文字可能滞后，版本与安装命令请以徽章、`npm view dsh-drydock dist-tags` 或 <https://github.com/nonentity303/dsh-drydock/blob/master/status.json> 为准。
+> **本页对应版本：1.1.0**（本文档随 master 更新）。**以徽章为准**：上面三个徽章是**实时**的 `latest` / `desktop` / `next` 通道版本 —— 如果你是在 npm 页面或第三方目录（ADP 等）看到这份文档的**快照**，那里的文字可能滞后，版本与安装命令请以徽章、`npm view dsh-drydock dist-tags` 或 <https://github.com/nonentity303/dsh-drydock/blob/master/status.json> 为准。
 > ⚠️ 刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住：装不到或装完还是旧版时，**显式写版本号**（见下方安装）。
 > 版本与通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)：`-desktop.N` = 桌面通道、`-rc.N` = 网页预发布、无后缀 = 正式版。
 
@@ -26,8 +26,8 @@
 ### ③ 更新源信任模型 + 下载 provenance
 默认 npm 官方 `registry.npmjs.org` / GitHub 官方仓库 / npmmirror 三源，**registry 版本权威**；自定义源默认 `authoritative: false` **只作兜底**、不与官方源混比；`http://` 源允许但默认标「**明文 · 仅兜底**」，升权威需显式 `authoritative: true` + `allowInsecure: true`；只有 `@deepseek-ai/*` 走 `next` 轨道；下载目录自动安装必须对上**来源记录 provenance**（包名 + 版本 + 来源 + 摘要，7 天有效）。→ [docs/SECURITY.md](docs/SECURITY.md)
 
-### ④ 3081 兜底页 + 跨平台中文 UI
-引擎挂了也能在 `http://127.0.0.1:3081/plugins` 启停 / 更新 / 卸载 / 体检 / 重启引擎；全中文界面、深浅主题自动跟随系统偏好；Windows / macOS / Linux 全平台（开机自启管理目前为 Windows）。→ [docs/USAGE.md](docs/USAGE.md)
+### ④ 3081 兜底页 + 引擎外灾看门狗
+引擎挂了也能在 `http://127.0.0.1:3081/plugins` 启停 / 更新 / 卸载 / 体检 / 重启引擎；**常驻守护同时盯着引擎健康**：连续 2 次不健康就自动拉起（与「重启引擎」同一条直达路径），启动器自己卡死也会被回收重拉；你点了「停止引擎」它就不动手。全中文界面、深浅主题自动跟随系统偏好；Windows / macOS / Linux 全平台（开机自启管理目前为 Windows）。→ [docs/USAGE.md](docs/USAGE.md)
 
 ## 安装（30 秒）
 
