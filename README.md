@@ -89,15 +89,19 @@ dsh web                                                   # 重启生效
 
 新包名 `dsh-drydock` 是唯一推荐入口；1.0.x 之间回退用同一包名（如 `dsh-drydock@1.0.3`）。引擎要求 ≥ 0.1.7-rc.2，更老的引擎请留在历史版本。详见 [docs/INSTALL.md](docs/INSTALL.md) 与 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
 
-## 1.1.0 发布说明（本次整合 1.0.4 → 1.1.0）
+## 1.1.0 发布说明（1.0.4 → 1.1.0 全量整合）
+> 上一次 `latest` = **1.0.4**；本版把 `latest` 推进到 **1.1.0**。**中间所有版本（1.0.4 之后到 1.1.0）的内容都整合进本次 latest**，逐条如下：
 
-> 上一次 `latest` 是 **1.0.4**；本版把 `latest` 直接推进到 **1.1.0**，内容 = 1.0.4 之后的所有正式内容 + 桌面版支持 + 引擎外灾看门狗。
+| 版本 | 关键更新 |
+|---|---|
+| **1.1.0（latest）** | 引擎外灾看门狗（掉线约 2 分钟自动拉起）+ 启动器卡死自愈 + 启动/重启路径对齐 + PID 陈旧收养；累积问题：非内置权威源二次确认 / codeload 固定 commit SHA / 源级限流（GitHub 2、其它 8）/ 同源多包合并一次 pnpm / engines 收紧到 Node ≥22.12 / 发布链收敛到 CI provenance |
+| 1.1.0-desktop.3 | 3080/3081 mod 列表一致（两页共用同一套分区纯函数）；启动配置差异感知（`lib/boot-snapshot.mjs`，只告警不拦启动） |
+| 1.1.0-desktop.2 | 自更新 UI「现在 / 稍后」+ 首启环境探测/自动剥离 + 桌面版救援链（诊断 / 恢复后自愈 / 官方通道救援 profile） |
+| 1.1.0-rc.2 / desktop.1 | 桌面版能力预发布线（rc.2）与合并进主线（desktop.1：能力门控、离线只读诊断、来源/CORS 防护） |
+| 1.1.0-rc.1 | 命名债清理（`dsh-pm-*` → `dsh-drydock`，旧名保留别名）+ 稳定性修复 + 兜底页 UX 修复 |
+| 1.0.4（原 latest） | README 拆成入口页 + `docs/`、旧包弃用提示加固、救援路由安全收口（安全响应头）；此前 1.0.3 的更新源信任模型与 3081 安全加固包含在这里 |
 
-- **1.1.0 新增**：引擎看门狗（掉线约 2 分钟自动拉起）、启动器卡死自愈、启动/重启路径对齐、PID 陈旧收养、桌面版支持（首启探测/自动剥离/诊断/自愈/救援 profile）、自更新、3080–3081 列表一致、启动配置差异感知。
-- **1.1.0 安全 / 性能**：非内置权威源保存二次确认、codeload 固定 commit SHA、源级限流（GitHub 2 / 其它 8）、同源多包更新合并一次 pnpm、engines 收紧到 Node ≥22.12、发布链收敛到 CI provenance。
-- **并入的 1.0.4**：README 拆分为入口页 + `docs/`、旧包弃用提示加固、救援路由安全收口（安全响应头）。
-- **并入的 1.0.3**：更新源信任模型显式化（`authoritative` / `allowInsecure` / 下载 provenance）、3081 安全头与 Host 校验、救援路由接入宿主准入。
-- 逐版完整说明：[CHANGELOG.md](CHANGELOG.md) · 本版：[docs/releases/1.1.0.md](docs/releases/1.1.0.md)
+- 逐版完整说明与日期：[CHANGELOG.md](CHANGELOG.md) · 本版：[docs/releases/1.1.0.md](docs/releases/1.1.0.md) · 桌面通道：[docs/releases/1.1.0-desktop.3.md](docs/releases/1.1.0-desktop.3.md)
 
 ## 入口速查
 
