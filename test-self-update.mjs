@@ -25,6 +25,7 @@ import {
 	decide,
 	distTagForForm,
 	evaluateCandidate,
+	isStaleState,
 	localCandidate,
 	profileNameOf,
 	promptText,
@@ -335,6 +336,18 @@ await verify("安装失败时把子进程输出尾部写进步骤 detail（不�
 	const installStep = (state.steps ?? []).find((s) => s.name === "安装新版本");
 	if (!String(installStep?.detail ?? "").includes("invalid profile name")) throw new Error(`detail 没带输出尾部：${installStep?.detail}`);
 	return "输出尾部已落盘";
+});
+
+await verify("陈旧状态（目标 ≤ 已装版本）→ 不提示、状态文案显示无更新（2026-11-29 管理台误报回归）", async () => {
+	const stale = { ...baseState(), phase: "failed", currentVersion: "1.1.0-desktop.3", targetVersion: "1.1.0" };
+	if (!isStaleState(stale, "1.1.0")) throw new Error("应判定为陈旧");
+	if (isStaleState(stale, "1.0.4")) throw new Error("当前更旧时不应判陈旧");
+	if (isStaleState({ ...stale, phase: "pending" }, "1.1.0") !== true) throw new Error("pending 也要判陈旧");
+	if (isStaleState(null, "1.1.0")) throw new Error("null 不判陈旧");
+	eq(promptText({ ...stale, phase: "applied", stale: true }), "", "applied/stale 不弹提示");
+	eq(promptText(stale).length > 0, true, "未标 stale 的 failed 仍按原逻辑（由调用方先判定）");
+	eq(statusText({ ...stale, phase: "applied", stale: true }).includes("没有待处理"), true, "状态文案");
+	return "陈旧状态不提示";
 });
 
 await verify("新版本重启后不健康 → 回滚并落 failed（不让用户卡在坏版本上）", async () => {

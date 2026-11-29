@@ -32,6 +32,7 @@ import {
 	checkForUpdate,
 	decide,
 	distTagForForm,
+	isStaleState,
 	localCandidate,
 	promptText,
 	readState,
@@ -165,10 +166,16 @@ async function main(argv = process.argv.slice(2)) {
 		return 1;
 	}
 	const { form, source: formSource } = resolveForm({ dshHome, override: args.form });
+	// 陈旧状态自愈（2026-11-29）：显式版本直装后，旧 pending/failed 记录（target ≤ 已装版本）
+	// 不能让 UI 一直提示「desktop.3 → latest」。这里统一按"无待处理更新"处理；不静默删除状态文件。
+	const loadState = () => {
+		const state = readState({ dshHome });
+		return isStaleState(state, currentVersion) ? { ...state, phase: "applied", stale: true } : state;
+	};
 
 	// ── --status（只读）──────────────────────────────────────
 	if (args.status) {
-		const state = readState({ dshHome });
+		const state = loadState();
 		out(
 			args.json,
 			{
@@ -189,7 +196,7 @@ async function main(argv = process.argv.slice(2)) {
 
 	// ── --prompt（只读）──────────────────────────────────────
 	if (args.prompt) {
-		const state = readState({ dshHome });
+		const state = loadState();
 		// 提示文案必须按**状态里记录的形态**渲染（暂存时的形态），而不是当前机器的形态：
 		// 否则桌面暂存的包可能在网页机器上被渲染成「现在」按钮，点了必然失败。
 		const promptForm = state?.form ?? form;
@@ -201,7 +208,11 @@ async function main(argv = process.argv.slice(2)) {
 
 	// ── --later ─────────────────────────────────────────────
 	if (args.later) {
-		const state = readState({ dshHome });
+		const state = loadState();
+		if (state?.stale === true) {
+			console.log(`当前已是 ${currentVersion}，没有待处理更新`);
+			return 0;
+		}
 		const d = decide(state, "later");
 		if (!d.ok) {
 			console.error(d.message);
@@ -214,7 +225,11 @@ async function main(argv = process.argv.slice(2)) {
 
 	// ── --now：起 detached worker ────────────────────────────
 	if (args.now) {
-		const state = readState({ dshHome });
+		const state = loadState();
+		if (state?.stale === true) {
+			console.log(`当前已是 ${currentVersion}，无需升级（陈旧的 pending 记录已按"无更新"处理）`);
+			return 0;
+		}
 		if (state === null) {
 			console.error("没有待处理更新：先跑 dsh-drydock-update --fetch");
 			return 1;
@@ -244,7 +259,7 @@ async function main(argv = process.argv.slice(2)) {
 
 	// ── --rollback ──────────────────────────────────────────
 	if (args.rollback) {
-		const state = readState({ dshHome });
+		const state = loadState();
 		const version = state?.currentVersion ?? currentVersion;
 		const r = await runWorker({
 			state: { ...(state ?? {}), form: "web", stagedFile: `${PKG_NAME}@${version}`, currentVersion: currentVersion, targetVersion: version },
@@ -260,7 +275,11 @@ async function main(argv = process.argv.slice(2)) {
 
 	// ── --worker（内部）────────────────────────────────────
 	if (args.worker) {
-		const state = readState({ dshHome });
+		const state = loadState();
+		if (state?.stale === true) {
+			console.log(`状态已过期（目标 ≤ 已装 ${currentVersion}），worker 跳过`);
+			return 0;
+		}
 		if (state === null) {
 			console.error("worker：没有待处理更新，退出");
 			return 1;
