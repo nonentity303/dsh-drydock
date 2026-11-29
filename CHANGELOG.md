@@ -51,10 +51,6 @@
 - **批量 pnpm 合并**（审查 P2） — 同一 registry 源的多个待更新包合并成**一次** `pnpm add a@v1 b@v2 …`；失败自动按包拆分重试，逐包结果与失败原因不丢
 - **engines 收紧**（审查 P1） — `engines.node` 提到 `>=22.12.0`；`build.mjs`（`npm test` / `prepack` / CI 都会跑）加版本门禁，低于声明下限直接拒绝构建/打包
 - **发布链收敛**（审查 S5） — 正式版本只走 CI OIDC + `--provenance`；`publish-webauth.mjs` 要求 `DRYDOCK_ALLOW_UNATTESTED=1` 才运行；`publish-npm.mjs --apply` 发布后核验 npm attestation，缺失即失败（应急放行需同上环境变量）。见 `docs/RELEASING.md` §11.6
-- **现象**：自更新 worker 停引擎成功，但 `dsh plugin add` 恒 **exit 1**，回滚同样 exit 1；状态落 `failed`，版本不变。
-- **根因**：`lib/self-update.mjs` 把 `~/.dsh/profiles/web` 整条路径传给 `dsh plugin --profile`，而该参数只认 profile **名**（`web`）→ `dsh: invalid profile name "C:\\Users\\...\\profiles\\web"`（2026-11-29 真机日志实锤）。
-- **修复**：新增 `profileNameOf()`（目录 → 名；空值 / `profiles` / `node_modules` 直接拒绝），安装与回滚统一走它；`defaultRun` 保留子进程输出尾部，失败时把真实报错写进步骤 `detail`（不再只有退出码）。
-- **回归**：`test-self-update.mjs` **25 项**（新增「`--profile` 必须是 `web` 这类名字」「失败输出尾部落盘」两条断言）。
 
 > 完整发布说明：[`docs/releases/1.1.0.md`](docs/releases/1.1.0.md)
 
