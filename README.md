@@ -33,7 +33,7 @@
 
 ```sh
 # 网页版（正式版通道，= npm latest）
-dsh plugin --profile web add dsh-drydock@1.0.4
+dsh plugin --profile web add dsh-drydock@1.1.0
 # 发版满 24 小时后，也可以不带版本号
 dsh plugin --profile web add dsh-drydock
 
@@ -46,7 +46,7 @@ dsh plugin --profile desktop add dsh-drydock@desktop
 dsh plugin --profile web add ./dsh-drydock-<版本>.tgz
 
 # 回退上一个正式版（1.0.x 之间回退走同一包名）
-dsh plugin --profile web add dsh-drydock@1.0.3
+dsh plugin --profile web add dsh-drydock@1.0.4
 
 # 重启 web 生效（客户端 bundle 在引擎启动时加载）
 dsh web
@@ -56,7 +56,7 @@ dsh web
 
 - **不想装进 profile？** `npx dsh-drydock` 起 3081 启动器、`npx dsh-drydock-boot --repair-only` 命令行自检 + 修复、`npx dsh-drydock-rescue` 起 3082 备份救援——都无需安装。
 - **它自己怎么升级？** `npx dsh-drydock-update --check` 查、`--fetch` 校验暂存、`--now` 现在装（停引擎→装→健康检查→重启，失败自动回滚）、`--later` 稍后（下次启动再提示）。只认 https + SRI 摘要，桌面形态不自动装。→ [docs/自更新.md](docs/自更新.md)
-- **装不到 / 装完还是旧版？** ① 客户端 bundle 只在引擎启动时加载，**必须重启 `dsh web`**；② 24 小时冷静期内务必写显式版本号（或把 `dsh-drydock@1.0.4` 加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`）。完整安装 / 更新 / 卸载 / 回退 / 离线 tgz / 开机自启见 [docs/INSTALL.md](docs/INSTALL.md)。
+- **装不到 / 装完还是旧版？** ① 客户端 bundle 只在引擎启动时加载，**必须重启 `dsh web`**；② 24 小时冷静期内务必写显式版本号（或把 `dsh-drydock@1.1.0` 加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`）。完整安装 / 更新 / 卸载 / 回退 / 离线 tgz / 开机自启见 [docs/INSTALL.md](docs/INSTALL.md)。
 
 ## 桌面版（DSH Desktop）支持（1.1.0 新增）
 
@@ -83,11 +83,21 @@ npx dsh-drydock-modules --audit                             # ④ 本环境永�
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro   # 移除旧包（保留 profile 备份）
-dsh plugin --profile web add dsh-drydock@^1.0.4          # 安装唯一推荐入口
+dsh plugin --profile web add dsh-drydock@^1.1.0          # 安装唯一推荐入口
 dsh web                                                   # 重启生效
 ```
 
 新包名 `dsh-drydock` 是唯一推荐入口；1.0.x 之间回退用同一包名（如 `dsh-drydock@1.0.3`）。引擎要求 ≥ 0.1.7-rc.2，更老的引擎请留在历史版本。详见 [docs/INSTALL.md](docs/INSTALL.md) 与 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
+
+## 1.1.0 发布说明（本次整合 1.0.4 → 1.1.0）
+
+> 上一次 `latest` 是 **1.0.4**；本版把 `latest` 直接推进到 **1.1.0**，内容 = 1.0.4 之后的所有正式内容 + 桌面版支持 + 引擎外灾看门狗。
+
+- **1.1.0 新增**：引擎看门狗（掉线约 2 分钟自动拉起）、启动器卡死自愈、启动/重启路径对齐、PID 陈旧收养、桌面版支持（首启探测/自动剥离/诊断/自愈/救援 profile）、自更新、3080–3081 列表一致、启动配置差异感知。
+- **1.1.0 安全 / 性能**：非内置权威源保存二次确认、codeload 固定 commit SHA、源级限流（GitHub 2 / 其它 8）、同源多包更新合并一次 pnpm、engines 收紧到 Node ≥22.12、发布链收敛到 CI provenance。
+- **并入的 1.0.4**：README 拆分为入口页 + `docs/`、旧包弃用提示加固、救援路由安全收口（安全响应头）。
+- **并入的 1.0.3**：更新源信任模型显式化（`authoritative` / `allowInsecure` / 下载 provenance）、3081 安全头与 Host 校验、救援路由接入宿主准入。
+- 逐版完整说明：[CHANGELOG.md](CHANGELOG.md) · 本版：[docs/releases/1.1.0.md](docs/releases/1.1.0.md)
 
 ## 入口速查
 
