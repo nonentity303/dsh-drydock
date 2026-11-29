@@ -26,6 +26,7 @@ import {
 	distTagForForm,
 	evaluateCandidate,
 	localCandidate,
+	profileNameOf,
 	promptText,
 	readState,
 	runWorker,
@@ -262,6 +263,12 @@ await verify("worker 顺序：停引擎 → 装新包 → 重启 → 等健康�
 	const install = calls.find((c) => c.kind === "run");
 	if (!install.args.includes("--config.minimumReleaseAge=0")) throw new Error(`安装参数缺最小发布年龄豁免：${install.args.join(" ")}`);
 	if (!install.args.includes(baseState().stagedFile)) throw new Error("安装参数里没有暂存 tgz");
+	// 2026-11-29 回归：`dsh plugin --profile` 只认 profile **名**，传绝对路径会被 dsh 拒（invalid profile name）
+	const profileIndex = install.args.indexOf("--profile");
+	if (profileIndex < 0) throw new Error("安装命令缺 --profile");
+	const profileArg = install.args[profileIndex + 1];
+	eq(profileArg, "web", "--profile 必须是 profile 名（web），不能是绝对路径");
+	if (String(profileArg).includes("profiles") || String(profileArg).includes(":\\")) throw new Error(`--profile 收到了路径：${profileArg}`);
 	eq(readState({ dshHome: DSH_HOME }).phase, "applied", "落 applied");
 	return order.join(" → ");
 });
@@ -294,6 +301,40 @@ await verify("回滚本身也失败 → 如实落 failed（不谎报已回滚）
 	eq([state.phase, state.rollback?.ok], ["failed", false], "回滚失败如实记录");
 	if (!String(state.lastError ?? "").includes("安装失败")) throw new Error(`lastError 没写清：${state.lastError}`);
 	return `${calls.length} 次子进程尝试均失败，状态如实`;
+});
+
+await verify("profileNameOf：profile 目录 → profile 名；非法值抛错（2026-11-29 真机 bug 的回归）", async () => {
+	eq(profileNameOf(join(DSH_HOME, "profiles", "web")), "web", "web");
+	eq(profileNameOf("C:\\Users\\x\\.dsh\\profiles\\desktop\\"), "desktop", "反斜杠 + 尾斜杠");
+	let threw = null;
+	try {
+		profileNameOf("");
+	} catch (error) {
+		threw = error;
+	}
+	if (!threw) throw new Error("空值应抛错");
+	let bad = null;
+	try {
+		profileNameOf(join(DSH_HOME, "profiles"));
+	} catch (error) {
+		bad = error;
+	}
+	if (!bad) throw new Error("profiles 目录本身应被拒绝");
+	return "web / desktop 正常，空值与 profiles 抛错";
+});
+
+await verify("安装失败时把子进程输出尾部写进步骤 detail（不再只有退出码）", async () => {
+	writeState(baseState(), { dshHome: DSH_HOME });
+	const deps = {
+		run: async () => ({ ok: false, code: 1, output: 'dsh: invalid profile name "C:\\Users\\x\\profiles\\web"' }),
+		health: async () => ({ ok: true }),
+		stopEngine: async () => ({ ok: true })
+	};
+	await runWorker({ state: readState({ dshHome: DSH_HOME }), dshHome: DSH_HOME, profileDir: join(DSH_HOME, "profiles", "web"), deps });
+	const state = readState({ dshHome: DSH_HOME });
+	const installStep = (state.steps ?? []).find((s) => s.name === "安装新版本");
+	if (!String(installStep?.detail ?? "").includes("invalid profile name")) throw new Error(`detail 没带输出尾部：${installStep?.detail}`);
+	return "输出尾部已落盘";
 });
 
 await verify("新版本重启后不健康 → 回滚并落 failed（不让用户卡在坏版本上）", async () => {
