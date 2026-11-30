@@ -12,6 +12,17 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.1.2] - 2026-11-30
+
+> 定位：自更新链路的热修。1.1.0 与 1.1.1 里，`dsh-drydock-update --fetch` 会假失败： `lib/downloader.js` 成功时返回 `status: "downloaded"`，而 `stageCandidate()` 只认 `ok` / `success`， 于是「sha512 已校验通过」的下载被当成失败（原文案：`下载/校验失败：已通过 HTTP 直链下载（已通过 sha512 摘要校验）`）， 自更新永远走不到安装步。1.1.2 把状态词表对齐，并补一条回…
+
+### Fixed · 修复
+
+- `lib/self-update.mjs` 的 `stageCandidate()`：按下载器的**真实**状态词表判定成功（`downloaded`），并保留 `ok` / `success` 旧词兼容（注入式 download 可能仍返回旧形态）。失败路径不变：`blocked` / `failed` 仍返回机器可读 code（如 `download-blocked`）；「成功但无文件路径」仍明确报 `download-no-file`。
+- 真机影响：`dsh-drydock-update --fetch` 从「下载完就报失败、`self-update.json` 不落 pending」变为「下载 → 校验 → 暂存 → 写 pending → 提示现在/稍后」，管理台「管理器自身」卡片得以走到「现在升级」。
+
+> 完整发布说明：[`docs/releases/1.1.2.md`](docs/releases/1.1.2.md)
+
 ## [1.1.1] - 2026-11-30
 
 > 定位：运维内核（operations core）。把「我在什么宿主上」「这个宿主复核过没有」「升级后哪些本地补丁需要重放」「这次实测有什么证据」做成可读 + 可机读 + 有有效期的事实，并把这些判定接进真实的安装/更新路径。 边界：只做运维层（事务、回滚、依赖、兼容预检、诊断、证据）。不做发现/搜索/推荐/榜单，不做背书/认证，不接管桌面壳，不写别人的 profile。 上一次 `latest` = 1.1.0（2026-11-29）。本版把 `latest` 推进到 1.1.1；`next`（1.1.0-r…

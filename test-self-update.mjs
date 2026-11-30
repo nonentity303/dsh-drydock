@@ -31,6 +31,7 @@ import {
 	promptText,
 	readState,
 	runWorker,
+	stageCandidate,
 	statePath,
 	statusText,
 	writeState
@@ -382,6 +383,30 @@ await verify("statusText：无状态 / pending / running 三种形态可读", ()
 	if (!pending.includes("1.0.0 → 1.2.0") || !pending.includes("未决定")) throw new Error(`pending 文案不对：${pending}`);
 	const running = statusText({ phase: "running", currentVersion: "1.0.0", targetVersion: "1.2.0", channel: "latest", form: "web", fetchedAt: new Date().toISOString() });
 	if (!running.includes("手动回滚")) throw new Error(`running 文案缺回滚提示：${running}`);
+});
+
+// ── ⑧ stageCandidate：下载器真实 status 词表（1.1.2 修 --fetch 假失败）─────────
+await verify("stageCandidate：downloader 返回 status=downloaded 按成功处理（1.1.2 回归）", async () => {
+	const file = join(TMP, "staged.tgz");
+	writeFileSync(file, "tgz-bytes", "utf8");
+	const candidate = { target: { version: "1.2.0", tarball: "https://registry.npmjs.org/x/-/x-1.2.0.tgz", integrity: INTEGRITY } };
+	// 下载器（lib/downloader.js）成功时返回的是 status:"downloaded"；1.1.0/1.1.1 只认 ok/success → 假失败
+	const ok = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ status: "downloaded", file, message: "已通过 HTTP 直链下载（已通过 sha512 摘要校验）", bytes: 9 }) });
+	eq([ok.ok, ok.file], [true, file], "status=downloaded 必须算成功");
+	if (!String(ok.message).includes("已校验并暂存")) throw new Error(`成功文案不对：${ok.message}`);
+
+	// 旧词表仍兼容（注入式 download 可能返回 ok/success）
+	const legacy = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ status: "success", file }) });
+	eq(legacy.ok, true, "status=success 兼容");
+	const legacyOk = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ ok: true, file }) });
+	eq(legacyOk.ok, true, "无 status 但 ok:true 兼容");
+
+	// 失败状态必须仍然失败，且带机器可读 code
+	const blocked = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ status: "blocked", message: "未校验被拒" }) });
+	eq([blocked.ok, blocked.code], [false, "download-blocked"], "status=blocked 仍失败");
+	const noFile = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ status: "downloaded" }) });
+	eq([noFile.ok, noFile.code], [false, "download-no-file"], "成功但无文件路径 → 明确报错");
+	return "downloaded/ok/success 三词表 + 失败路径";
 });
 
 // ── 汇总 ──────────────────────────────────────────────────

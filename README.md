@@ -11,7 +11,7 @@
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包，仅保留供历史版本安装）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
 >
-> **本页对应版本：1.1.1**（本文档随 master 更新）。**以徽章为准**：上面三个徽章是**实时**的 `latest` / `desktop` / `next` 通道版本 —— 如果你是在 npm 页面或第三方目录（ADP 等）看到这份文档的**快照**，那里的文字可能滞后，版本与安装命令请以徽章、`npm view dsh-drydock dist-tags` 或 <https://github.com/nonentity303/dsh-drydock/blob/master/status.json> 为准。
+> **本页对应版本：1.1.2**（本文档随 master 更新）。**以徽章为准**：上面三个徽章是**实时**的 `latest` / `desktop` / `next` 通道版本 —— 如果你是在 npm 页面或第三方目录（ADP 等）看到这份文档的**快照**，那里的文字可能滞后，版本与安装命令请以徽章、`npm view dsh-drydock dist-tags` 或 <https://github.com/nonentity303/dsh-drydock/blob/master/status.json> 为准。
 > ⚠️ 刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住：装不到或装完还是旧版时，**显式写版本号**（见下方安装）。
 > 版本与通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)：`-desktop.N` = 桌面通道、`-rc.N` = 网页预发布、无后缀 = 正式版。
 
@@ -36,7 +36,7 @@
 
 ```sh
 # 网页版（正式版通道，= npm latest）
-dsh plugin --profile web add dsh-drydock@1.1.1
+dsh plugin --profile web add dsh-drydock@1.1.2
 # 发版满 24 小时后，也可以不带版本号
 dsh plugin --profile web add dsh-drydock
 
@@ -59,7 +59,7 @@ dsh web
 
 - **不想装进 profile？** `npx dsh-drydock` 起 3081 启动器、`npx dsh-drydock-boot --repair-only` 命令行自检 + 修复、`npx dsh-drydock-rescue` 起 3082 备份救援——都无需安装。
 - **它自己怎么升级？** `npx dsh-drydock-update --check` 查、`--fetch` 校验暂存、`--now` 现在装（停引擎→装→健康检查→重启，失败自动回滚）、`--later` 稍后（下次启动再提示）。只认 https + SRI 摘要，桌面形态不自动装。→ [docs/自更新.md](docs/自更新.md)
-- **装不到 / 装完还是旧版？** ① 客户端 bundle 只在引擎启动时加载，**必须重启 `dsh web`**；② 24 小时冷静期内务必写显式版本号（或把 `dsh-drydock@1.1.1` 加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`）。完整安装 / 更新 / 卸载 / 回退 / 离线 tgz / 开机自启见 [docs/INSTALL.md](docs/INSTALL.md)。
+- **装不到 / 装完还是旧版？** ① 客户端 bundle 只在引擎启动时加载，**必须重启 `dsh web`**；② 24 小时冷静期内务必写显式版本号（或把 `dsh-drydock@1.1.2` 加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`）。完整安装 / 更新 / 卸载 / 回退 / 离线 tgz / 开机自启见 [docs/INSTALL.md](docs/INSTALL.md)。
 
 ## 升级自查（0.9.1 之前的老用户必看）
 
@@ -69,7 +69,7 @@ dsh web
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro   # 移除旧包（保留 profile 备份）
-dsh plugin --profile web add dsh-drydock@^1.1.1          # 安装唯一推荐入口
+dsh plugin --profile web add dsh-drydock@^1.1.2          # 安装唯一推荐入口
 dsh web                                                   # 重启生效
 ```
 
@@ -92,10 +92,11 @@ npx dsh-drydock-modules --audit                             # ④ 本环境永�
 → [docs/环境自适应与剥离.md](docs/环境自适应与剥离.md) · [docs/桌面版移植-1.1.0设计.md](docs/桌面版移植-1.1.0设计.md)
 > ⚠️ 桌面能力有 fixture + 注入式单测覆盖，但**真机链路未验收**：首次请先跑 `dsh-drydock-doctor`。
 
-## 1.1.1 发布说明（运维内核 + 自更新修复）
+## 1.1.2 发布说明（自更新链路热修 + 运维内核）
+- **1.1.2 热修**：`dsh-drydock-update --fetch` 的**假失败**已修 —— 下载器成功时返回 `status:"downloaded"`，旧代码只认 `ok/success`，导致「sha512 已校验通过」被报成失败、自更新走不到安装步。现在能正常走到「现在升级 / 稍后」。
 - **本版 = 运维内核**：宿主描述与桌面消歧（`dsh-drydock-doctor` 新增只读段）、兼容门禁（`compat/reviewed-hosts.json`：内核 × 桌面壳双维度、30 天过期、未验证宿主拒绝安装）+ 补丁清点（`dsh-drydock-upgrade`：升级后重放清单，**只提示不自动写**）+ 证据生成器（`dsh-drydock-verify` / `-matrix` / `-badge` 与 `schema/`，证据 30 天有效）。
 - **并入 1.1.0「已进 git 但没进 npm」的两处自更新修复**：`dsh plugin --profile` 现在收到 profile **名**（不是绝对路径，真机安装不再恒 exit 1）；陈旧 `self-update.json`（目标 ≤ 已装版本）按「无待处理更新」处理，管理台不再误报。
-- 逐条与测试证据：[docs/releases/1.1.1.md](docs/releases/1.1.1.md) · 历史版本：[CHANGELOG.md](CHANGELOG.md)
+- 逐条与测试证据：[docs/releases/1.1.2.md](docs/releases/1.1.2.md) · 历史版本：[CHANGELOG.md](CHANGELOG.md)
 
 ## 入口速查
 
