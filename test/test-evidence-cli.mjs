@@ -15,8 +15,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { composeEvidence, evidenceHash, validateEvidence } from "./lib/evidence.mjs";
-import { BadgeV1, MatrixV1 } from "./lib/evidence-schema.mjs";
+import { composeEvidence, evidenceHash, validateEvidence } from "../lib/evidence.mjs";
+import { BadgeV1, MatrixV1 } from "../lib/evidence-schema.mjs";
 import {
 	checkHostRequirements,
 	checkLoadableDeclaration,
@@ -25,12 +25,12 @@ import {
 	inspectTarball,
 	listTarballPaths,
 	readTgzManifest
-} from "./lib/verify-checks.mjs";
-import { main as verifyMain } from "./bin/drydock-verify.mjs";
-import { main as matrixMain } from "./bin/drydock-matrix.mjs";
-import { main as badgeMain } from "./bin/drydock-badge.mjs";
+} from "../lib/verify-checks.mjs";
+import { main as verifyMain } from "../bin/drydock-verify.mjs";
+import { main as matrixMain } from "../bin/drydock-matrix.mjs";
+import { main as badgeMain } from "../bin/drydock-badge.mjs";
 
-const REPO_ROOT = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const NOW = new Date("2026-11-30T12:00:00.000Z");
 const HOST_FACTS = { form: "web", version: "0.2.2-rc.5" };
 const HOST = { form: "web", version: "0.2.2-rc.5", kernel: "0.2.2-rc.5", shell: null };

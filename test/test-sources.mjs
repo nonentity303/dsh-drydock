@@ -24,7 +24,7 @@ import {
 	sourcesConfirmDigest,
 	sourcesNeedingConfirm,
 	withSourceSlot
-} from "./lib/sources.mjs";
+} from "../lib/sources.mjs";
 
 const queued = [];
 function check(name, fn) {

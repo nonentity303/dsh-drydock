@@ -7,7 +7,7 @@ import { createServer as createRawServer } from "node:net";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { chunkMatchesPackage, removePatchEntriesFromFile } from "./lib/patch-clean.mjs";
+import { chunkMatchesPackage, removePatchEntriesFromFile } from "../lib/patch-clean.mjs";
 
 const ROOT = process.cwd();
 const PORT = 3094;          // 启动器（open-boot 服务模式）

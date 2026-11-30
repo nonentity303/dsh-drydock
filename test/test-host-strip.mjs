@@ -23,8 +23,8 @@ import {
 	hostProfilePath,
 	readHostProfile,
 	resolveHostForm
-} from "./lib/host-profile.mjs";
-import { ENV_MODULES, auditModules, loadModules, modulePath, planModules } from "./lib/host-registry.mjs";
+} from "../lib/host-profile.mjs";
+import { ENV_MODULES, auditModules, loadModules, modulePath, planModules } from "../lib/host-registry.mjs";
 
 const results = [];
 async function verify(name, fn) {

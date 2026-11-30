@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { verifyProfile } from "./lib/preflight.mjs";
+import { verifyProfile } from "../lib/preflight.mjs";
 import {
 	OWNER_MARKER,
 	__internals,
@@ -23,9 +23,9 @@ import {
 	resolveDshHome,
 	selfHealAfterRecovery,
 	stripBom
-} from "./lib/rescue-profile.mjs";
+} from "../lib/rescue-profile.mjs";
 
-const ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BIN = join(ROOT, "bin", "dsh-boot.mjs");
 const KEEP = process.argv.includes("--keep");
 const TEMPS = [];
@@ -603,7 +603,7 @@ try {
 		check("--help 写了退出码 3 的语义", help.stdout.includes("3=被安全门拒绝"), help.stdout.slice(0, 200));
 		check("--help 是中文", help.stdout.includes("退出码"));
 
-		const bin = await import("./bin/dsh-boot.mjs");
+		const bin = await import("../bin/dsh-boot.mjs");
 		const parsed = bin.parseArgs(["--heal-recovery", "--apply", "--confirm", "web", "--allow-desktop", "--profile", join(tmpdir(), "x")]);
 		checkEqual("parseArgs: healRecovery", parsed.healRecovery, true);
 		checkEqual("parseArgs: apply", parsed.apply, true);

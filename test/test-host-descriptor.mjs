@@ -19,9 +19,9 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HOST_DESCRIPTOR_SCHEMA, HOST_PRODUCTS, communityClientSignals, describeHost, desktopRuntimeInfo, formatHostLine } from "./lib/host-descriptor.mjs";
-import { CAPABILITIES, capabilitiesFor } from "./lib/capabilities.mjs";
-import { HOST_OVERRIDE_ENV } from "./lib/host-profile.mjs";
+import { HOST_DESCRIPTOR_SCHEMA, HOST_PRODUCTS, communityClientSignals, describeHost, desktopRuntimeInfo, formatHostLine } from "../lib/host-descriptor.mjs";
+import { CAPABILITIES, capabilitiesFor } from "../lib/capabilities.mjs";
+import { HOST_OVERRIDE_ENV } from "../lib/host-profile.mjs";
 
 const CJK = /[\u4e00-\u9fff]/;
 const tmpRoots = [];

@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
+const HERE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DAEMON = join(HERE, "bin", "rescue-daemon.mjs");
 
 /** 与 lib/index.js / bin/rescue-daemon.mjs 保持一致的期望值（精确字符串比较）。 */

@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LEGACY_OWNER_MARKERS, OWNER_MARKER } from "./lib/rescue-profile.mjs";
+import { LEGACY_OWNER_MARKERS, OWNER_MARKER } from "../lib/rescue-profile.mjs";
 import {
 	PATCH_INVENTORY_SCHEMA,
 	anchorsFor,
@@ -26,10 +26,10 @@ import {
 	parsePatchDocument,
 	planReplay,
 	replayDigest
-} from "./lib/patch-inventory.mjs";
-import { HELP_TEXT, main as upgradeMain } from "./bin/drydock-upgrade.mjs";
+} from "../lib/patch-inventory.mjs";
+import { HELP_TEXT, main as upgradeMain } from "../bin/drydock-upgrade.mjs";
 
-const ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CJK = /[\u4e00-\u9fff]/;
 const tmpRoots = [];
 

@@ -28,10 +28,10 @@ import {
 	parseVersion,
 	recordGateAudit,
 	satisfiesRange
-} from "./lib/compat.mjs";
+} from "../lib/compat.mjs";
 
 const CJK = /[\u4e00-\u9fff]/;
-const ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** 工具版本动态读 package.json（版本号升级不该让这条断言变红）。 */
 const PKG_VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 const NOW = new Date("2026-11-30T12:00:00.000Z");

@@ -27,7 +27,7 @@ import {
 	isOwnLauncherOwner,
 	normalizeWatchdogState,
 	watchdogStatus
-} from "./lib/watchdog.mjs";
+} from "../lib/watchdog.mjs";
 
 const results = [];
 function check(name, fn) {

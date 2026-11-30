@@ -425,7 +425,7 @@ tar -xOzf dsh-plugin-manager-pro-0.8.3.tgz package/lib/index.js     | grep -c 'A
 | # | 步骤 | 命令 | 通过标准 |
 |---|---|---|---|
 | 1 | 搭隔离环境 | 独立 `DSH_HOME` + 克隆 profile（排除 `node_modules` 后重建）+ 非默认端口（如 3090/3091/3092） | 真机 3080/3081/4081 全程未被动过（记录前后 pid 与注册表值） |
-| 2 | 装候选件，跑通**全部新功能** | `dsh plugin --profile <名> add <候选 tgz> --config.minimumReleaseAge=0`；`node test-launcher.mjs --strict` / `npm test` | 四套件全绿；**启动器断言数以 `node test-launcher.mjs --strict` 的输出为准**（别把历史数字抄进报告）；**每个新功能**都有命令原文 + 输出 + 截图或用户点检清单 |
+| 2 | 装候选件，跑通**全部新功能** | `dsh plugin --profile <名> add <候选 tgz> --config.minimumReleaseAge=0`；`node test/test-launcher.mjs --strict` / `npm test` | 四套件全绿；**启动器断言数以 `node test/test-launcher.mjs --strict` 的输出为准**（别把历史数字抄进报告）；**每个新功能**都有命令原文 + 输出 + 截图或用户点检清单 |
 | 3 | 补彩排结论 | 需要时按 §9 跑引擎升级彩排的三类破坏性变更（行 id / 槽位 / 包存在性） | 结论写进 `docs/releases/<版本>.md` 的「验证」段；**未取得的证据如实记为"未取得"** |
 
 ### ② 打包（canonical 路径 + 记录指纹）
@@ -556,13 +556,13 @@ CI 路径不变：`git tag v<version>` + push → `release.yml` 自己派生 dis
 |---|---|---|
 | C1 | 通道与版本号一致 | `node tools/dev/channels.mjs --print-channel` 的输出 == 你预期的通道 |
 | C2 | 通道配置自身合法 | `node tools/dev/channels.mjs --check` exit 0 |
-| C3 | 跨文件不漂移 | `node test-channels.mjs` 全绿 |
-| C4 | 网页运行时没被桌面代码污染 | `node test-isolation.mjs` 全绿（热文件改动超 +80/−20 时另需在 PR 写"web 影响面"） |
+| C3 | 跨文件不漂移 | `node test/test-channels.mjs` 全绿 |
+| C4 | 网页运行时没被桌面代码污染 | `node test/test-isolation.mjs` 全绿（热文件改动超 +80/−20 时另需在 PR 写"web 影响面"） |
 | C5 | GitHub Release 标记正确 | 网页正式版 → **Latest**；任何预发布 → **Pre-release** 且 `--latest=false`；标题：网页主线就是版本号，其它通道加前缀 `[桌面] ` / `[社区桌面] ` |
 | C6 | 桌面通道必须真机验证 | 在真桌面运行时跑一遍「离线诊断 → 能力表快照 → 救援 profile 预演」；**未验证就在 Release 正文写"未真机验收"**，不得暗示已验收 |
 | C7 | 用户装得上 | 桌面通道用 `dsh-drydock@desktop` 或显式版本号；**不要**写"装最新版"（26 小时冷静期见 §8） |
-| C8 | 环境剥离清单可读 | `npx dsh-drydock-modules --audit`：确认本环境被剥离的文件/行数与预期一致；`node test-host-strip.mjs` 全绿（新增环境专属模块必须先在 `lib/host-registry.mjs` 登记，否则它不会被剥离、也不会出现在清单里） |
-| C9 | README 首屏未被手册化 | `node test-docs.mjs` 有硬上限（`README.md` ≤ 180 行、前 80 行必须含「安装」「升级自查」）；桌面/剥离细节一律进 `docs/` |
+| C8 | 环境剥离清单可读 | `npx dsh-drydock-modules --audit`：确认本环境被剥离的文件/行数与预期一致；`node test/test-host-strip.mjs` 全绿（新增环境专属模块必须先在 `lib/host-registry.mjs` 登记，否则它不会被剥离、也不会出现在清单里） |
+| C9 | README 首屏未被手册化 | `node test/test-docs.mjs` 有硬上限（`README.md` ≤ 180 行、前 80 行必须含「安装」「升级自查」）；桌面/剥离细节一律进 `docs/` |
 
 ### 11.4 迁移口径（历史怎么处理）
 

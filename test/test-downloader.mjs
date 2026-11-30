@@ -11,7 +11,7 @@ import { once } from "node:events";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { classifyUrl, cleanupDownload, downloadUrl } from "./lib/downloader.js";
+import { classifyUrl, cleanupDownload, downloadUrl } from "../lib/downloader.js";
 
 const checks = [];
 const record = (name, ok, detail) => {
@@ -407,7 +407,7 @@ try {
 
 	// ---- 19) 代码静态断言：确实流式（没有整体读进内存的写法） ----
 	{
-		const src = readFileSync(new URL("./lib/downloader.js", import.meta.url), "utf8");
+		const src = readFileSync(new URL("../lib/downloader.js", import.meta.url), "utf8");
 		record("实现里没有 readFileSync（不把包整体读进内存）", !/readFileSync/.test(src));
 		record("响应体按块迭代 (for await … of response.body)", /for await \(const chunk of response\.body\)/.test(src));
 		record("摘要边写边算（hash.update(buf) 在写盘循环里）", /for \(const hash of hashStates\.values\(\)\) hash\.update\(buf\);/.test(src));

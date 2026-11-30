@@ -27,7 +27,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
  * host 入口允许的本地模块（白名单：**只增不改**，每加一个都要能说清"它是纯函数、无副作用"）。

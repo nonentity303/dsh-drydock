@@ -25,7 +25,7 @@ import {
 	readBootSnapshot,
 	updateEngineSnapshot,
 	writeBootSnapshot
-} from "./lib/boot-snapshot.mjs";
+} from "../lib/boot-snapshot.mjs";
 
 const results = [];
 function check(name, fn) {

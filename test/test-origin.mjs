@@ -12,7 +12,7 @@
 import {
 	DESKTOP_APP_ORIGIN, allowedOriginsOf, guardDesktopToken, guardWriteRequest, mintDesktopToken,
 	newApiToken, sameOriginOf, writeOriginPolicyFromEnv
-} from "./lib/enginectl.mjs";
+} from "../lib/enginectl.mjs";
 
 const argv = process.argv.slice(2);
 if (argv.includes("--help") || argv.includes("-h")) {

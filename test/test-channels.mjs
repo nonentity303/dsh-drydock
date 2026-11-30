@@ -16,9 +16,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadChannels, resolveVersion, validateChannels, stableChannelName } from "./tools/dev/channels.mjs";
+import { loadChannels, resolveVersion, validateChannels, stableChannelName } from "../tools/dev/channels.mjs";
 
-const ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const results = [];
 function check(name, fn) {

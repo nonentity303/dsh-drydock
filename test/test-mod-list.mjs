@@ -22,9 +22,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PluginManagerPro, __internals } from "./lib/index.js";
-import { FALLBACK_HIDDEN_BUNDLES, classifyBundle, DRYDOCK_LOCKED_CORE_PACKAGES } from "./lib/bundles-official.mjs";
-import { classifyProfileBundles, isCoreBundle, listBundles, setBundleEnabled } from "./bin/open-boot.mjs";
+import { PluginManagerPro, __internals } from "../lib/index.js";
+import { FALLBACK_HIDDEN_BUNDLES, classifyBundle, DRYDOCK_LOCKED_CORE_PACKAGES } from "../lib/bundles-official.mjs";
+import { classifyProfileBundles, isCoreBundle, listBundles, setBundleEnabled } from "../bin/open-boot.mjs";
 
 const results = [];
 function check(name, fn) {

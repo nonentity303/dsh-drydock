@@ -15,7 +15,7 @@
 > ⚠️ 刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住：装不到或装完还是旧版时，**显式写版本号**（见下方安装）。
 > 版本与通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)：`-desktop.N` = 桌面通道、`-rc.N` = 网页预发布、无后缀 = 正式版。
 
-## 四个主打特色
+## 五个主打特色
 
 ### ① 独立救援工具链：引擎挂了还能救
 3081 启动器（`/` 打开即自检启动、`/plugins` 兜底管理页、`/rescue` 救援页）与 3082 备份救援守护跑在**独立进程、独立端口**，不依赖 Cordis 运行时；`verify / fix / start / stop / status` 带明确退出码（0 就绪 / 1 启动失败 / 2 修复未完成），可被外部脚本调用。→ [docs/RESCUE.md](docs/RESCUE.md)
@@ -29,7 +29,7 @@
 ### ④ 3081 兜底页 + 引擎外灾看门狗
 引擎挂了也能在 `http://127.0.0.1:3081/plugins` 启停 / 更新 / 卸载 / 体检 / 重启引擎；**常驻守护同时盯着引擎健康**：连续 2 次不健康就自动拉起（与「重启引擎」同一条直达路径），启动器自己卡死也会被回收重拉；你点了「停止引擎」它就不动手。全中文界面、深浅主题自动跟随系统偏好；Windows / macOS / Linux 全平台（开机自启管理目前为 Windows）。→ [docs/USAGE.md](docs/USAGE.md)
 
-### ⑤ 运维内核：宿主 / 兼容 / 补丁 / 证据（1.1.1）
+### ⑤ 运维内核：宿主 / 兼容 / 补丁 / 证据
 `dsh-drydock-doctor` 现在能回答「我在什么宿主上、这个宿主复核过没有、升级后哪些本地补丁需要重放」；装/更新先过**复核表门禁**（未验证宿主默认拒绝，`DSH_DRYDOCK_FORCE_HOST=1` 强制并留审计）；`dsh-drydock-verify` 产出带 30 天有效期的机器可读证据（失败也产证据）。→ [docs/兼容门禁-reviewed-hosts.md](docs/兼容门禁-reviewed-hosts.md) · [docs/补丁清点与升级.md](docs/补丁清点与升级.md) · [schema/README.md](schema/README.md)
 
 ## 安装（30 秒）
@@ -92,7 +92,8 @@ npx dsh-drydock-modules --audit                             # ④ 本环境永�
 → [docs/环境自适应与剥离.md](docs/环境自适应与剥离.md) · [docs/桌面版移植-1.1.0设计.md](docs/桌面版移植-1.1.0设计.md)
 > ⚠️ 桌面能力有 fixture + 注入式单测覆盖，但**真机链路未验收**：首次请先跑 `dsh-drydock-doctor`。
 
-## 1.1.3 发布说明（自更新链路收口 + 运维内核）
+## 1.1.4 发布说明（安全修复 + 自更新收口 + 运维内核）
+- **1.1.4 = 安全修复**：`zod` 升到 `^4.6.6`（GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404：数组校验逐元素累积 issue，超大数组可耗尽内存）+ 所有对外入参数组加业务上界（批量 500 / 来源 50 / 证据 checks 100 / 矩阵 10000）。
 - **1.1.3 = 自更新收口**：修完三个真机上会出事的缺陷 —— ① `--fetch` 假失败（下载器成功词是 `downloaded`，旧代码只认 `ok/success`）；② 装完**重启必抛错**、引擎停着（worker 把目录按位置传给只收选项对象的 `startEngine`）；③ 暂存文件留在系统临时目录（「稍后」再装会 ENOENT）。另修：重启抛错也回滚并重新拉起引擎、`running` 不再被误判「已完成」、管理台陈旧态不再误报、`--rollback` 不再写死 web 形态、worker 端口取 PID 文件里的真实值。
 - **已撤回 1.1.1 / 1.1.2**（npm deprecate + unpublish）：它们带上面 ①②③ 缺陷，请用 **1.1.3**（或更早的 1.1.0）。本版仍包含 1.1.1 的**运维内核**（宿主描述 / 兼容门禁 / 补丁清点 / 证据生成器）与 1.1.0 的两处自更新修复。
 - 验证：`.dsh-test-engine` 隔离引擎用**真实 registry** 连跑两轮 `1.1.1 → 1.1.2`，停引擎 / 装 / 起 / 健康 / 完成五步全绿（`test-self-update.mjs` 28 checks）。
@@ -167,7 +168,7 @@ npx dsh-drydock-modules --audit                             # ④ 本环境永�
 | [docs/宿主描述与桌面消歧.md](docs/宿主描述与桌面消歧.md) 等 | **1.1.1 运维内核**：宿主描述与[桌面消歧](docs/宿主描述与桌面消歧.md) · [兼容门禁](docs/兼容门禁-reviewed-hosts.md) · [补丁清点](docs/补丁清点与升级.md) · [证据 schema](schema/README.md) |
 | [CHANGELOG.md](CHANGELOG.md) | 版本历史（脚本生成） |
 | [docs/releases/](docs/releases/) | 每版发布说明（本页对应 [1.1.0-desktop.3](docs/releases/1.1.0-desktop.3.md)） |
-| [docs/README-full.md](docs/README-full.md) | 0.9.1 时代完整存档（能力对比 / 兼容矩阵全文），**非当前手册** |
+| [docs/archive/README-v0.9.1-full.md](docs/archive/README-v0.9.1-full.md) | v0.9.1 时代的**归档全文**（能力对比 / 兼容矩阵），**非当前手册**，仅作历史参考 |
 
 ## 许可证
 

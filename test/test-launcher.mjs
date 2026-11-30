@@ -59,7 +59,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
-const ROOT = fileURLToPath(new URL(".", import.meta.url));
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const STRICT = process.argv.includes("--strict") || process.env.LAUNCHER_STRICT === "1";
 const WIN = process.platform === "win32";
 /**
@@ -853,7 +853,7 @@ if (WIN && realRunValuesAtStart === null) {
 // ---------------------------------------------------------------- 1. enginectl
 console.log("== 1. lib/enginectl.mjs ==");
 const { ENGINE_PORT, engineHealth, launcherHealth, probe, readPid, waitForEngine, readEngineLog, isAlive, portOwner, portOwnerProbe, processImageProbe, looksLikeProfileDir, validatePortValue, createSingleFlight, guardWriteRequest, newApiToken, allowedOriginsOf } =
-	await import("./lib/enginectl.mjs");
+	await import("../lib/enginectl.mjs");
 
 ok("enginectl.ENGINE_PORT === 3080（引擎端口契约；仅断言常量，不连接）", ENGINE_PORT === 3080, `got ${ENGINE_PORT}`);
 
@@ -1064,7 +1064,7 @@ ok("enginectl.readEngineLog: 无日志文件 → 空串（不抛）", readEngine
 
 // ---------------------------------------------------------------- 2. preflight
 console.log("== 2. lib/preflight.mjs ==");
-const { verifyProfile, fixProfile, isolateFailedEntries } = await import("./lib/preflight.mjs");
+const { verifyProfile, fixProfile, isolateFailedEntries } = await import("../lib/preflight.mjs");
 
 const BAD = "pm-launcher-missing-bundle";
 const pf = writeProfile(tempDir("pm-launcher-preflight-"), ["@deepseek-ai/dsh-base", BAD]);
@@ -1108,7 +1108,7 @@ console.log("== 3. bin/open-boot.mjs（parseArgs + shim 编码）==");
 let openBoot = null;
 try {
 	process.env.DSH_LAUNCHER_IMPORT_ONLY = "1";
-	openBoot = await import("./bin/open-boot.mjs");
+	openBoot = await import("../bin/open-boot.mjs");
 } catch (error) {
 	ok("open-boot 可被 import（isDirectRun/import-only 守卫存在，便于测试）", false,
 		error instanceof Error ? error.message : String(error));
@@ -1886,7 +1886,7 @@ console.log("== 11. R7 救援入口（3081）与端口分工（rescue-daemon →
 	let rescueMod = null;
 	try {
 		process.env.DSH_LAUNCHER_IMPORT_ONLY = "1";
-		rescueMod = await import("./bin/rescue-daemon.mjs");
+		rescueMod = await import("../bin/rescue-daemon.mjs");
 	} finally {
 		delete process.env.DSH_LAUNCHER_IMPORT_ONLY;
 	}
@@ -2606,8 +2606,8 @@ console.log("== 17. 跨平台与工具类修复（t4：C-05 弹窗假成功 / C-
 	const norm = (paths) => paths.map((p) => p.split(/[\\/]/).join("/"));
 	const { bootWindowPlan, buildBootWindowScript, shQuote, launchViaCandidates, verifyLauncherExit, detectAvailableTerminals, BOOT_TERMINALS,
 		parseLsofListenerPid, parseSsListener, parseProcNetTcpListeners, pickProcListenerInode, findPidBySocketInode, resolvePortOwner, resolveProcessImage } =
-		await import("./lib/enginectl.mjs");
-	const platformMod = await import("./lib/platform.js");
+		await import("../lib/enginectl.mjs");
+	const platformMod = await import("../lib/platform.js");
 	const {
 		npmGlobalRootChain, npmGlobalRootReport, npmGlobalRoots, probeNpmGlobalRootDetailed, resolveNpmCliPath,
 		npmRootFromPrefix, scanVersionDirs, scanVersionManagerDirs, NPM_GLOBAL_ROOT_COVERAGE
@@ -2834,7 +2834,7 @@ console.log("== 17. 跨平台与工具类修复（t4：C-05 弹窗假成功 / C-
 				`ctrl1="${ctrl1.slice(0, 80)}" | ctrl2="${ctrl2.slice(0, 80)}"`);
 		}
 		const perfScript = `
-			const m = await import(${JSON.stringify(new URL("./lib/platform.js", import.meta.url).href)});
+			const m = await import(${JSON.stringify(new URL("../lib/platform.js", import.meta.url).href)});
 			const t1 = Date.now();
 			const roots = m.npmGlobalRoots();
 			const t2 = Date.now();

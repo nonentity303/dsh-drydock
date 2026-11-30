@@ -18,9 +18,9 @@
  */
 process.env.DSH_LAUNCHER_IMPORT_ONLY = "1"; // 导入 open-boot 时不得就地起服务（会 bind 3081）
 
-const { bootPageHtml, pluginsPageHtml } = await import("./bin/open-boot.mjs");
-const { rescuePageHtml } = await import("./bin/rescue-daemon.mjs");
-const { RESCUE_HTML } = await import("./lib/rescue.js");
+const { bootPageHtml, pluginsPageHtml } = await import("../bin/open-boot.mjs");
+const { rescuePageHtml } = await import("../bin/rescue-daemon.mjs");
+const { RESCUE_HTML } = await import("../lib/rescue.js");
 const { readFileSync } = await import("node:fs");
 
 let pass = 0;
@@ -209,7 +209,7 @@ ok("反馈不止写日志：三页都有可见的 toast / 状态行 / 结果区�
 
 // ---------------------------------------------------------------- B3 /rescue 救援页 XSS
 console.log("\n== B3 /rescue 救援页 XSS（动态值不拼进 onclick）==");
-const rescueSrc = readFileSync(new URL("./lib/rescue.js", import.meta.url), "utf8");
+const rescueSrc = readFileSync(new URL("../lib/rescue.js", import.meta.url), "utf8");
 
 // —— 1. 静态：拼接式 onclick 必须彻底消失，只剩无参静态调用
 const onclickAttrs = [...RESCUE_HTML.matchAll(/onclick="([^"]*)"/g)].map((m) => m[1]);

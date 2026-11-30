@@ -28,9 +28,9 @@ import { fileURLToPath } from "node:url";
 import {
 	DESKTOP_APP_ORIGIN, allowedOriginsOf, corsAllowedOrigin, corsPreflightResponse, corsResponseHeaders,
 	guardWriteRequest, newApiToken, writeOriginPolicyFromEnv
-} from "./lib/enginectl.mjs";
+} from "../lib/enginectl.mjs";
 
-const SELF_DIR = fileURLToPath(new URL(".", import.meta.url));
+const SELF_DIR = fileURLToPath(new URL("..", import.meta.url));
 const argv = process.argv.slice(2);
 if (argv.includes("--help") || argv.includes("-h")) {
 	console.log("用法: node test-cors.mjs [--unit-only]（v1.1.0 M6 CORS 预检闭环契约测试；默认含真 HTTP 端到端，跑完清理临时服务）");
@@ -545,7 +545,7 @@ try {
 
 // ---------------------------------------------------------------- 10. S2 套件复核（零回归的第二道保险）
 console.log("== 10. 复核 S2 的 test-origin.mjs（不改它，只跑一遍确认零回归） ==");
-const originSuite = join(SELF_DIR, "test-origin.mjs");
+const originSuite = join(SELF_DIR, "test", "test-origin.mjs");
 if (existsSync(originSuite)) {
 	const code = await new Promise((resolveCode) => {
 		const child = spawn(process.execPath, [originSuite], { cwd: SELF_DIR, stdio: "ignore", windowsHide: true });

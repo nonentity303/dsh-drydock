@@ -82,9 +82,9 @@ jobs:
         run: |
           node tools/dev/compat-scan.mjs --root .
           node build.mjs
-          node test-bundle.mjs
-          node test-render.mjs
-          node test-launcher.mjs --strict
+          node test/test-bundle.mjs
+          node test/test-render.mjs
+          node test/test-launcher.mjs --strict
         env:
           COREPACK_ENABLE_STRICT: 0
           npm_config_ignore_workspace_root_check: "true"
@@ -140,9 +140,9 @@ jobs:
         run: |
           node tools/dev/compat-scan.mjs --root .
           node build.mjs
-          node test-bundle.mjs
-          node test-render.mjs
-          node test-launcher.mjs --strict
+          node test/test-bundle.mjs
+          node test/test-render.mjs
+          node test/test-launcher.mjs --strict
         env:
           COREPACK_ENABLE_STRICT: 0
           npm_config_ignore_workspace_root_check: "true"

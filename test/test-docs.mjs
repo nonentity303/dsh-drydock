@@ -10,7 +10,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const results = [];
 /** 记录一条断言；不抛异常，最后统一汇总（一次跑出所有问题比逐条修快）。 */
@@ -97,17 +97,18 @@ check("README.md 含 hero 定位句「当引擎起不来的时候，它还在」
 	if (!readme.includes("当引擎起不来的时候，它还在")) throw new Error("缺少 hero 定位句");
 	return "hero 句在位";
 });
-check("README.md 有「四个主打特色」且四类特色齐全", () => {
-	if (!/四个主打特色/.test(readme)) throw new Error("缺「四个主打特色」小节");
+check("README.md 有「五个主打特色」且五类特色齐全", () => {
+	if (!/五个主打特色/.test(readme)) throw new Error("缺「五个主打特色」小节");
 	const needed = {
 		"独立救援工具链": /独立救援工具链/,
 		"事务化卸载": /事务化卸载/,
 		"更新源信任模型": /更新源信任模型/,
-		"3081 兜底页": /3081\s*兜底页/,
+		"3081 兜底页 + 看门狗": /3081\s*兜底页/,
+		"运维内核（宿主/兼容/补丁/证据）": /运维内核/,
 	};
 	const missing = Object.entries(needed).filter(([, re]) => !re.test(readme)).map(([label]) => label);
 	if (missing.length > 0) throw new Error(`四个主打特色缺：${missing.join("、")}`);
-	return "4 类特色均在位";
+	return "5 类特色均在位";
 });
 check("README.md 前 80 行含「安装」与「升级自查」小节标题", () => {
 	const head = firstLines(readme, 80);
@@ -214,8 +215,8 @@ check("docs/README.md 索引包含 6 个新文档", () => {
 	return "6 个新文档均已入索引";
 });
 
-check("docs/README-full.md 标注为 0.9.1 存档、非当前手册", () => {
-	const text = readText("docs/README-full.md", "docs/README-full.md");
+check("docs/archive/README-v0.9.1-full.md 标注为 0.9.1 存档、非当前手册", () => {
+	const text = readText("docs/archive/README-v0.9.1-full.md", "存档全文");
 	if (!/0\.9\.1/.test(text)) throw new Error("没写 0.9.1 存档");
 	if (!/存档|归档/.test(text)) throw new Error("没写「存档 / 归档」");
 	if (!/不是当前版本手册|非当前手册|不是当前手册/.test(text)) throw new Error("没说明「不是当前版本手册」");
@@ -274,7 +275,7 @@ check("CHANGELOG.md 含本版条目", () => {
 // ── (j) 发布件一致性：scripts.test 末尾挂上本测试 ────────────────────────────────
 check("package.json scripts.test 末尾挂了 test-docs.mjs", () => {
 	const test = String(pkg.scripts?.test ?? "");
-	if (!/&& node test-docs\.mjs$/.test(test)) throw new Error(`scripts.test 末尾不是 "&& node test-docs.mjs"：${test.slice(-60)}`);
+	if (!/&& node test\/test-docs\.mjs$/.test(test)) throw new Error(`scripts.test 末尾不是 "&& node test/test-docs.mjs"：${test.slice(-60)}`);
 	return "已挂载";
 });
 

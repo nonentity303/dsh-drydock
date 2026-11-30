@@ -31,7 +31,7 @@
 
 - `engines.dsh` = `>=0.1.7-rc.2 <0.3.0-0`（`package.json`）。
 - 「已实测」记录来自彩排环境、干净环境装机报告与真机安装存档（`docs/releases/0.9.0-verify.md` 等）；开发工作区的 `upgrade-rehearsal/`、`audit/install-090/` 不进 npm 包。
-- 测试数量的口径以 `node test-launcher.mjs --strict` 的输出为准（会随代码树变化，不在文档里写死数字）。
+- 测试数量的口径以 `node test/test-launcher.mjs --strict` 的输出为准（会随代码树变化，不在文档里写死数字）。
 
 ### 二之一、发布通道 × 宿主（2026-11-27 起）
 

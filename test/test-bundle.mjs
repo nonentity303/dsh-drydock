@@ -87,7 +87,7 @@ console.log("  inject  =", JSON.stringify(exported.inject));
 console.log("  exports =", Object.keys(exported).join(", "));
 
 // ---- 远端契约（TYPERT_REMOTE）：marketCatalog / marketInstall
-const { TYPERT_REMOTE } = await import("./lib/remote.js");
+const { TYPERT_REMOTE } = await import("../lib/remote.js");
 const methods = new Map(TYPERT_REMOTE.descriptors.map((d) => [d.method, d]));
 const failures = [];
 if (methods.has("marketSearch")) failures.push("legacy marketSearch descriptor still present");
@@ -358,7 +358,7 @@ console.log("V0.8 CONTRACT OK: uninstall-preview/transaction/undo/source-overrid
 
 // ---- rescue 页 wire 格式回归：method 必须传完整命名空间端点且原样透传（勿拼接）
 const { readFileSync: readRescue } = await import("node:fs");
-const rescueSrc = readRescue(new URL("./lib/rescue.js", import.meta.url), "utf8");
+const rescueSrc = readRescue(new URL("../lib/rescue.js", import.meta.url), "utf8");
 const rescueChecks = [];
 if (!/const BASE = "\/api";/.test(rescueSrc)) rescueChecks.push("rescue BASE should be /api");
 if (!/fetch\(BASE \+ "\/" \+ method/.test(rescueSrc)) rescueChecks.push("rescue fetch must keep BASE + '/' + method");
@@ -371,7 +371,7 @@ if (rescueChecks.length > 0) {
 console.log("RESCUE WIRE OK: full-namespace rpc calls, passthrough method");
 
 // ---- readme-intro 提取：标题/徽章/空行/链接/代码/截断 + 缓存 + zh 优先
-const { extractIntro, readmeIntro } = await import("./lib/readme-intro.js");
+const { extractIntro, readmeIntro } = await import("../lib/readme-intro.js");
 const introChecks = [];
 const sample = [
 	"# dsh-market",
@@ -424,7 +424,7 @@ if (introChecks.length > 0) {
 console.log("README-INTRO OK: readmeIntro zh>description>readme priority + missing");
 
 // ---- 跨平台：npm 全局根候选（win/linux/mac）+ host 无 require + 下载器平台分支
-const { npmGlobalRootsFor } = await import("./lib/platform.js");
+const { npmGlobalRootsFor } = await import("../lib/platform.js");
 const platformChecks = [];
 // join() 在 Windows 上输出 "\"，统一规范化为 "/" 再比较
 const norm = (paths) => paths.map((p) => p.split(/[\\/]/).join("/"));
@@ -456,7 +456,7 @@ if (platformChecks.length > 0) {
 console.log("PLATFORM OK: npm global roots win/linux/dedup");
 
 // host bundle 是 ESM：方法体内不得再出现 require（除 restartHarness 桥接模板 1 处）
-const indexSrc = readRescue(new URL("./lib/index.js", import.meta.url), "utf8");
+const indexSrc = readRescue(new URL("../lib/index.js", import.meta.url), "utf8");
 const codeOnly = indexSrc.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
 const requireUses = (codeOnly.match(/require\(/g) || []).length;
 if (requireUses !== 1) {
@@ -465,7 +465,7 @@ if (requireUses !== 1) {
 }
 console.log("HOST-REQUIRE OK: no stray require() in host code");
 // downloader 外部工具检测必须是跨平台分支
-const dlSrc = readRescue(new URL("./lib/downloader.js", import.meta.url), "utf8");
+const dlSrc = readRescue(new URL("../lib/downloader.js", import.meta.url), "utf8");
 if (!/process\.platform === "win32" \? "where" : "which"/.test(dlSrc)) {
 	console.error("DOWNLOADER-PLATFORM FAIL: detectExternal must branch where/which by platform");
 	process.exit(1);
@@ -473,8 +473,8 @@ if (!/process\.platform === "win32" \? "where" : "which"/.test(dlSrc)) {
 console.log("DOWNLOADER-PLATFORM OK: aria2c detection branches where/which");
 
 // ---- 更新源聚合：取最高版本 + 并列随机（官方源权重一致，不偏列表顺序）
-const { aggregateLatest } = await import("./lib/aggregate.js");
-const { compareVersions } = await import("./lib/compare-versions.js");
+const { aggregateLatest } = await import("../lib/aggregate.js");
+const { compareVersions } = await import("../lib/compare-versions.js");
 const aggregateChecks = [];
 // 版本比较
 if (compareVersions("1.2.0", "1.2.0-rc.1") !== 1) aggregateChecks.push("compareVersions: release > prerelease");
@@ -524,10 +524,12 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	const bytes = Buffer.byteLength(code);
 	const gzip = gzipSync(Buffer.from(code)).length;
 	const lines = code.split("\n").length;
-	// 体积：minify 后实测 ~256 KB（修复前 796,658 B）；阈值留足余量但足以区分「有没有 minify」
-	if (bytes > 320000) sizeChecks.push(`client.js 仍偏大：${bytes} B（修复前 796,658 B；minify 后应 ≤ 320 KB）`);
-	// gzip：修复前 123,064 B → 现在 ~66 KB（含 locale 裁剪）
-	if (gzip > 80000) sizeChecks.push(`gzip 仍偏大：${gzip} B（修复前 123,064 B；应 ≤ 80 KB）`);
+	// 体积（1.1.4 校准）：zod 4.4.3 → 4.6.6（CVE-2023-54404 修复）后，客户端打包进来的 zod core 变大，
+	// minify 后从 ~256 KB 涨到约 326 KB（gzip ~89 KB）。这是**安全修复的必要代价**：旧包里的客户端同样含漏洞版 zod。
+	// 预算按「必须仍能区分是否 minify」设：体积 ≤ 360 KB、gzip ≤ 96 KB（未 minify 时为 796,658 B / 123,064 B）。
+	// 后续优化见 dev-docs/drydock-1.1.4-性能优化方案.md（懒加载/拆分 remote schema，可把这部分再压回去）。
+	if (bytes > 360000) sizeChecks.push(`client.js 仍偏大：${bytes} B（未 minify 时 796,658 B；当前预算 ≤ 360 KB）`);
+	if (gzip > 96000) sizeChecks.push(`gzip 仍偏大：${gzip} B（未 minify 时 123,064 B；当前预算 ≤ 96 KB）`);
 	// 未 minify 的产物是 1.8 万行；minify 后个位数~几十行
 	if (lines > 400) sizeChecks.push(`client.js 未 minify：${lines} 行（minify 后应 ≤ 400）`);
 	// React 必须仍在外部模块表（审计 P-01 确认 external 生效；本地构建不得回退成内联）
@@ -559,7 +561,7 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	const { readdirSync } = await import("node:fs");
 	const { dirname, join } = await import("node:path");
 	const { fileURLToPath } = await import("node:url");
-	const HERE = dirname(fileURLToPath(import.meta.url));
+	const HERE = join(dirname(fileURLToPath(import.meta.url)), "..");
 	const fsCount = createRequireForCount(import.meta.url)("node:fs");
 	const fsKeys = ["existsSync", "statSync", "readFileSync"];
 	const fsCounts = Object.fromEntries(fsKeys.map((k) => [k, 0]));
@@ -573,7 +575,7 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	}
 	// 先打补丁再加载被测模块（双保险：即使某些绑定在 import 时快照，sync 之后也会刷新）
 	syncBuiltinESMExports();
-	const { PluginManagerPro, __internals } = await import("./lib/index.js");
+	const { PluginManagerPro, __internals } = await import("../lib/index.js");
 	const resetFsCounts = () => { for (const k of fsKeys) fsCounts[k] = 0; };
 
 	const perfNames = [];
@@ -666,8 +668,8 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 //     为参照，逐条目对照 host 的新判定。
 {
 	const m3Checks = [];
-	const M = await import("./lib/bundles-official.mjs");
-	const H = await import("./lib/index.js");
+	const M = await import("../lib/bundles-official.mjs");
+	const H = await import("../lib/index.js");
 	const internals = H.__internals;
 
 	// 官方 0.2.2-rc.5 的逐字期望值（与 lib/bundles-official.mjs 的静态回落副本互相钉死：
@@ -859,7 +861,7 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	{
 		const { pathToFileURL, fileURLToPath } = await import("node:url");
 		const { dirname, join } = await import("node:path");
-		const HERE = dirname(fileURLToPath(import.meta.url));
+		const HERE = join(dirname(fileURLToPath(import.meta.url)), "..");
 		const m3Entries = [
 			{ id: "m3-e1", options: { id: "m3-cfg-base", name: "@deepseek-ai/dsh-base" }, fiber: void 0, _initTask: void 0 },
 			{ id: "m3-e2", options: { id: "m3-cfg-headless", name: "@deepseek-ai/dsh-headless" }, fiber: void 0, _initTask: void 0 },

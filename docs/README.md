@@ -19,7 +19,7 @@
 | [../schema/README.md](../schema/README.md) | **T4 证据 schema**：`evidence-v1` / `matrix-v1` / `badge-v1` 三份 JSON Schema 的字段、30 天过期策略、生成与校验命令（`tools/dev/gen-schema.mjs`）、「不永久背书」口径 |
 | [../evidence/README.md](../evidence/README.md) | **T4 证据样例**：真实本地 tgz 的浅档实测（pass）+ 故意失败样例（fail）、复现命令、30 天过期与泄露纪律（证据只含包与版本信息） |
 | [自更新.md](自更新.md) | **drydock 升级自己**：权威源 + SRI 校验 + 暂存 + 「现在/稍后」+ detached worker（停引擎→装→健康检查→重启→失败回滚）、门禁表与状态机、哪部分还没接（客户端弹窗） |
-| [README-full.md](README-full.md) | **v0.9.1 时代的完整全文存档**（能力对比 / 兼容矩阵 / 权限与数据范围 / 故障排查 / 救砖速查），**不是当前手册**；当前中文入口见仓库根 [README.md](../README.md) |
+| [archive/README-v0.9.1-full.md](archive/README-v0.9.1-full.md) | **v0.9.1 时代的归档全文**（能力对比 / 兼容矩阵 / 权限与数据范围 / 故障排查 / 救砖速查），**不是当前手册**，仅作历史参考；当前中文入口见仓库根 [README.md](../README.md) |
 | [发布清单-rc2.md](发布清单-rc2.md) | **1.0.0 发布检查清单**（发 npm 前必跑项、dist-tag、回滚方案、发布后验证 URL、当日实测快照、一致性扫描结果；以 1.0.0-rc.2 名义起草，正式发行为 1.0.0）；口径仍以 RELEASING.md 为准 |
 | [releases/](releases/) | 每个版本的发布说明（当前版本以 `docs/releases/` 中最新文件为准；历史 `RELEASE_NOTES_*.md` 原样归档；`0.9.0-verify.md` 是干净环境装机验收报告）。预发布版由 `gen-changelog.mjs` 一并收录，段头带「（预发布）」标注 |
 | [review/](review/) | 审计与评审期的分析材料（`BUG_ANALYSIS_*.md`、`OPTIMIZATION_PLAN.md`、`PROBLEMS_README.md`、`IMPROVEMENTS_VERIFIED.md`）——历史快照，**不代表当前实现状态** |
@@ -37,17 +37,17 @@
   npm install          # 如遇 npm 拦截 esbuild 安装脚本：npm approve-scripts esbuild
   npm ci               # 依赖树必须来自 lockfile（见 RELEASING.md §2bis）
   node build.mjs       # src/client.jsx -> lib/client.js（可复现：连跑两次哈希相同）
-  node test-bundle.mjs # 构建产物契约（含 origin 来源契约）
-  node test-render.mjs # jsdom 真渲染回归（分区模型 / 徽章 / 推荐标签）
-  node test-integration.mjs # host 逻辑进程内集成（需 devDependency @deepseek-ai/dsh-home-paths）
-  node test-transactional.mjs # 事务性卸载回归
-  node test-launcher.mjs      # 启动器全量回归（--strict 把已知写域外缺陷算失败）
-  node test-docs.mjs          # 文档 / 版本号口径断言（离线、零依赖）
-  node test-host-descriptor.mjs # T1 宿主描述 / 官方桌面 vs 社区客户端只读识别
-  node test-compat.mjs        # T2 兼容门禁三态（semver 表驱动 / 过期 / force 审计）
-  node test-patch-inventory.mjs # T3 补丁清点 + 幂等重放（只读断言）
-  node test-evidence.mjs      # T4 evidence/matrix/badge schema 与 30 天过期
-  node test-evidence-cli.mjs  # T4 verify / matrix / badge 三个 CLI
+  node test/test-bundle.mjs # 构建产物契约（含 origin 来源契约）
+  node test/test-render.mjs # jsdom 真渲染回归（分区模型 / 徽章 / 推荐标签）
+  node test/test-integration.mjs # host 逻辑进程内集成（需 devDependency @deepseek-ai/dsh-home-paths）
+  node test/test-transactional.mjs # 事务性卸载回归
+  node test/test-launcher.mjs      # 启动器全量回归（--strict 把已知写域外缺陷算失败）
+  node test/test-docs.mjs          # 文档 / 版本号口径断言（离线、零依赖）
+  node test/test-host-descriptor.mjs # T1 宿主描述 / 官方桌面 vs 社区客户端只读识别
+  node test/test-compat.mjs        # T2 兼容门禁三态（semver 表驱动 / 过期 / force 审计）
+  node test/test-patch-inventory.mjs # T3 补丁清点 + 幂等重放（只读断言）
+  node test/test-evidence.mjs      # T4 evidence/matrix/badge schema 与 30 天过期
+  node test/test-evidence-cli.mjs  # T4 verify / matrix / badge 三个 CLI
   node tools/dev/gen-schema.mjs --check # schema/*.json 是否与 zod 定义逐字节一致
   node tools/smoke-plugins-api.mjs # 独立端口 + 临时 DSH_HOME 的 /plugins API 冒烟
   npm run check:vendor        # 迁移件内容级校验（tgz 内文件 sha256 == 工作树）

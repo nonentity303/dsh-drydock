@@ -11,7 +11,7 @@
 
 | 文件 | 说明 | 本次结论 |
 |---|---|---|
-| `dsh-drydock@1.1.0-rc.2.json` | 对仓库里已有的 `dsh-drydock-1.1.0-rc.2.tgz`（**离线**，不联网）跑浅档 | `pass`（5 项全通过） |
+| `dsh-drydock@1.1.0-rc.2.json` | 对 `dsh-drydock-1.1.0-rc.2.tgz`（从 GitHub Release 下载或 `npm pack` 自建，**离线**跑）的浅档实测 | `pass`（5 项全通过） |
 | `samples/drydock-broken-sample@0.0.1.json` | **故意失败**样例：包内 `dsh.bundle.patch` 指向的 `./missing.patch.yml` 不存在 | `fail`（`loadable-declaration` 失败） |
 | `samples/fixtures/drydock-broken-sample-0.0.1.tgz` | 上面失败样例用的坏 tgz（tar+gzip 手造，仅含 `package.json` 与 `README.md`） | — |
 | `../matrix.json`（仓库根） | **只汇总本目录顶层**的真实证据（不含过期；过期条数记 `skippedExpired`）；`samples/` 是刻意保留的反例，**不进矩阵** | 1 条，跳过过期 0 份 |
@@ -23,7 +23,7 @@
 
 ```bash
 # ① 真包浅档实测（应 exit 0，verdict=pass）
-node bin/drydock-verify.mjs dsh-drydock-1.1.0-rc.2.tgz --out evidence
+node bin/drydock-verify.mjs ./dsh-drydock-1.1.0-rc.2.tgz --out evidence   # tgz 需先从 Release 下载或 npm pack 产出
 
 # ② 故意失败样例（应 exit 1，verdict=fail，证据照常落盘；输出到 samples/ 以免污染矩阵）
 node bin/drydock-verify.mjs evidence/samples/fixtures/drydock-broken-sample-0.0.1.tgz --out evidence/samples

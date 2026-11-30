@@ -31,12 +31,12 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE_TOKEN = "sk-abcdef123456";
 const FAKE_EMAIL = "someone@example.com";
 
-const { collectDiagnostics, renderReport, detectHomeCandidates, parseCrashFilename, SCHEMA } = await import("./lib/diagnostics.mjs");
-const { HELP_TEXT } = await import("./bin/drydock-doctor.mjs");
+const { collectDiagnostics, renderReport, detectHomeCandidates, parseCrashFilename, SCHEMA } = await import("../lib/diagnostics.mjs");
+const { HELP_TEXT } = await import("../bin/drydock-doctor.mjs");
 const PACKAGE = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 let checks = 0;
@@ -780,7 +780,7 @@ await check("C-31 只读红线：--out 落在桌面安装目录时拒绝（exit 
 // 报 desktopHost.found:false → 用户以为工具不支持桌面版。
 
 await check("C-32 looksLikeDesktopExecutable：node.exe 不触发 resources 反推", async () => {
-	const { looksLikeDesktopExecutable } = await import("./lib/diagnostics.mjs");
+	const { looksLikeDesktopExecutable } = await import("../lib/diagnostics.mjs");
 	for (const exe of ["C:\\Program Files\\nodejs\\node.exe", "C:\\apps\\node22\\node.exe", "/usr/bin/node", "C:\\x\\nodejs.exe"]) {
 		eq(looksLikeDesktopExecutable(exe), false, `不应把 ${exe} 当桌面壳`);
 	}
@@ -793,7 +793,7 @@ await check("C-32 looksLikeDesktopExecutable：node.exe 不触发 resources 反�
 });
 
 await check("C-33 defaultResourcesDirs：execPath=node.exe 时不产出 <node目录>/resources", async () => {
-	const { defaultResourcesDirs } = await import("./lib/diagnostics.mjs");
+	const { defaultResourcesDirs } = await import("../lib/diagnostics.mjs");
 	const dirs = defaultResourcesDirs({
 		env: {},
 		homeDir: "C:\\Users\\u",
@@ -815,7 +815,7 @@ await check("C-33 defaultResourcesDirs：execPath=node.exe 时不产出 <node目
 });
 
 await check("C-34 discoverDesktopInstalls：认出自定义安装名 `DSH NEXT`（用户实测场景）", async () => {
-	const { discoverDesktopInstalls } = await import("./lib/diagnostics.mjs");
+	const { discoverDesktopInstalls } = await import("../lib/diagnostics.mjs");
 	// discoverDesktopInstalls 扫的是 <LOCALAPPDATA>\Programs\*，所以夹具要摆成这个形状
 	const localAppData = join(tmpRoot, "probe-localappdata");
 	const root = join(localAppData, "Programs");
@@ -846,7 +846,7 @@ await check("C-34 discoverDesktopInstalls：认出自定义安装名 `DSH NEXT`�
 });
 
 await check("C-35 discoverDesktopInstalls：目录不存在/无权限时安静返回空数组", async () => {
-	const { discoverDesktopInstalls } = await import("./lib/diagnostics.mjs");
+	const { discoverDesktopInstalls } = await import("../lib/diagnostics.mjs");
 	eq(discoverDesktopInstalls({ env: { LOCALAPPDATA: join(tmpRoot, "nope-does-not-exist") }, platform: "win32" }).length, 0, "不存在的根应返回空");
 	eq(discoverDesktopInstalls({ env: {}, platform: "win32" }).length, 0, "没有任何安装根时应返回空");
 	eq(discoverDesktopInstalls({ env: {}, platform: "linux" }).length >= 0, true, "linux 分支不应抛");

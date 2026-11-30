@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PluginManagerPro, RESCUE_SECURITY_HEADERS } from "./lib/index.js";
+import { PluginManagerPro, RESCUE_SECURITY_HEADERS } from "../lib/index.js";
 
 const failures = [];
 const ok = (cond, label) => { if (cond) console.log("OK:", label); else { failures.push(label); console.error("FAIL:", label); } };

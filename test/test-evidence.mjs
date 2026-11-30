@@ -33,8 +33,8 @@ import {
 	MATRIX_SCHEMA,
 	MatrixV1,
 	VERDICTS
-} from "./lib/evidence-schema.mjs";
-import { HOST_FORMS } from "./lib/host-profile.mjs";
+} from "../lib/evidence-schema.mjs";
+import { HOST_FORMS } from "../lib/host-profile.mjs";
 import {
 	canonicalJson,
 	composeEvidence,
@@ -44,12 +44,12 @@ import {
 	isExpired,
 	summarizeEvidence,
 	validateEvidence
-} from "./lib/evidence.mjs";
-import { aggregateMatrix, matrixUpToDate, serializeMatrix, writeMatrix } from "./lib/matrix.mjs";
-import { buildBadge, renderBadgeMarkdown } from "./lib/badge.mjs";
-import { checkSchemas, DEFAULT_SCHEMA_DIR, generateAll, main as genMain, stableSortKeys } from "./tools/dev/gen-schema.mjs";
+} from "../lib/evidence.mjs";
+import { aggregateMatrix, matrixUpToDate, serializeMatrix, writeMatrix } from "../lib/matrix.mjs";
+import { buildBadge, renderBadgeMarkdown } from "../lib/badge.mjs";
+import { checkSchemas, DEFAULT_SCHEMA_DIR, generateAll, main as genMain, stableSortKeys } from "../tools/dev/gen-schema.mjs";
 
-const REPO_ROOT = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCHEMA_DIR = join(REPO_ROOT, "schema");
 const BASE = new Date("2026-11-30T12:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;

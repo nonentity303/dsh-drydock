@@ -13,7 +13,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CAPABILITIES, CAPABILITY_KINDS, capabilitiesFor, capabilityReason, assertCapability } from "./lib/capabilities.mjs";
+import { CAPABILITIES, CAPABILITY_KINDS, capabilitiesFor, capabilityReason, assertCapability } from "../lib/capabilities.mjs";
 import {
 	probeEnv,
 	detectHomeCandidates,
@@ -23,7 +23,7 @@ import {
 	stripBom,
 	PORT_CANDIDATE_LIMIT,
 	DESKTOP_PROFILE_NAME
-} from "./lib/envprobe.mjs";
+} from "../lib/envprobe.mjs";
 
 const CJK = /[\u4e00-\u9fff]/;
 const tmpRoots = [];

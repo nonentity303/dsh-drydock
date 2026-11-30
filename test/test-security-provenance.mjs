@@ -20,8 +20,8 @@ import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
-import { aggregateLatest, SOURCE_TRUST } from "./lib/aggregate.js";
-import { PluginManagerPro, __internals } from "./lib/index.js";
+import { aggregateLatest, SOURCE_TRUST } from "../lib/aggregate.js";
+import { PluginManagerPro, __internals } from "../lib/index.js";
 
 const failures = [];
 const ok = (cond, label) => {
@@ -209,7 +209,7 @@ globalThis.fetch = realFetch;
 //#endregion
 
 //#region C. dshfind 源已移除：源码不变量 + 旧侧车迁移 + 源定位防错配
-const indexSrc = readFileSync(new URL("./lib/index.js", import.meta.url), "utf8");
+const indexSrc = readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
 ok(!indexSrc.includes("fetchLatestDshfindVersion"), "C1 源码里已无 fetchLatestDshfindVersion（不留死代码）");
 ok(!indexSrc.includes("DSFFIND_SEARCH_CACHE") && !indexSrc.includes("DSFFIND_SEARCH_TTL_MS"), "C1 源码里已无 DSFFIND_SEARCH_CACHE / DSFFIND_SEARCH_TTL_MS");
 const dshfindTypeChecks = (indexSrc.match(/type === "dshfind"/g) ?? []).length;

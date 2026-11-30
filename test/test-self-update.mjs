@@ -36,7 +36,7 @@ import {
 	statePath,
 	statusText,
 	writeState
-} from "./lib/self-update.mjs";
+} from "../lib/self-update.mjs";
 
 const results = [];
 async function verify(name, fn) {

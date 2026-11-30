@@ -305,4 +305,4 @@ node tools/dev/test-extra-ports.mjs; node tools/dev/test-extra-ports.mjs
 # 每遍末行： [result] PASS
 ```
 
-> 测试与验收：`node test-launcher.mjs --strict`（启动器/守护/自启/卸载闭环/写接口防护/健康留痕的端到端断言，含真实端口与临时 profile）；`node tools/dev/test-extra-ports.mjs`（非默认端口全链路 + 隔离红线，见 §11）；`npm test` 串起四套测试。归档见 `audit/verify-090/logs/`（团队任务 t1）。
+> 测试与验收：`node test/test-launcher.mjs --strict`（启动器/守护/自启/卸载闭环/写接口防护/健康留痕的端到端断言，含真实端口与临时 profile）；`node tools/dev/test-extra-ports.mjs`（非默认端口全链路 + 隔离红线，见 §11）；`npm test` 串起四套测试。归档见 `audit/verify-090/logs/`（团队任务 t1）。

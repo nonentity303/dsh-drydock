@@ -9,7 +9,7 @@ import { join, relative, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import * as nodeModuleNamespace from "node:module";
-import { PluginManagerPro, __internals } from "./lib/index.js";
+import { PluginManagerPro, __internals } from "../lib/index.js";
 
 const failures = [];
 const ok = (cond, label) => { if (cond) console.log("OK:", label); else { failures.push(label); console.error("FAIL:", label); } };
@@ -368,7 +368,7 @@ ok(previewP14Self.packages[0].isSelf === true && (previewP14Self.packages[0].che
 ok(readOnlyBefore === readOnlyAfter, `P1-4 只读：预览前后 profile 全量文件快照一致（${readOnlyBefore.split("\n").length} 个条目）`);
 
 // ---- 13. 救援：运行期失败条目自动隔离（isolateFailedEntries）----
-const { isolateFailedEntries } = await import("./lib/preflight.mjs");
+const { isolateFailedEntries } = await import("../lib/preflight.mjs");
 const quarantineDir = mkdtempSync(join(tmpdir(), "pm-v08-q-"));
 writeFileSync(join(quarantineDir, "cordis.patch.yml"), "# t\n[]\n", "utf8");
 const badLog = 'failed to apply loader entry include (cordis:include): failed to apply loader entry dsh-agent-teams (@nanmicoder/dsh-agent-teams): invalid plugin, received object';
@@ -583,7 +583,7 @@ ok(slowMs < 4000, `L9: 超时受 autostartTimeoutMs 约束（${slowMs}ms，注�
 
 // 15f：默认值 + 与包内启动器 CLI 契约的耦合（只做静态断言：真实 --uninstall 会删本机 DSHWeb* 自启，测试里绝不执行）
 const defaultSvc = new PluginManagerPro(selfCtx, { protectedEntries: [] });
-const repoRoot = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 ok(defaultSvc.autostartTimeoutMs === 20000, `L9: 默认超时 20s（实测 ${defaultSvc.autostartTimeoutMs}ms）`);
 ok(defaultSvc.ownPackageDirectory() === repoRoot, `L9: 默认按 lib/index.js 反推包目录（${defaultSvc.ownPackageDirectory()}）`);
 const shippedLauncher = readFileSync(join(repoRoot, "bin", "open-boot.mjs"), "utf8");
