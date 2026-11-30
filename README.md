@@ -11,7 +11,7 @@
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包，仅保留供历史版本安装）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
 >
-> **本页对应版本：1.1.3**（本文档随 master 更新）。**以徽章为准**：上面三个徽章是**实时**的 `latest` / `desktop` / `next` 通道版本 —— 如果你是在 npm 页面或第三方目录（ADP 等）看到这份文档的**快照**，那里的文字可能滞后，版本与安装命令请以徽章、`npm view dsh-drydock dist-tags` 或 <https://github.com/nonentity303/dsh-drydock/blob/master/status.json> 为准。
+> **本页对应版本：1.1.4**（本文档随 master 更新）。**以徽章为准**：上面三个徽章是**实时**的 `latest` / `desktop` / `next` 通道版本 —— 如果你是在 npm 页面或第三方目录（ADP 等）看到这份文档的**快照**，那里的文字可能滞后，版本与安装命令请以徽章、`npm view dsh-drydock dist-tags` 或 <https://github.com/nonentity303/dsh-drydock/blob/master/status.json> 为准。
 > ⚠️ 刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住：装不到或装完还是旧版时，**显式写版本号**（见下方安装）。
 > 版本与通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)：`-desktop.N` = 桌面通道、`-rc.N` = 网页预发布、无后缀 = 正式版。
 
@@ -36,7 +36,7 @@
 
 ```sh
 # 网页版（正式版通道，= npm latest）
-dsh plugin --profile web add dsh-drydock@1.1.3
+dsh plugin --profile web add dsh-drydock@1.1.4
 # 发版满 24 小时后，也可以不带版本号
 dsh plugin --profile web add dsh-drydock
 
@@ -59,7 +59,7 @@ dsh web
 
 - **不想装进 profile？** `npx dsh-drydock` 起 3081 启动器、`npx dsh-drydock-boot --repair-only` 命令行自检 + 修复、`npx dsh-drydock-rescue` 起 3082 备份救援——都无需安装。
 - **它自己怎么升级？** `npx dsh-drydock-update --check` 查、`--fetch` 校验暂存、`--now` 现在装（停引擎→装→健康检查→重启，失败自动回滚）、`--later` 稍后（下次启动再提示）。只认 https + SRI 摘要，桌面形态不自动装。→ [docs/自更新.md](docs/自更新.md)
-- **装不到 / 装完还是旧版？** ① 客户端 bundle 只在引擎启动时加载，**必须重启 `dsh web`**；② 24 小时冷静期内务必写显式版本号（或把 `dsh-drydock@1.1.3` 加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`）。完整安装 / 更新 / 卸载 / 回退 / 离线 tgz / 开机自启见 [docs/INSTALL.md](docs/INSTALL.md)。
+- **装不到 / 装完还是旧版？** ① 客户端 bundle 只在引擎启动时加载，**必须重启 `dsh web`**；② 24 小时冷静期内务必写显式版本号（或把 `dsh-drydock@1.1.4` 加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`）。完整安装 / 更新 / 卸载 / 回退 / 离线 tgz / 开机自启见 [docs/INSTALL.md](docs/INSTALL.md)。
 
 ## 升级自查（0.9.1 之前的老用户必看）
 
@@ -69,7 +69,7 @@ dsh web
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro   # 移除旧包（保留 profile 备份）
-dsh plugin --profile web add dsh-drydock@^1.1.3          # 安装唯一推荐入口
+dsh plugin --profile web add dsh-drydock@^1.1.4          # 安装唯一推荐入口
 dsh web                                                   # 重启生效
 ```
 

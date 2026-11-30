@@ -298,6 +298,11 @@ group("validateEvidence：完整对象 ok；缺字段/错类型/非法 verdict/�
 	assertEq(emptyChecks.ok, false, "checks 不能为空");
 	assertIncludes(emptyChecks.issues[0].message, "太小", "空数组要说「太小/至少一项」");
 
+	// 1.1.4 安全加固（CVE-2023-54404 同类）：证据文件数组必须有上界，
+	// 否则一个超大 checks 数组就能在 zod 校验期把内存吃光。
+	const tooManyChecks = validateEvidence({ ...evidence, checks: Array.from({ length: 101 }, () => CHECKS_PASS[0]) });
+	assertEq(tooManyChecks.ok, false, "checks 超过 100 项必须被拒绝（数组上界）");
+
 	const extra = validateEvidence({ ...evidence, 家目录: "x" });
 	assertEq(extra.ok, false, "多余字段必须失败（证据里不许混进未定义信息）");
 	assertIncludes(extra.issues[0].message, "未定义字段", "多余字段要说「未定义字段」");

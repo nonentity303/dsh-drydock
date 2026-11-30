@@ -12,6 +12,25 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.1.4] - 2026-11-30
+
+> 定位：安全修复版（依赖漏洞 + 入参上界）。 修复 Dependabot #1 / GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404：`zod < 4.6.6` 的 `$ZodArray` 在数组 schema 校验失败时为每个元素累积一条 issue，没有上限也不提前终止 —— 攻击者提交一个超大数组即可让校验进程内存暴涨直至 OOM。 本版把 zod 升到 `^4.6.6`（实测 4.6.6），并对所有对外入参数组再加一层业务上界（第二道闸）。 其余内容与 1.1.3 相同（自更新…
+
+### Security · 安全
+
+- **依赖**：`zod` `^4.4.3` → **`^4.6.6`**（唯一运行时受影响依赖；`package-lock.json` 已同步，Dependabot 告警可在推送到默认分支后自动关闭）。
+- **攻击面定位**（本仓库内真实可达的位置）：
+- `lib/remote.js` 的 Typert RPC 描述符 —— `update(packageNames)`、`quarantine(entryIds)`、 `uninstallPackages(packageNames)`、`uninstallPreview(packageNames)`、`updateBrowser(packageNames)` 五个方法的入参都是**无长度约束**的 `z.array(z.string())`；`setSources(sources)` 同理。这些是浏览器 → 引擎的入参，校验在宿主进程里执行，超大数组会先在 zod 层累积 issue。
+- `lib/evidence-schema.mjs` —— `evidence.checks` / `matrix.entries` 也是无上界数组（证据文件可能来自外部/CI）。
+- **第二道闸（即使将来再出现同类线性/累积缺陷也不至于无界）**：
+- 五个批处理入参 → `z.array(...).max(500)`；`setSources` → `.max(50)`。
+- 证据 `checks` → `.max(100)`；矩阵 `entries` → `.max(10000)`；`schema/*.json` 已重新生成（带 `maxItems`）。
+- **回归断言**：
+- `test-bundle.mjs`：5 个批处理入参「接受 500 项 / 拒绝 10001 项」；
+- `test-evidence.mjs`：`checks` 超过 100 项被拒绝。
+
+> 完整发布说明：[`docs/releases/1.1.4.md`](docs/releases/1.1.4.md)
+
 ## [1.1.3] - 2026-11-30
 
 > 定位：自更新链路收口版 + 撤回 1.1.1 / 1.1.2。 1.1.1 与 1.1.2 在真实机器上暴露了三个自更新缺陷（下载判定假失败、装完重启必抛错、暂存文件放在系统临时目录）， 且 1.1.2 的「重启抛错」会让用户在升级后卡在「新版本已装、引擎停着」。 1.1.3 把这条链一次修完并用隔离引擎真跑两轮验证（真实 registry 下载 → 停引擎 → 装 → 起 → 健康检查）， 两个有问题的中间版本已从 npm 撤下（详见 CHANGELOG / npm deprecate 说明）。 1.1.1…

@@ -76,8 +76,23 @@ const openBrowser = (url) => {
 	}
 };
 
+/**
+ * Windows 的 `shell:true` 会把参数**直接拼进命令行**：`>=` / `<` 会被 cmd 当成重定向
+ * （实测：`npm deprecate "dsh-drydock@>=1.1.1 <1.1.3" "..."` → `The system cannot find the file specified.`），
+ * 带空格的参数也会被拆开。这里按 cmd 规则给需要的参数加引号。
+ */
+const quoteForShell = (arg) => {
+	const text = String(arg);
+	if (text === "") return '""';
+	return /[\s"'<>&|^()]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
 const runNpm = () => {
-	const r = spawnSync("npm", npmArgs, { cwd: ROOT, encoding: "utf8", shell: true, env: { ...process.env, npm_config_cache: join(ROOT, ".npm-cache") } });
+	const env = { ...process.env, npm_config_cache: join(ROOT, ".npm-cache") };
+	const r =
+		process.platform === "win32"
+			? spawnSync(["npm", ...npmArgs].map(quoteForShell).join(" "), { cwd: ROOT, encoding: "utf8", shell: true, env })
+			: spawnSync("npm", npmArgs, { cwd: ROOT, encoding: "utf8", env });
 	return { code: r.status, out: `${r.stdout || ""}${r.stderr || ""}` };
 };
 

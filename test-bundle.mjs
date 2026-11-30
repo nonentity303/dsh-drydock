@@ -113,8 +113,7 @@ if (!catalogDesc) {
 	}
 }
 
-const installDesc = methods.get("marketInstall");
-if (!installDesc) {
+const installDesc = methods.get("marketInstall");if (!installDesc) {
 	failures.push("no marketInstall descriptor");
 } else {
 	const targetFixture = { name: "dsh-market", npm: "dshmarket", url: "https://github.com/dsh-market/dsh-market" };
@@ -907,4 +906,36 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 		process.exit(1);
 	}
 	console.log("M3 OK: 官方目录（17 protected / 8 hidden / 5 模板）动态 import + 静态回落 + 三分区纯函数全部通过");
+}
+
+// ---- 1.1.4 安全加固：对外批处理入参必须有上界（Dependabot #1 / GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404）----
+// zod < 4.6.6 的 `$ZodArray` 会为每个失败元素累积 issue → 超大数组可耗尽内存。
+// 依赖已升到 ≥4.6.6；这里再断言「业务上界」真的生效（即使将来换实现也不会变成无界输入）。
+{
+	const arrayParams = [
+		["update", "packageNames"],
+		["quarantine", "entryIds"],
+		["uninstallPackages", "packageNames"],
+		["uninstallPreview", "packageNames"],
+		["updateBrowser", "packageNames"]
+	];
+	const bounds = [];
+	for (const [method, paramName] of arrayParams) {
+		const desc = methods.get(method);
+		const param = desc?.parameters?.find((item) => item.name === paramName);
+		if (!param) {
+			bounds.push(`${method}.${paramName} 参数不存在`);
+			continue;
+		}
+		const schema = param.codec.schema;
+		const normal = Array.from({ length: 500 }, (_, i) => `pkg-${i}`);
+		const huge = Array.from({ length: 10001 }, (_, i) => `pkg-${i}`);
+		if (!schema.safeParse(normal).success) bounds.push(`${method}.${paramName} 应该接受 500 项（正常批量）`);
+		if (schema.safeParse(huge).success) bounds.push(`${method}.${paramName} 未拒绝超大数组（内存耗尽风险）`);
+	}
+	if (bounds.length > 0) {
+		console.error("安全上界 FAIL:\n - " + bounds.join("\n - "));
+		process.exit(1);
+	}
+	console.log("安全上界 OK: 5 个批处理入参均接受 500 项、拒绝 10001 项");
 }
