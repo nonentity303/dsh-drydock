@@ -20,7 +20,7 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -37,6 +37,10 @@ const TAG = opt("--tag", "latest");
 const OTP = opt("--otp", null);
 const CACHE = resolve(opt("--cache", process.env.DSH_NPM_CACHE || join(PKG_ROOT, ".npm-cache")));
 const DRY_RUN_PUBLISH = flag("--dry-run-publish"); // tag 预演也能真发（npm 的 --dry-run 不认 tag 校验）
+// `--from-tgz <file>`：直接发布已打好/已校验过的 tgz（不在仓库目录里重新打包）。
+// 两个理由：① 沙箱里 esbuild 不可用时 `npm publish`（目录形态）会在 prepack 阶段失败；
+//           ② 发布内容必须**逐字节**等于我们验证过、并在 GitHub Release 附上的那个 tgz。
+const FROM_TGZ = opt("--from-tgz", null);
 
 const resolveNpmCli = () => {
   if (process.env.npm_execpath && /npm-cli\.js$/i.test(process.env.npm_execpath)) return process.env.npm_execpath;
@@ -106,7 +110,29 @@ if (!flag("--skip-preflight")) {
 }
 
 // ── 2) 发布 ─────────────────────────────────────────────────
-const pubArgs = ["publish", "--tag", TAG];
+const pubArgs = ["publish"];
+if (FROM_TGZ) {
+  const tgz = resolve(FROM_TGZ);
+  if (!existsSync(tgz)) {
+    console.error(`\n✘ --from-tgz 指向的文件不存在：${tgz}`);
+    process.exit(2);
+  }
+  const expected = `${pkg.name}-${VERSION}.tgz`;
+  if (basename(tgz) !== expected) {
+    console.error(`\n✘ --from-tgz 文件名与 package.json 不一致：期望 ${expected}，实际 ${basename(tgz)}`);
+    console.error("  （防呆：避免把别的版本/别的包的 tgz 发上去）");
+    process.exit(2);
+  }
+  pubArgs.push(tgz, "--ignore-scripts"); // tgz 已构建完成，不再跑任何生命周期脚本
+} else {
+  // 目录形态：不跑 prepack，因此必须**已经**存在构建产物（否则发出去的包没有客户端 bundle）
+  if (!existsSync(join(PKG_ROOT, "lib", "client.js"))) {
+    console.error("\n✘ 目录形态发布前找不到 lib/client.js（客户端 bundle）。先 `node build.mjs` 或改用 `--from-tgz`。");
+    process.exit(2);
+  }
+  pubArgs.push("--ignore-scripts"); // 目录形态：同样不跑 prepack（发布前必须已单独 build 过）
+}
+pubArgs.push("--tag", TAG);
 if (OTP) pubArgs.push("--otp", OTP);
 if (!APPLY) pubArgs.push("--dry-run");
 

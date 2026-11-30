@@ -9,7 +9,13 @@
 //   node tools/dev/pack.mjs                # build.mjs + npm pack（产出 .tgz）
 //   node tools/dev/pack.mjs --dry-run      # build.mjs + npm pack --dry-run（只看文件清单，不落盘）
 //   node tools/dev/pack.mjs --no-build     # 跳过 build.mjs（仅打包）
+//   node tools/dev/pack.mjs --ignore-scripts # 跳过 npm 生命周期脚本（含 prepack 的 build.mjs）
 //   node tools/dev/pack.mjs --help
+//
+// 为什么有 `--ignore-scripts`：`npm pack` 会跑 `prepack`（package.json 里是 `node build.mjs`）。
+// 在 esbuild `spawn EPERM` 的受控沙箱里（本机实测），即使 `--no-build` 也仍会卡在 prepack，
+// 所以需要显式忽略生命周期脚本；前提是 `src/client.jsx` 未改动、盘上的 `lib/client.js` 与源码同代
+// （发布脚本 publish-all.mjs 的 `--skip-build` 会额外做这个守卫）。
 //
 // 修复记录（兼容性审计 C-15，low · **本机实测**）：
 //   旧写法 `execFileSync("npm.cmd", ["pack"])` 在 Node ≥ 18.20/20.12/22/24 上**必抛 EINVAL**
@@ -38,6 +44,8 @@ if (has("--help") || has("-h")) {
   node tools/dev/pack.mjs               build.mjs + npm pack（产出 <name>-<version>.tgz）
   node tools/dev/pack.mjs --dry-run     build.mjs + npm pack --dry-run（列文件清单，不落盘）
   node tools/dev/pack.mjs --no-build    跳过 build.mjs，只打包
+  node tools/dev/pack.mjs --ignore-scripts
+                                        跳过 npm 生命周期脚本（prepack 的 build.mjs 也不跑）
   node tools/dev/pack.mjs --help
 
 注：canonical 发布路径是 \`npm run pack\`（= node build.mjs && npm pack），见 docs/RELEASING.md。
@@ -91,7 +99,12 @@ console.log(`building + packing ${pkg.name}@${pkg.version} (root: ${ROOT})`);
 if (!has("--no-build")) {
 	execFileSync(process.execPath, [join(ROOT, "build.mjs")], { cwd: ROOT, stdio: "inherit" });
 }
-runNpm(dryRun ? ["pack", "--dry-run"] : ["pack"]);
+// `--ignore-scripts` 同时跳过 prepack（package.json 的 prepack 也是 build.mjs），
+// 用于 esbuild 被沙箱拒绝、但 src/client.jsx 未改动且 lib/client.js 已在盘上的场合。
+const npmArgs = [dryRun ? "pack" : "pack"];
+if (dryRun) npmArgs.push("--dry-run");
+if (has("--ignore-scripts")) npmArgs.push("--ignore-scripts");
+runNpm(npmArgs);
 console.log(dryRun
 	? "[pack] dry-run 完成（未产出 .tgz）"
 	: `expected artifact: ${pkg.name}-${pkg.version}.tgz (in ${ROOT})`);

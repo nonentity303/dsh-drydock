@@ -1,0 +1,16 @@
+{
+	"schema": "drydock-reviewed-hosts/1",
+	"updatedAt": "2026-11-30T00:00:00Z",
+	"defaultTtlDays": 30,
+	"hosts": [
+		{
+			"id": "dsh-web-0.2.2-rc.5",
+			"form": "web",
+			"kernelRange": ">=0.2.2-rc.5 <0.3.0-0",
+			"shellRange": null,
+			"reviewedAt": "2026-11-30T00:00:00Z",
+			"expiresAt": "2026-12-30T00:00:00Z",
+			"notes": "本机实测宿主：DSH 0.2.2-rc.5（web 形态，@deepseek-ai/dsh-app-boot 的 package.json 版本 = 宿主 evaluatePluginCompatibility 用的 runtimeVersion）。复核点是 0.2.2-rc.5，范围上界沿用宿主自己的兼容线 <0.3.0-0；30 天后必须重新实测并续期，不构成永久背书。桌面壳维度不适用（shellRange=null）。"
+		}
+	]
+}

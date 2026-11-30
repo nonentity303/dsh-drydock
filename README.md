@@ -11,7 +11,7 @@
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包，仅保留供历史版本安装）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
 >
-> **本页对应版本：1.1.0**（本文档随 master 更新）。**以徽章为准**：上面三个徽章是**实时**的 `latest` / `desktop` / `next` 通道版本 —— 如果你是在 npm 页面或第三方目录（ADP 等）看到这份文档的**快照**，那里的文字可能滞后，版本与安装命令请以徽章、`npm view dsh-drydock dist-tags` 或 <https://github.com/nonentity303/dsh-drydock/blob/master/status.json> 为准。
+> **本页对应版本：1.1.1**（本文档随 master 更新）。**以徽章为准**：上面三个徽章是**实时**的 `latest` / `desktop` / `next` 通道版本 —— 如果你是在 npm 页面或第三方目录（ADP 等）看到这份文档的**快照**，那里的文字可能滞后，版本与安装命令请以徽章、`npm view dsh-drydock dist-tags` 或 <https://github.com/nonentity303/dsh-drydock/blob/master/status.json> 为准。
 > ⚠️ 刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住：装不到或装完还是旧版时，**显式写版本号**（见下方安装）。
 > 版本与通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)：`-desktop.N` = 桌面通道、`-rc.N` = 网页预发布、无后缀 = 正式版。
 
@@ -29,11 +29,14 @@
 ### ④ 3081 兜底页 + 引擎外灾看门狗
 引擎挂了也能在 `http://127.0.0.1:3081/plugins` 启停 / 更新 / 卸载 / 体检 / 重启引擎；**常驻守护同时盯着引擎健康**：连续 2 次不健康就自动拉起（与「重启引擎」同一条直达路径），启动器自己卡死也会被回收重拉；你点了「停止引擎」它就不动手。全中文界面、深浅主题自动跟随系统偏好；Windows / macOS / Linux 全平台（开机自启管理目前为 Windows）。→ [docs/USAGE.md](docs/USAGE.md)
 
+### ⑤ 运维内核：宿主 / 兼容 / 补丁 / 证据（1.1.1）
+`dsh-drydock-doctor` 现在能回答「我在什么宿主上、这个宿主复核过没有、升级后哪些本地补丁需要重放」；装/更新先过**复核表门禁**（未验证宿主默认拒绝，`DSH_DRYDOCK_FORCE_HOST=1` 强制并留审计）；`dsh-drydock-verify` 产出带 30 天有效期的机器可读证据（失败也产证据）。→ [docs/兼容门禁-reviewed-hosts.md](docs/兼容门禁-reviewed-hosts.md) · [docs/补丁清点与升级.md](docs/补丁清点与升级.md) · [schema/README.md](schema/README.md)
+
 ## 安装（30 秒）
 
 ```sh
 # 网页版（正式版通道，= npm latest）
-dsh plugin --profile web add dsh-drydock@1.1.0
+dsh plugin --profile web add dsh-drydock@1.1.1
 # 发版满 24 小时后，也可以不带版本号
 dsh plugin --profile web add dsh-drydock
 
@@ -56,7 +59,21 @@ dsh web
 
 - **不想装进 profile？** `npx dsh-drydock` 起 3081 启动器、`npx dsh-drydock-boot --repair-only` 命令行自检 + 修复、`npx dsh-drydock-rescue` 起 3082 备份救援——都无需安装。
 - **它自己怎么升级？** `npx dsh-drydock-update --check` 查、`--fetch` 校验暂存、`--now` 现在装（停引擎→装→健康检查→重启，失败自动回滚）、`--later` 稍后（下次启动再提示）。只认 https + SRI 摘要，桌面形态不自动装。→ [docs/自更新.md](docs/自更新.md)
-- **装不到 / 装完还是旧版？** ① 客户端 bundle 只在引擎启动时加载，**必须重启 `dsh web`**；② 24 小时冷静期内务必写显式版本号（或把 `dsh-drydock@1.1.0` 加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`）。完整安装 / 更新 / 卸载 / 回退 / 离线 tgz / 开机自启见 [docs/INSTALL.md](docs/INSTALL.md)。
+- **装不到 / 装完还是旧版？** ① 客户端 bundle 只在引擎启动时加载，**必须重启 `dsh web`**；② 24 小时冷静期内务必写显式版本号（或把 `dsh-drydock@1.1.1` 加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`）。完整安装 / 更新 / 卸载 / 回退 / 离线 tgz / 开机自启见 [docs/INSTALL.md](docs/INSTALL.md)。
+
+## 升级自查（0.9.1 之前的老用户必看）
+
+> ⛔ **0.9.1 之前的 `dsh-plugin-manager-pro`（含 `0.9.1-rc2`）已淘汰**：存在已知供应链风险，且 Node < 22.14 加载即崩。npm 上已挂**强化弃用提示**（不删包，历史版本仍可安装，但**不要用**）。
+
+一条命令升级到新包名：
+
+```sh
+dsh plugin --profile web remove dsh-plugin-manager-pro   # 移除旧包（保留 profile 备份）
+dsh plugin --profile web add dsh-drydock@^1.1.1          # 安装唯一推荐入口
+dsh web                                                   # 重启生效
+```
+
+新包名 `dsh-drydock` 是唯一推荐入口；1.0.x 之间回退用同一包名（如 `dsh-drydock@1.0.3`）。引擎要求 ≥ 0.1.7-rc.2，更老的引擎请留在历史版本。详见 [docs/INSTALL.md](docs/INSTALL.md) 与 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
 
 ## 桌面版（DSH Desktop）支持（1.1.0 新增）
 
@@ -75,33 +92,10 @@ npx dsh-drydock-modules --audit                             # ④ 本环境永�
 → [docs/环境自适应与剥离.md](docs/环境自适应与剥离.md) · [docs/桌面版移植-1.1.0设计.md](docs/桌面版移植-1.1.0设计.md)
 > ⚠️ 桌面能力有 fixture + 注入式单测覆盖，但**真机链路未验收**：首次请先跑 `dsh-drydock-doctor`。
 
-## 升级自查（0.9.1 之前的老用户必看）
-
-> ⛔ **0.9.1 之前的 `dsh-plugin-manager-pro`（含 `0.9.1-rc2`）已淘汰**：存在已知供应链风险，且 Node < 22.14 加载即崩。npm 上已挂**强化弃用提示**（不删包，历史版本仍可安装，但**不要用**）。
-
-一条命令升级到新包名：
-
-```sh
-dsh plugin --profile web remove dsh-plugin-manager-pro   # 移除旧包（保留 profile 备份）
-dsh plugin --profile web add dsh-drydock@^1.1.0          # 安装唯一推荐入口
-dsh web                                                   # 重启生效
-```
-
-新包名 `dsh-drydock` 是唯一推荐入口；1.0.x 之间回退用同一包名（如 `dsh-drydock@1.0.3`）。引擎要求 ≥ 0.1.7-rc.2，更老的引擎请留在历史版本。详见 [docs/INSTALL.md](docs/INSTALL.md) 与 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
-
-## 1.1.0 发布说明（1.0.4 → 1.1.0 全量整合）
-> 上一次 `latest` = **1.0.4**；本版把 `latest` 推进到 **1.1.0**。**中间所有版本（1.0.4 之后到 1.1.0）的内容都整合进本次 latest**，逐条如下：
-
-| 版本 | 关键更新 |
-|---|---|
-| **1.1.0（latest）** | 引擎外灾看门狗（掉线约 2 分钟自动拉起）+ 启动器卡死自愈 + 启动/重启路径对齐 + PID 陈旧收养；累积问题：非内置权威源二次确认 / codeload 固定 commit SHA / 源级限流（GitHub 2、其它 8）/ 同源多包合并一次 pnpm / engines 收紧到 Node ≥22.12 / 发布链收敛到 CI provenance |
-| 1.1.0-desktop.3 | 3080/3081 mod 列表一致（两页共用同一套分区纯函数）；启动配置差异感知（`lib/boot-snapshot.mjs`，只告警不拦启动） |
-| 1.1.0-desktop.2 | 自更新 UI「现在 / 稍后」+ 首启环境探测/自动剥离 + 桌面版救援链（诊断 / 恢复后自愈 / 官方通道救援 profile） |
-| 1.1.0-rc.2 / desktop.1 | 桌面版能力预发布线（rc.2）与合并进主线（desktop.1：能力门控、离线只读诊断、来源/CORS 防护） |
-| 1.1.0-rc.1 | 命名债清理（`dsh-pm-*` → `dsh-drydock`，旧名保留别名）+ 稳定性修复 + 兜底页 UX 修复 |
-| 1.0.4（原 latest） | README 拆成入口页 + `docs/`、旧包弃用提示加固、救援路由安全收口（安全响应头）；此前 1.0.3 的更新源信任模型与 3081 安全加固包含在这里 |
-
-- 逐版完整说明与日期：[CHANGELOG.md](CHANGELOG.md) · 本版：[docs/releases/1.1.0.md](docs/releases/1.1.0.md) · 桌面通道：[docs/releases/1.1.0-desktop.3.md](docs/releases/1.1.0-desktop.3.md)
+## 1.1.1 发布说明（运维内核 + 自更新修复）
+- **本版 = 运维内核**：宿主描述与桌面消歧（`dsh-drydock-doctor` 新增只读段）、兼容门禁（`compat/reviewed-hosts.json`：内核 × 桌面壳双维度、30 天过期、未验证宿主拒绝安装）+ 补丁清点（`dsh-drydock-upgrade`：升级后重放清单，**只提示不自动写**）+ 证据生成器（`dsh-drydock-verify` / `-matrix` / `-badge` 与 `schema/`，证据 30 天有效）。
+- **并入 1.1.0「已进 git 但没进 npm」的两处自更新修复**：`dsh plugin --profile` 现在收到 profile **名**（不是绝对路径，真机安装不再恒 exit 1）；陈旧 `self-update.json`（目标 ≤ 已装版本）按「无待处理更新」处理，管理台不再误报。
+- 逐条与测试证据：[docs/releases/1.1.1.md](docs/releases/1.1.1.md) · 历史版本：[CHANGELOG.md](CHANGELOG.md)
 
 ## 入口速查
 
@@ -169,6 +163,7 @@ dsh web                                                   # 重启生效
 | [docs/版本与轨道.md](docs/版本与轨道.md) | 三条发布通道（web / desktop / community）、版本号怎么升、各通道安装命令 |
 | [docs/环境自适应与剥离.md](docs/环境自适应与剥离.md) | 首启环境探测、能力表、环境专属模块的惰性装载与剥离清单（死代码审查输入） |
 | [docs/自更新.md](docs/自更新.md) | 自更新：权威源 + SRI 校验 + 现在/稍后 + detached worker（停引擎→装→健康检查→重启→失败回滚） |
+| [docs/宿主描述与桌面消歧.md](docs/宿主描述与桌面消歧.md) 等 | **1.1.1 运维内核**：宿主描述与[桌面消歧](docs/宿主描述与桌面消歧.md) · [兼容门禁](docs/兼容门禁-reviewed-hosts.md) · [补丁清点](docs/补丁清点与升级.md) · [证据 schema](schema/README.md) |
 | [CHANGELOG.md](CHANGELOG.md) | 版本历史（脚本生成） |
 | [docs/releases/](docs/releases/) | 每版发布说明（本页对应 [1.1.0-desktop.3](docs/releases/1.1.0-desktop.3.md)） |
 | [docs/README-full.md](docs/README-full.md) | 0.9.1 时代完整存档（能力对比 / 兼容矩阵全文），**非当前手册** |

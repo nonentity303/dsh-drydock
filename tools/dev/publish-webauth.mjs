@@ -26,7 +26,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -44,6 +44,16 @@ if (TAG === "" || !/^(latest|next|beta|rc|[a-z][a-z0-9._-]*)$/i.test(TAG)) {
 }
 
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+// `--from-tgz <file>`：发布已打好/已校验的 tgz（不在仓库目录里重新打包，也就不会触发 prepack 的 build.mjs）。
+const tgzIdx = argv.indexOf("--from-tgz");
+const FROM_TGZ = tgzIdx >= 0 ? resolve(String(argv[tgzIdx + 1] || "")) : null;
+if (tgzIdx >= 0 && (FROM_TGZ === null || !existsSync(FROM_TGZ) || basename(FROM_TGZ) !== `${pkg.name}-${pkg.version}.tgz`)) {
+	console.error(`✘ --from-tgz 不合法：期望一个存在的 ${pkg.name}-${pkg.version}.tgz`);
+	process.exit(2);
+}
+const PUBLISH_ARGS = ["publish"];
+if (FROM_TGZ !== null) PUBLISH_ARGS.push(`"${FROM_TGZ}"`, "--ignore-scripts"); // shell:true → 自行加引号
+PUBLISH_ARGS.push("--tag", TAG);
 // 1.1.0（审查 S5 / P1「发布链收敛」）：正式版本只走 CI OIDC + `--provenance` 一条路。
 // 本脚本是**应急例外**（token 没有 2FA 绕过能力时才会用到），必须显式承认"这次没有 attestation"。
 if (process.env.DRYDOCK_ALLOW_UNATTESTED !== "1") {
@@ -149,7 +159,7 @@ const main = async () => {
 		attempt++;
 		await new Promise((r) => setTimeout(r, 20000));
 		const el = Math.round((Date.now() - start) / 1000);
-		const r = spawnSync("npm", ["publish", "--tag", TAG], {
+		const r = spawnSync("npm", PUBLISH_ARGS, {
 			cwd: ROOT,
 			encoding: "utf8",
 			shell: true,

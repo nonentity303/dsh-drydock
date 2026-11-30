@@ -1,0 +1,30 @@
+{
+  "schema": "drydock-matrix/1",
+  "generatedAt": "2026-11-30T11:51:54.260Z",
+  "tool": {
+    "name": "dsh-drydock",
+    "version": "1.1.0"
+  },
+  "entries": [
+    {
+      "host": {
+        "form": "web",
+        "version": "0.2.2-rc.5",
+        "kernel": "0.2.2-rc.5",
+        "shell": null
+      },
+      "plugin": {
+        "name": "dsh-drydock",
+        "version": "1.1.0-rc.2",
+        "spec": "dsh-drydock-1.1.0-rc.2.tgz",
+        "tarballSha512": "92569a474a3a164ea375945a007bf5f3e3f5b5b478e07a366488922591fe8393b891a1853bfecd189f7049cde13a89c9ff6471bccd4e9c2335fbbf7fefc2358f"
+      },
+      "verdict": "pass",
+      "testedAt": "2026-11-30T11:50:41.944Z",
+      "expiresAt": "2026-12-30T11:50:41.944Z",
+      "evidencePath": "evidence/dsh-drydock@1.1.0-rc.2.json",
+      "evidenceHash": "ec115cb5540ae83cf51566e7fd2e233d47e94bda82a3f2b90663690c392089ca"
+    }
+  ],
+  "skippedExpired": 0
+}

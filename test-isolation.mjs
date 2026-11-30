@@ -53,6 +53,9 @@ const FORBIDDEN_IN_HOST = [
 	/envprobe\.mjs$/,
 	/diagnostics\.mjs$/,
 	/rescue-profile\.mjs$/,
+	// 1.1.1（T1）：宿主描述会拉 envprobe 探测（桌面/社区客户端判定），属桌面专用只读视图；
+	// 只有 bin/（doctor / CLI）与兼容门禁的注入路径能碰它，host 入口不得静态 import。
+	/host-descriptor\.mjs$/,
 	/(^|\/)desktop\//,
 	/^\.\.\/bin\//,
 ];

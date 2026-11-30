@@ -13,6 +13,11 @@
 | [RELEASING.md](RELEASING.md) | **发布流程**：版本号、构建、打包、`vendor` 刷新与断言、lockfile/包管理器约定、publish 与 2FA/OIDC、24 小时冷静期、引擎升级彩排、发布核对表、**§11 多通道发布**（dist-tag 由 `release/channels.json` 派生） |
 | [版本与轨道.md](版本与轨道.md) | **多端发布口径**：三条通道（web / desktop / community）、版本号怎么升（宿主动了只动后缀）、各通道安装命令、semver 排序坑（`-desktop.N < -rc.N`）、为什么不用 GitHub Packages 当主发行面 |
 | [环境自适应与剥离.md](环境自适应与剥离.md) | **首启环境探测 + 自动剥离**：三层结构（探测落盘 / 能力表 / 模块登记与惰性装载）、剥离清单与行数、三条硬边界（文件级剥离 / 不 import / 不写别人的东西）、新增环境专属模块的做法 |
+| [宿主描述与桌面消歧.md](宿主描述与桌面消歧.md) | **T1 宿主描述**：`lib/host-descriptor.mjs` 的字段与判定优先级；**DeepSeek 官方 Electron 桌面版**与 **anywhere-labs「DSH Desktop」社区客户端**同名消歧；社区客户端只读识别（不接管、不写其 profile）；与首启画像/能力表的分工 |
+| [兼容门禁-reviewed-hosts.md](兼容门禁-reviewed-hosts.md) | **T2 兼容门禁**：`compat/reviewed-hosts.json` 双维度（内核 × 桌面壳）+ 30 天过期即失效；三态 pass / warn / refuse；install/update 未验证宿主默认拒绝、repair 只警告；`DSH_DRYDOCK_FORCE_HOST` 强制与审计留痕；表怎么人工维护 |
+| [补丁清点与升级.md](补丁清点与升级.md) | **T3 补丁清点**：归属行（drydock / 旧标记 / 第三方 / 未识别）、锚点命中计数、升级后「补丁失效清单」与重放建议；`.rescue-bak-*` 历史备份；为什么**只提示不自动写**；`dsh-drydock-upgrade` 的用法与退出码 |
+| [../schema/README.md](../schema/README.md) | **T4 证据 schema**：`evidence-v1` / `matrix-v1` / `badge-v1` 三份 JSON Schema 的字段、30 天过期策略、生成与校验命令（`tools/dev/gen-schema.mjs`）、「不永久背书」口径 |
+| [../evidence/README.md](../evidence/README.md) | **T4 证据样例**：真实本地 tgz 的浅档实测（pass）+ 故意失败样例（fail）、复现命令、30 天过期与泄露纪律（证据只含包与版本信息） |
 | [自更新.md](自更新.md) | **drydock 升级自己**：权威源 + SRI 校验 + 暂存 + 「现在/稍后」+ detached worker（停引擎→装→健康检查→重启→失败回滚）、门禁表与状态机、哪部分还没接（客户端弹窗） |
 | [README-full.md](README-full.md) | **v0.9.1 时代的完整全文存档**（能力对比 / 兼容矩阵 / 权限与数据范围 / 故障排查 / 救砖速查），**不是当前手册**；当前中文入口见仓库根 [README.md](../README.md) |
 | [发布清单-rc2.md](发布清单-rc2.md) | **1.0.0 发布检查清单**（发 npm 前必跑项、dist-tag、回滚方案、发布后验证 URL、当日实测快照、一致性扫描结果；以 1.0.0-rc.2 名义起草，正式发行为 1.0.0）；口径仍以 RELEASING.md 为准 |
@@ -38,6 +43,12 @@
   node test-transactional.mjs # 事务性卸载回归
   node test-launcher.mjs      # 启动器全量回归（--strict 把已知写域外缺陷算失败）
   node test-docs.mjs          # 文档 / 版本号口径断言（离线、零依赖）
+  node test-host-descriptor.mjs # T1 宿主描述 / 官方桌面 vs 社区客户端只读识别
+  node test-compat.mjs        # T2 兼容门禁三态（semver 表驱动 / 过期 / force 审计）
+  node test-patch-inventory.mjs # T3 补丁清点 + 幂等重放（只读断言）
+  node test-evidence.mjs      # T4 evidence/matrix/badge schema 与 30 天过期
+  node test-evidence-cli.mjs  # T4 verify / matrix / badge 三个 CLI
+  node tools/dev/gen-schema.mjs --check # schema/*.json 是否与 zod 定义逐字节一致
   node tools/smoke-plugins-api.mjs # 独立端口 + 临时 DSH_HOME 的 /plugins API 冒烟
   npm run check:vendor        # 迁移件内容级校验（tgz 内文件 sha256 == 工作树）
   npm run pack                # build + npm pack（产出安装用 tarball）

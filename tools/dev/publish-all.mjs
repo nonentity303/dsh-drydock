@@ -38,6 +38,8 @@
  *   node tools/dev/publish-all.mjs --resume                  # 断点续传（dry-run，看会补哪几步）
  *   node tools/dev/publish-all.mjs --apply --resume          # 断点续传（真执行）
  *   node tools/dev/publish-all.mjs --apply --otp 123456      # token 没有 Bypass 2FA 时
+ *   node tools/dev/publish-all.mjs --apply --skip-build      # esbuild 被沙箱拒绝时：跳过 build.mjs 与 prepack
+ *                                                            #  （前提：src/client.jsx 未改动、lib/client.js 不比它旧）
  *   node tools/dev/publish-all.mjs --apply --wait 180        # 发完轮询 registry，等 staged publishing 落库
  *   node tools/dev/publish-all.mjs --apply --channel desktop  # 走桌面通道（dist-tag 由 release/channels.json 派生）
  *
@@ -133,6 +135,7 @@ export function parseArgs(argv = []) {
     resume: has("--resume"),
     skipNpm: has("--skip-npm"),
     skipGh: has("--skip-gh"),
+    skipBuild: has("--skip-build"), // 打包时跳过 build.mjs + prepack（esbuild 被沙箱拒绝的场合；带源码新鲜度守卫）
     skipStatus: has("--skip-status"), // 跳过发布后的 status.json 刷新（下游同步）
     yes: has("--yes"),
     json: has("--json"),
@@ -496,6 +499,24 @@ async function stepPack(ctx) {
   const tgzName = `${ctx.pkg.name}-${ctx.pkg.version}.tgz`;
   const tgzPath = join(ctx.root, tgzName);
   const script = join(ctx.root, "tools", "dev", "pack.mjs");
+  // `--skip-build`：esbuild 在受控沙箱里 `spawn EPERM` 时，跳过 build.mjs 与 npm 的 prepack，
+  // 但必须先证明「客户端 bundle 没有过期」（src/client.jsx 未改动），否则宁可直接失败。
+  const skipBuild = ctx.opts?.skipBuild === true || process.env.DRYDOCK_SKIP_BUILD === "1";
+  let packArgs = [script];
+  if (skipBuild) {
+    const clientSrc = join(ctx.root, "src", "client.jsx");
+    const clientOut = join(ctx.root, "lib", "client.js");
+    if (!existsSync(clientOut)) {
+      return { outcome: "FAIL", detail: "--skip-build 但 lib/client.js 不存在（客户端 bundle 缺失，不能跳过构建）" };
+    }
+    if (existsSync(clientSrc) && statSync(clientOut).mtimeMs < statSync(clientSrc).mtimeMs) {
+      return {
+        outcome: "FAIL",
+        detail: "--skip-build 但 src/client.jsx 的 mtime 晚于 lib/client.js（bundle 可能过期）。先构建或还原源码再发布。",
+      };
+    }
+    packArgs = [script, "--no-build", "--ignore-scripts"];
+  }
 
   // --resume：产物还在且 sha256 与状态文件一致 → 不重复打包
   if (ctx.resume && ctx.state.steps?.pack?.status === "done" && ctx.packArtifactValid()) {
@@ -503,10 +524,15 @@ async function stepPack(ctx) {
   }
 
   if (ctx.dry) {
-    return { outcome: "DRY", detail: `将执行：node tools/dev/pack.mjs（build.mjs + npm pack）→ ${tgzName}` };
+    return {
+      outcome: "DRY",
+      detail: skipBuild
+        ? `将执行：node tools/dev/pack.mjs --no-build --ignore-scripts（跳过 build.mjs 与 prepack）→ ${tgzName}`
+        : `将执行：node tools/dev/pack.mjs（build.mjs + npm pack）→ ${tgzName}`,
+    };
   }
 
-  const r = ctx.run(process.execPath, [script], { cwd: ctx.root, timeoutMs: 900000 });
+  const r = ctx.run(process.execPath, packArgs, { cwd: ctx.root, timeoutMs: 900000 });
   if (r.code !== 0) {
     return { outcome: "FAIL", detail: `build/pack 失败（退出码 ${r.code}）`, errorText: tailLines(`${r.stdout}\n${r.stderr}`, 20) };
   }
@@ -553,6 +579,10 @@ async function stepNpm(ctx) {
 
   const script = join(ctx.root, "tools", "dev", "publish-npm.mjs");
   const args = [script, "--apply", "--tag", tag];
+  // 用打包步骤产出的 tgz 发布：内容与 GitHub Release 资产、与 verify-triple 校验的对象逐字节一致，
+  // 且不会再跑 prepack（沙箱里 esbuild 不可用时也不会卡住）。
+  const packedTgz = typeof ctx.state?.tgzPath === "string" && existsSync(ctx.state.tgzPath) ? ctx.state.tgzPath : null;
+  if (packedTgz) args.push("--from-tgz", packedTgz);
   if (opts.otp) args.push("--otp", opts.otp);
 
   if (ctx.dry) {
@@ -986,6 +1016,7 @@ function printHelp(log) {
     "  --wait <秒>       发布后轮询 registry，等 staged publishing 落库（默认 0）",
     "  --branch <名>     gh release --target / verify-triple --ref 用的分支（默认当前分支）",
     "  --cache <目录>    npm 缓存目录（默认仓库内 .npm-cache/；沙箱里用户级缓存不可写）",
+    "  --skip-build      打包时跳过 build.mjs 与 npm prepack（esbuild 被沙箱拒绝时用；会先校验 lib/client.js 不比 src/client.jsx 旧）",
     "  --json            --status 输出机器可读 JSON",
     "  --help / -h       本帮助",
     "",

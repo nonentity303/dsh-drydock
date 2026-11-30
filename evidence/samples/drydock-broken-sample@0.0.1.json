@@ -1,0 +1,53 @@
+{
+  "schema": "drydock-evidence/1",
+  "tool": {
+    "name": "dsh-drydock",
+    "version": "1.1.0"
+  },
+  "host": {
+    "form": "web",
+    "version": "0.2.2-rc.5",
+    "kernel": "0.2.2-rc.5",
+    "shell": null
+  },
+  "profile": {
+    "name": "shallow-static"
+  },
+  "plugin": {
+    "name": "drydock-broken-sample",
+    "version": "0.0.1",
+    "spec": "drydock-broken-sample-0.0.1.tgz",
+    "tarballSha512": "a859f5414f5fc2415b08d904f892db0e79d5e5e6db6f4391db002a75a12e2876e2365b438963c83e6f4ec44952a355bc82e7a05639a0e404c2b3e939938ecbb9"
+  },
+  "checks": [
+    {
+      "id": "spec-parse",
+      "ok": true,
+      "detail": "已解析本地 tarball：drydock-broken-sample-0.0.1.tgz → 2 个文件，package/package.json 可解析。"
+    },
+    {
+      "id": "package-name",
+      "ok": true,
+      "detail": "包名 drydock-broken-sample@0.0.1 合法（本地 tgz 没有外部请求名，本项按包内自述校验命名合法性）。"
+    },
+    {
+      "id": "loadable-declaration",
+      "ok": false,
+      "detail": "dsh.bundle.patch = \"./missing.patch.yml\" 指向的文件不在包内（期望 package/missing.patch.yml）"
+    },
+    {
+      "id": "host-requirements",
+      "ok": true,
+      "detail": "宿主门禁通过（规则 dsh-web-0.2.2-rc.5，宿主 web/0.2.2-rc.5）：宿主已复核：规则「dsh-web-0.2.2-rc.5」覆盖 web 形态、内核 >=0.2.2-rc.5 <0.3.0-0、桌面壳维度不适用，有效期至 2026-12-30T00:00:00.000Z。"
+    },
+    {
+      "id": "reproducible",
+      "ok": true,
+      "detail": "可复现记录：spec=drydock-broken-sample-0.0.1.tgz；tarball sha512=a859f5414f5fc241…（sha512，完整值见 plugin.tarballSha512）；宿主 web/0.2.2-rc.5；工具 dsh-drydock@1.1.0；实测时间见 testedAt；命令 node bin/drydock-verify.mjs drydock-broken-sample-0.0.1.tgz。"
+    }
+  ],
+  "verdict": "fail",
+  "testedAt": "2026-11-30T11:49:55.116Z",
+  "expiresAt": "2026-12-30T11:49:55.116Z",
+  "evidenceHash": "2c919037787c05e48b3f20fd1a258a00af0962fc187db0034e13176066b73d11"
+}

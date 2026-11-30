@@ -1,5 +1,7 @@
 node_modules/
 *.tgz
+# T4 反例 fixture 是刻意入库的小 tgz（证据样例要能从干净 clone 复现）；其余 tgz 仍不入库。
+!evidence/samples/fixtures/*.tgz
 # 本地发布凭据（绝不入库）
 .npmrc
 # npm 工具的本地缓存/工作目录

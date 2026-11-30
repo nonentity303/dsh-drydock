@@ -11,7 +11,7 @@
 
 > Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, which is deprecated on npm but not deleted; kept for installing historical versions) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows / macOS / Linux).
 >
-> **Current version: 1.1.0** (this doc tracks `master`). **Trust the badges**, not this line: the three badges above are the **live** `latest` / `desktop` / `next` channel versions. If you are reading a **snapshot** of this README on the npm page or in a third-party catalog (ADP etc.), the text may lag — take versions and install commands from the badges, `npm view dsh-drydock dist-tags`, or <https://github.com/nonentity303/dsh-drydock/blob/master/status.json>.
+> **Current version: 1.1.1** (this doc tracks `master`). **Trust the badges**, not this line: the three badges above are the **live** `latest` / `desktop` / `next` channel versions. If you are reading a **snapshot** of this README on the npm page or in a third-party catalog (ADP etc.), the text may lag — take versions and install commands from the badges, `npm view dsh-drydock dist-tags`, or <https://github.com/nonentity303/dsh-drydock/blob/master/status.json>.
 > ⚠️ A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly if it does not install (see "Install" below).
 
 ## Four signature features
@@ -32,7 +32,7 @@ With the engine down, `http://127.0.0.1:3081/plugins` still enables / disables, 
 
 ```sh
 # Recommended: pin the version so pnpm's 24 h cool-down cannot block it
-dsh plugin --profile web add dsh-drydock@1.0.4
+dsh plugin --profile web add dsh-drydock@1.1.1
 
 # Restart the web engine (client bundles load at engine startup)
 dsh web
@@ -41,7 +41,7 @@ dsh web
 Then use the sidebar **"Plugin manager"** on `http://127.0.0.1:3080`, or the fallback page `http://127.0.0.1:3081/plugins`. Set your browser home page to `http://127.0.0.1:3081/` and opening the browser self-checks, repairs and starts the engine.
 
 - **Do not want a profile install?** `npx dsh-drydock` runs the 3081 launcher, `npx dsh-drydock-boot --repair-only` self-checks and repairs, `npx dsh-drydock-rescue` runs the 3082 backup rescue.
-- **Did not install / still the old UI?** ① client bundles load at startup — **restart `dsh web`**; ② pin the version during the 24 h cool-down (or add `dsh-drydock@1.0.4` to `minimumReleaseAgeExclude` in the profile's `pnpm-workspace.yaml`). Full install / update / uninstall / rollback / offline tgz / autostart: [docs/INSTALL.md](docs/INSTALL.md).
+- **Did not install / still the old UI?** ① client bundles load at startup — **restart `dsh web`**; ② pin the version during the 24 h cool-down (or add `dsh-drydock@1.1.1` to `minimumReleaseAgeExclude` in the profile's `pnpm-workspace.yaml`). Full install / update / uninstall / rollback / offline tgz / autostart: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Upgrade check (users on pre-0.9.1 builds)
 
@@ -51,11 +51,20 @@ Upgrade with one command:
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro   # drop the old package
-dsh plugin --profile web add dsh-drydock@^1.0.4          # the only recommended entry
+dsh plugin --profile web add dsh-drydock@^1.1.1          # the only recommended entry
 dsh web                                                   # restart to apply
 ```
 
 `dsh-drydock` is the only recommended package name; rollback inside 1.0.x uses the same name (e.g. `dsh-drydock@1.0.3`). The engine must be ≥ 0.1.7-rc.2; older engines should stay on their historical release. See [docs/INSTALL.md](docs/INSTALL.md) and [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+## What's new in 1.1.1 (operations core)
+1.1.1 turns the drydock into an **operations core** with machine-readable facts (all read-only by default):
+
+- **Host descriptor** (`dsh-drydock-doctor` §宿主描述): one auditable view of "what host am I on", and it settles the **name clash** between the official DeepSeek Electron desktop and the community "DSH Desktop" client (community clients are **identified read-only** — never taken over, never written to).
+- **Compatibility gate** (`compat/reviewed-hosts.json`): every install/update is checked against a **reviewed-host table** (DSH kernel × desktop shell, **30-day expiry**, expired = unverified). Unverified hosts are refused for install/update (`repair/fix` only warns); `DSH_DRYDOCK_FORCE_HOST=1` forces with an audit line. → [docs/兼容门禁-reviewed-hosts.md](docs/兼容门禁-reviewed-hosts.md)
+- **Patch inventory** (`dsh-drydock-upgrade`): lists which `cordis.patch.yml` rows belong to the drydock, counts anchor hits, and prints a **replay checklist after an engine upgrade** — it **never writes** on its own. → [docs/补丁清点与升级.md](docs/补丁清点与升级.md)
+- **Evidence generators** (`dsh-drydock-verify` / `-matrix` / `-badge`): produce `evidence-v1` / `matrix-v1` / `badge-v1` JSON with **30-day expiry** and "no permanent endorsement" wording; failed runs also emit (fail) evidence. → [schema/README.md](schema/README.md)
+- Also in 1.1.1: the **self-update fixes that shipped to git but missed npm 1.1.0** (`dsh plugin --profile` now receives the profile **name**, not an absolute path; stale `self-update.json` — target ≤ installed — is treated as "no pending update").
 
 ## Entries
 
@@ -92,8 +101,12 @@ The detailed docs are currently **Chinese only** — English deep-dive docs have
 | [docs/FAQ.md](docs/FAQ.md) | FAQ and troubleshooting (including old-package upgrades) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Three-process architecture, slot contract, sidecar fields, uninstall transaction |
 | [docs/LAUNCHER.md](docs/LAUNCHER.md) | All CLI commands and exit codes, `--uninstall` loop, write-endpoint guards |
+| [docs/宿主描述与桌面消歧.md](docs/宿主描述与桌面消歧.md) | Host descriptor, official desktop vs community client (read-only), 1.1.1 |
+| [docs/兼容门禁-reviewed-hosts.md](docs/兼容门禁-reviewed-hosts.md) | Reviewed-host table, install/update gate (30-day expiry), force + audit |
+| [docs/补丁清点与升级.md](docs/补丁清点与升级.md) | Patch inventory and replay checklist after engine upgrades (read-only) |
+| [schema/README.md](schema/README.md) | `evidence-v1` / `matrix-v1` / `badge-v1` schemas and generators |
 | [CHANGELOG.md](CHANGELOG.md) | Version history (generated) |
-| [docs/releases/](docs/releases/) | Per-release notes ([1.0.4](docs/releases/1.0.4.md)) |
+| [docs/releases/](docs/releases/) | Per-release notes ([1.1.1](docs/releases/1.1.1.md)) |
 | [docs/README-full.md](docs/README-full.md) | v0.9.1-era full archive — **not the current manual** |
 
 ## License

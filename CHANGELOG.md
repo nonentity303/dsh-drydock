@@ -12,6 +12,44 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.1.1] - 2026-11-30
+
+> 定位：运维内核（operations core）。把「我在什么宿主上」「这个宿主复核过没有」「升级后哪些本地补丁需要重放」「这次实测有什么证据」做成可读 + 可机读 + 有有效期的事实，并把这些判定接进真实的安装/更新路径。 边界：只做运维层（事务、回滚、依赖、兼容预检、诊断、证据）。不做发现/搜索/推荐/榜单，不做背书/认证，不接管桌面壳，不写别人的 profile。 上一次 `latest` = 1.1.0（2026-11-29）。本版把 `latest` 推进到 1.1.1；`next`（1.1.0-r…
+
+### Added · 新增
+
+- 新增 `lib/host-descriptor.mjs`：一份可审计的「当前宿主」查询视图（`form` / `product` / `vendor` / `kernel` / `shell` / `profile` / `readOnly` / `evidence` / `warnings`）。
+- **两个同名产品消歧**：`form=desktop` 只指 **DeepSeek 官方 Electron 桌面版**（`profiles/desktop` + `desktop-runtime.json` + `lock`）；**「DSH Desktop」（anywhere-labs）是社区客户端**，drydock 只做**只读识别**（`form=unknown`、`readOnly=true`、`community-client-readonly`），不接管、不写其 profile、不启停其进程。
+- 判定优先级固定：`DSH_DRYDOCK_HOST` 覆盖 → 官方桌面 → 社区客户端（只读）→ web → unknown；**绝不回落 desktop**；命中与未命中的信号全部进 `evidence`。
+- 内核版本口径与宿主 `getDshRuntimeVersion()` **同源**：app 侧产物读不到时，从 profile 依赖树解析 `@deepseek-ai/dsh-app-boot`（假包不采信、不拿 npm 全局 dsh 冒充）。
+- `dsh-drydock-doctor` 新增「宿主描述」只读段（`--json` 字段固定）。文档：[docs/宿主描述与桌面消歧.md](../宿主描述与桌面消歧.md)。
+- 新增 `compat/reviewed-hosts.json` + `lib/compat.mjs`：**双维度**复核表（DSH 内核 × 桌面壳），**30 天过期即失效**；未验证/已过期宿主的语义是 `pass / warn / refuse` 三态。
+- 语义：`install` / `update` 未验证 → **拒绝**；`repair` / `fix` → 只警告；`engines.dsh` / DSH `peerDependencies` 不满足 → **一律拒绝**（复刻宿主 `evaluatePluginCompatibility` 的 `includePrerelease` 口径，本机与 `semver@7.8.6` 对拍 21,714 组差异 0）。
+- 接线在**真实 pnpm 之前**：批量更新、单包 registry 更新、GitHub 归档更新、下载目录安装、市场安装五条路径。目标包元数据取不到时**只警告不拦截**；门禁模块不可用时**放行并记日志**（不把工具自身故障变成拦路虎）。
+- 强制放行：`DSH_DRYDOCK_FORCE_HOST=1`（或 `--force`），每次强制都追加审计 `<DSH_HOME>/.drydock/compat-audit.jsonl`。
+- 复核表**诚实维护**：1.1.1 只登记本机实测过的 `web` 宿主（DSH 0.2.2-rc.5）；**桌面轨道暂无规则** → 桌面形态的安装/更新会被拒绝，需真机实测后补条目（或显式强制）。文档：[docs/兼容门禁-reviewed-hosts.md](../兼容门禁-reviewed-hosts.md)。
+- 新增 `lib/patch-inventory.mjs` + `bin/drydock-upgrade.mjs`：清点 `cordis.patch.yml` 的归属行（drydock / 旧标记 / 第三方 / 未识别）、锚点命中次数、`.rescue-bak-*` 历史备份，并给出升级后的**失效清单 + 重放建议**（含可粘贴的 YAML 片段）。
+- **只提示、不自动写**：CLI 源码对 profile 零写调用（测试用源码扫描 + 两次运行字节不变双断言）；`--json` 给出稳定 `digest`，同一输入两次摘要相同。
+- 退出码：`0` 全部完好 / `1` 有失效或需人工 / `2` 用法或环境不可读。文档：[docs/补丁清点与升级.md](../补丁清点与升级.md)。
+- 新增 `schema/{evidence,matrix,badge}-v1.json`（JSON Schema draft 2020-12，**由 zod 生成**：`tools/dev/gen-schema.mjs --write/--check`，逐字节幂等）+ `schema/README.md`。
+- 新增三个 CLI：`dsh-drydock-verify`（浅档 5 项检查：spec 解析 / 包名一致 / 可加载声明 / 宿主要求 / 可复现记录）、`dsh-drydock-matrix`（汇总未过期证据 → 仓库根 `matrix.json`）、`dsh-drydock-badge`（最小徽章字段）。
+- **失败也产证据**（不静默）；`--deep` 只把 T5 的两项登记为 `skipped:true`（不假装跑过）；证据默认 **30 天过期**，「过期即失效、不构成永久背书」。
+- `dsh-drydock-verify` 的 `host-requirements` **委托** `lib/compat.mjs`（不写第二套 semver）；`spec` 只支持本地 tgz，registry 安装实测属 T5，会明确 `spec-unavailable`。
+- 样例证据：`evidence/dsh-drydock@1.1.0-rc.2.json`（pass）+ `evidence/samples/`（故意 fail，证明失败不静默）。
+
+### Changed · 变更
+
+- `package.json`：`files` 增加 `compat` 与 `schema`（否则装到用户机上没有复核表 → 全线拒绝，这是本版唯一的「发布即炸」项，已收口）；新增 4 个 bin（`-upgrade` / `-verify` / `-matrix` / `-badge`）；`scripts.test` 按序挂上 5 个新测试。
+- `dsh-drydock-doctor` 新增「兼容门禁」「补丁清点」两段只读报告，并把路径打码口径扩展到新增段（报告仍不落盘、不写 profile）。
+- `test-isolation.mjs` 把 `host-descriptor.mjs` 列入 host 入口**禁止静态 import**名单（它是桌面专用只读视图，会拉 envprobe）。
+
+### Fixed · 修复
+
+- `dsh plugin --profile` 现在收到 profile **名**而不是绝对路径（`lib/self-update.mjs` 的 `profileNameOf`；真机安装与回滚不再因 `invalid profile name "C:\\...\\profiles\\web"` 恒失败）。
+- 陈旧 `self-update.json`（目标版本 ≤ 已装版本）一律按「无待处理更新」处理（`isStaleState`），管理台不再永远提示一个已经装好的版本。
+
+> 完整发布说明：[`docs/releases/1.1.1.md`](docs/releases/1.1.1.md)
+
 ## [1.1.0] - 2026-11-28
 
 > 发布日期：待发布（本地测试 → 3080 真机验收 → 发布，顺序见 `docs/RELEASING.md`） 通道：latest（`npm dist-tag latest`）；`desktop` 通道继续保留 `1.1.0-desktop.3`，不会因本版被顶掉。 相对 `1.0.4` 的增量 = 1.1.0-desktop.3 的全部内容（桌面版支持 / 首启剥离 / 自更新 / 3080–3081 列表一致性 / 启动配置差异感知） ＋ 2026-11-28 的引擎掉线调查与"外灾"看门狗（本版新增）。

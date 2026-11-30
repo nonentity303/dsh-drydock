@@ -24,14 +24,20 @@
  * 注意：本文件**不注册进 package.json 的 bin**（那是共享文件，由 lead 统一改）；
  * 建议的 bin 行见交付说明。
  */
-import { realpathSync, writeFileSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collectDiagnostics, defaultResourcesDirs, renderReport, SCHEMA } from "../lib/diagnostics.mjs";
 import { hostProfilePath, readHostProfile, resolveHostForm } from "../lib/host-profile.mjs";
 import { auditModules } from "../lib/host-registry.mjs";
+import { describeHost, formatHostLine } from "../lib/host-descriptor.mjs";
+import { evaluateHostGate, hostFromDescriptor, loadReviewedHosts } from "../lib/compat.mjs";
+import { inventoryPatches } from "../lib/patch-inventory.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
+/** 包根目录（`compat/reviewed-hosts.json` 的定位基点；`bin/` 的上一级）。 */
+const PKG_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const HELP_TEXT = `dsh-drydock 离线只读诊断报告（drydock-doctor）
 
@@ -60,6 +66,13 @@ const HELP_TEXT = `dsh-drydock 离线只读诊断报告（drydock-doctor）
   · 崩溃报告 <userData>/logs/crash-<UTC>-<source>.log（最新 3 份，每份只读前 4 KiB）
   · 插件操作记录 <userData>/plugin-operations（最多 100 条 / 64 KiB）
   · 端口事实：候选端口清单 + 每个端口是否有监听（**不**据此断言引擎健康）
+  · 宿主描述（T1）：形态 / 产品（网页版 / 官方桌面版 / 社区客户端只读识别）/ 内核与桌面壳版本 +
+    逐条判定证据（命中与未命中都列）；desktop 只指 DeepSeek 官方 Electron 桌面版
+  · 兼容门禁（T2）：compat/reviewed-hosts.json 复核表（内核 × 桌面壳双维度、30 天过期）+
+    当前宿主在「安装/更新」与「修复」两种语义下的结论（未验证宿主对 install/update 默认拒绝，
+    强制用 DSH_DRYDOCK_FORCE_HOST=1，会写 <DSH_HOME>/.drydock/compat-audit.jsonl）
+  · 补丁清点（T3）：cordis.patch.yml 归属行统计（drydock / 旧标记 / 第三方 / 未识别 / 停用）+
+    .rescue-bak-* 历史备份 + 告警；只读，重放建议见 drydock-upgrade（同样只提示不自动写）
 
 退出码：
   0 = 收集完成（即使有"不可用"段）
@@ -227,6 +240,229 @@ function renderHostStrip(strip) {
 	return `${lines.join("\n")}\n`;
 }
 
+/**
+ * 路径打码：报告里绝不出现绝对路径（用户名会跟着泄漏）。
+ * 只做两件事：Windows 盘符路径、macOS/Linux 家目录路径 → `<路径>`；宁可多打码，不多带字。
+ */
+export function maskPaths(text) {
+	if (typeof text !== "string" || text === "") return text;
+	// 允许路径里带空格（`C:\Program Files\...`）：只在换行、引号、竖线、中文标点处收尾。
+	return text
+		.replace(/[A-Za-z]:\\[^\n"'`<>|，。；：）]*/g, "<路径>")
+		.replace(/\/(?:Users|home|root)\/[^\n"'`<>|，。；：）]*/g, "<路径>");
+}
+
+/** descriptor 打码后给报告用：profile.dir 置空，evidence / warnings 的 message 过一遍 maskPaths。 */
+function sanitizeDescriptor(descriptor) {
+	if (descriptor === null || typeof descriptor !== "object") return descriptor;
+	const profile = descriptor.profile !== null && typeof descriptor.profile === "object" ? { ...descriptor.profile, dir: null } : descriptor.profile;
+	return {
+		...descriptor,
+		profile,
+		evidence: Array.isArray(descriptor.evidence) ? descriptor.evidence.map((entry) => ({ ...entry, message: maskPaths(entry.message) })) : [],
+		warnings: Array.isArray(descriptor.warnings) ? descriptor.warnings.map((warning) => ({ ...warning, message: maskPaths(warning.message) })) : []
+	};
+}
+
+/**
+ * 宿主描述段（T1，只读）：`describeHost()` 是纯查询视图，不写首启画像、不改能力表、不接管社区客户端。
+ * `--home` 已给时把 `DSH_HOME` 注入探测（与报告其它段落同一个 home 口径），绝不写任何文件。
+ */
+function collectHostDescriptor({ dshHome, resolveBase = null }) {
+	const home = typeof dshHome === "string" && dshHome !== "" ? dshHome : null;
+	const env = home === null ? process.env : { ...process.env, DSH_HOME: home };
+	try {
+		// resolveBase 显式给 profile 目录：内核版本的同源兜底只从「这个 profile」的依赖树解析，
+		// 不用 process.cwd()（否则从别的 DSH 检出目录启动时可能读到另一份 app-boot）。
+		const options = typeof resolveBase === "string" && resolveBase !== "" ? { env, resolveBase } : { env };
+		const descriptor = describeHost(options);
+		return { ok: true, line: formatHostLine(descriptor), descriptor: sanitizeDescriptor(descriptor), message: null };
+	} catch (error) {
+		return {
+			ok: false,
+			line: null,
+			descriptor: null,
+			message: `宿主描述收集失败（已跳过本段，不影响其它段落）：${maskPaths(error instanceof Error ? error.message : String(error))}`
+		};
+	}
+}
+
+/** 门禁结论摘要（只保留可读字段，不带 audit.entry 这种内部结构）。 */
+function gateSummary(result) {
+	if (result === null || typeof result !== "object") return null;
+	return {
+		verdict: result.verdict ?? null,
+		allowed: result.allowed === true,
+		code: result.code ?? null,
+		ruleId: result.ruleId ?? null,
+		forced: result.forced === true,
+		reasons: Array.isArray(result.reasons) ? result.reasons.map((reason) => ({ code: reason.code, severity: reason.severity, message: maskPaths(reason.message) })) : []
+	};
+}
+
+/**
+ * 兼容门禁段（T2，只读）：复核表本身 + 当前宿主的两种语义结论。
+ * 用 `repair` 语义看"诊断视角"（不会把 doctor 变成拦路虎），用 `install` 语义看"真装会怎样"。
+ * **不写审计**：`evaluateHostGate` 只返回 `audit.entry`，落盘由真正的安装路径做。
+ */
+function collectCompatGate({ descriptorSection }) {
+	const file = join(PKG_ROOT, "compat", "reviewed-hosts.json");
+	try {
+		const loaded = loadReviewedHosts({ file });
+		const table = loaded.table ?? null;
+		const rules = Array.isArray(table?.hosts)
+			? table.hosts.map((rule) => ({
+					id: rule.id,
+					form: rule.form,
+					kernelRange: rule.kernelRange,
+					shellRange: rule.shellRange,
+					expiresAt: rule.expiresAt,
+					expired: typeof rule.expiresAt === "string" ? Date.parse(rule.expiresAt) <= Date.now() : null
+				}))
+			: [];
+		const descriptor = descriptorSection?.ok === true ? descriptorSection.descriptor : null;
+		const host = hostFromDescriptor(descriptor);
+		const install = gateSummary(evaluateHostGate({ host, mode: "install", table }));
+		const repair = gateSummary(evaluateHostGate({ host, mode: "repair", table }));
+		return {
+			ok: loaded.ok === true,
+			file: maskPaths(file),
+			table: {
+				schema: table?.schema ?? null,
+				updatedAt: table?.updatedAt ?? null,
+				defaultTtlDays: table?.defaultTtlDays ?? null,
+				rules
+			},
+			host: { form: host.form, kernel: host.kernel, shell: host.shell },
+			install,
+			repair,
+			issues: Array.isArray(loaded.issues) ? loaded.issues.map((issue) => ({ code: issue.code, message: maskPaths(issue.message) })) : [],
+			message: null
+		};
+	} catch (error) {
+		return {
+			ok: false,
+			file: maskPaths(file),
+			table: null,
+			host: null,
+			install: null,
+			repair: null,
+			issues: [],
+			message: `兼容门禁收集失败（已跳过本段）：${maskPaths(error instanceof Error ? error.message : String(error))}`
+		};
+	}
+}
+
+/** 补丁清点段要看的 profile 目录：`--profile` 给的目录 > `<DSH_HOME>/profiles/<名称>` > `profiles/web`。 */
+function pickInventoryProfileDir({ dshHome, requested }) {
+	const wanted = typeof requested === "string" && requested.trim() !== "" ? requested.trim() : "web";
+	if (/[\\/]/.test(wanted) || existsSync(wanted)) return existsSync(wanted) ? wanted : null;
+	const home = typeof dshHome === "string" && dshHome !== "" ? dshHome : null;
+	if (home === null) return null;
+	const candidate = join(home, "profiles", wanted);
+	return existsSync(candidate) ? candidate : null;
+}
+
+/** 真实 DSH_HOME（报告的其它段落返回的是打码路径，不能拿去读盘）：--home > $DSH_HOME > ~/.dsh。 */
+function resolveRealHome({ requested }) {
+	if (typeof requested === "string" && requested.trim() !== "") return resolve(requested.trim());
+	const raw = typeof process.env.DSH_HOME === "string" ? process.env.DSH_HOME.trim() : "";
+	return raw !== "" ? resolve(raw) : join(homedir(), ".dsh");
+}
+
+/**
+ * 补丁清点段（T3，只读）：只报计数与告警，**不报 `rows[].raw`**（可能含插件 config 里的凭据）、
+ * 不报绝对路径；重放计划留给 `drydock-upgrade`（它同样只提示、不自动写）。
+ */
+function collectPatchInventory({ dshHome, requested }) {
+	const dir = pickInventoryProfileDir({ dshHome, requested });
+	if (dir === null) {
+		return { ok: false, profile: null, file: null, summary: null, backups: [], issues: [], message: "没有可聚焦的 profile（用 --profile <名称|目录> 指定一个再跑）。" };
+	}
+	try {
+		const inventory = inventoryPatches({ profileDir: dir });
+		return {
+			ok: inventory.ok === true,
+			profile: basename(dir),
+			file: inventory.file ? basename(inventory.file) : null,
+			summary: inventory.summary ?? null,
+			backups: Array.isArray(inventory.backups) ? inventory.backups.map((backup) => ({ name: backup.name, stampIso: backup.stampIso ?? null, summary: backup.summary ?? null })) : [],
+			issues: Array.isArray(inventory.issues) ? inventory.issues.map((issue) => ({ code: issue.code, message: maskPaths(issue.message) })) : [],
+			message: null
+		};
+	} catch (error) {
+		return { ok: false, profile: basename(dir), file: null, summary: null, backups: [], issues: [], message: `补丁清点失败（已跳过本段）：${maskPaths(error instanceof Error ? error.message : String(error))}` };
+	}
+}
+
+function renderHostDescriptor(section) {
+	const lines = ["", "## 宿主描述（只读查询视图；不写首启画像、不改能力表、不接管社区客户端）"];
+	if (section?.ok !== true) {
+		lines.push(`- 收集失败：${section?.message ?? "未知原因"}`);
+		return `${lines.join("\n")}\n`;
+	}
+	lines.push(`- ${section.line}`);
+	for (const entry of section.descriptor.evidence) {
+		lines.push(`  · [${entry.matched === true ? "命中" : "未命中"}] ${entry.signal}：${entry.message}`);
+	}
+	for (const warning of section.descriptor.warnings) lines.push(`  ⚠ [${warning.code}] ${warning.message}`);
+	lines.push("- 消歧口径：`desktop` 只指 DeepSeek 官方 Electron 桌面版；「DSH Desktop」（anywhere-labs）是社区客户端，只读识别、不写其 profile、不启停其进程。");
+	return `${lines.join("\n")}\n`;
+}
+
+function renderCompatGate(section) {
+	const lines = ["", "## 兼容门禁（reviewed-hosts：内核 × 桌面壳双维度，30 天过期即失效）"];
+	if (section === null || typeof section !== "object") {
+		lines.push("- 收集失败：无数据");
+		return `${lines.join("\n")}\n`;
+	}
+	if (section.message) lines.push(`- 收集失败：${section.message}`);
+	const table = section.table;
+	if (table !== null && typeof table === "object") {
+		lines.push(`- 复核表：${section.file}；schema=${table.schema}；updatedAt=${table.updatedAt ?? "未写"}；默认有效期 ${table.defaultTtlDays ?? "?"} 天；规则 ${table.rules.length} 条`);
+		for (const rule of table.rules) {
+			const expired = rule.expired === true ? "已过期" : rule.expired === false ? "有效" : "有效期未写";
+			lines.push(`  · ${rule.id}（${rule.form}）：内核 ${rule.kernelRange}${rule.shellRange === null ? "" : `，壳 ${rule.shellRange}`} → ${rule.expiresAt ?? "无到期时间"}（${expired}）`);
+		}
+	} else {
+		lines.push(`- 复核表：${section.file ?? "未知"}（不可用）`);
+	}
+	if (section.host) lines.push(`- 当前宿主（门禁视角）：形态 ${section.host.form} · 内核 ${section.host.kernel?.version ?? "未知"} · 桌面壳 ${section.host.shell?.version ?? "未知"}`);
+	const fmt = (label, gate) => {
+		if (gate === null) return;
+		const reasons = gate.reasons.map((reason) => `[${reason.code}/${reason.severity}] ${reason.message}`).join("；");
+		lines.push(`- ${label}：${gate.verdict}（${gate.code}${gate.ruleId === null ? "" : `，命中规则 ${gate.ruleId}`}${gate.forced ? "，强制放行" : ""}）${reasons === "" ? "" : `；${reasons}`}`);
+	};
+	fmt("安装/更新会怎样", section.install);
+	fmt("修复路径（doctor 视角）", section.repair);
+	for (const issue of section.issues ?? []) lines.push(`  ⚠ [${issue.code}] ${issue.message}`);
+	lines.push("- 未验证宿主对 install/update 默认拒绝；确需强制：`DSH_DRYDOCK_FORCE_HOST=1`（会写审计 `<DSH_HOME>/.drydock/compat-audit.jsonl`）。");
+	return `${lines.join("\n")}\n`;
+}
+
+function renderPatchInventory(section) {
+	const lines = ["", "## 补丁清点（只读；不写 patch、不自动重放）"];
+	if (section === null || typeof section !== "object") {
+		lines.push("- 收集失败：无数据");
+		return `${lines.join("\n")}\n`;
+	}
+	if (section.message) {
+		lines.push(`- ${section.message}`);
+		return `${lines.join("\n")}\n`;
+	}
+	const summary = section.summary ?? {};
+	lines.push(`- profile：${section.profile ?? "未知"}；补丁文件：${section.file ?? "不存在"}`);
+	lines.push(`- 条目 ${summary.total ?? 0}：drydock ${summary.own ?? 0} / 旧标记 ${summary.legacy ?? 0} / 第三方 ${summary.foreign ?? 0} / 未识别 ${summary.unknown ?? 0}；停用 ${summary.disabled ?? 0}`);
+	lines.push(`- 历史备份（.rescue-bak-*）：${section.backups.length} 份`);
+	for (const backup of section.backups) {
+		const s = backup.summary ?? {};
+		lines.push(`  · ${backup.name} — ${backup.stampIso ?? "时间戳无法解析"}；drydock ${s.own ?? 0} / 旧标记 ${s.legacy ?? 0}`);
+	}
+	for (const issue of section.issues ?? []) lines.push(`  ⚠ [${issue.code}] ${issue.message}`);
+	lines.push("- 重放建议（只提示、不自动写）：`node bin/drydock-upgrade.mjs --profile <名称|目录>`（`--json` 机读）。");
+	return `${lines.join("\n")}\n`;
+}
+
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	if (args.help) {
@@ -253,10 +489,16 @@ async function main() {
 		profile: args.profile,
 		includeLogs: args.includeLogs
 	});
-	const hostStrip = collectHostStrip({ dshHome: typeof diagnostics.home?.resolved === "string" ? diagnostics.home.resolved : args.home });
+	// 注意：diagnostics 里的路径已被脱敏（`~`），不能拿去读盘；这三段用真实 home 重新解析。
+	const realHome = resolveRealHome({ requested: args.home });
+	const profileDirForSections = pickInventoryProfileDir({ dshHome: realHome, requested: args.profile });
+	const hostStrip = collectHostStrip({ dshHome: realHome });
+	const hostDescriptor = collectHostDescriptor({ dshHome: realHome, resolveBase: profileDirForSections });
+	const compatGate = collectCompatGate({ descriptorSection: hostDescriptor });
+	const patchInventory = collectPatchInventory({ dshHome: realHome, requested: args.profile });
 	const text = args.json
-		? JSON.stringify({ ...diagnostics, hostStrip }, null, 2)
-		: `${renderReport(diagnostics)}${renderHostStrip(hostStrip)}`;
+		? JSON.stringify({ ...diagnostics, hostStrip, hostDescriptor, compatGate, patchInventory }, null, 2)
+		: `${renderReport(diagnostics)}${renderHostStrip(hostStrip)}${renderHostDescriptor(hostDescriptor)}${renderCompatGate(compatGate)}${renderPatchInventory(patchInventory)}`;
 	process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
 
 	if (args.out) {
