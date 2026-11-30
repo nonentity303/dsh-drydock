@@ -25,6 +25,7 @@ import {
 	decide,
 	distTagForForm,
 	evaluateCandidate,
+	engineDeps,
 	isStaleState,
 	localCandidate,
 	profileNameOf,
@@ -212,7 +213,7 @@ await verify("本地 tgz 文件名带通道后缀也能解出完整版本；解�
 });
 
 // ── ⑥ worker 状态机 ───────────────────────────────────────
-function makeRecorder({ failInstall = false, unhealthy = false } = {}) {
+function makeRecorder({ failInstall = false, unhealthy = false, startThrows = false } = {}) {
 	const calls = [];
 	const run = async (cmd, args) => {
 		calls.push({ kind: "run", cmd, args: [...args] });
@@ -229,6 +230,8 @@ function makeRecorder({ failInstall = false, unhealthy = false } = {}) {
 		},
 		startEngine: async () => {
 			calls.push({ kind: "start" });
+			// startThrows：模拟 1.1.2 的真实缺陷 —— startEngine 收到错误参数形状直接抛错
+			if (startThrows) throw new Error('The "path" argument must be of type string. Received undefined');
 			return { ok: true, message: "已起" };
 		},
 		waitForEngine: async () => {
@@ -345,6 +348,11 @@ await verify("陈旧状态（目标 ≤ 已装版本）→ 不提示、状态文
 	if (isStaleState(stale, "1.0.4")) throw new Error("当前更旧时不应判陈旧");
 	if (isStaleState({ ...stale, phase: "pending" }, "1.1.0") !== true) throw new Error("pending 也要判陈旧");
 	if (isStaleState(null, "1.1.0")) throw new Error("null 不判陈旧");
+	// 1.1.3：running 且刚起步 → **不算陈旧**（否则「装完还没重启完」的窗口会被误报成 applied）
+	const freshRunning = { ...baseState(), phase: "running", currentVersion: "1.1.0", targetVersion: "1.1.0", startedAt: new Date(1_000_000).toISOString() };
+	if (isStaleState(freshRunning, "1.1.0", { now: 1_000_000 + 30_000 }) !== false) throw new Error("刚起步的 running 不该判陈旧");
+	// 久拖不动的 running（worker 崩了）→ 仍按陈旧处理
+	if (isStaleState(freshRunning, "1.1.0", { now: 1_000_000 + 30 * 60_000 }) !== true) throw new Error("久拖的 running 应判陈旧");
 	eq(promptText({ ...stale, phase: "applied", stale: true }), "", "applied/stale 不弹提示");
 	eq(promptText(stale).length > 0, true, "未标 stale 的 failed 仍按原逻辑（由调用方先判定）");
 	eq(statusText({ ...stale, phase: "applied", stale: true }).includes("没有待处理"), true, "状态文案");
@@ -386,19 +394,28 @@ await verify("statusText：无状态 / pending / running 三种形态可读", ()
 });
 
 // ── ⑧ stageCandidate：下载器真实 status 词表（1.1.2 修 --fetch 假失败）─────────
-await verify("stageCandidate：downloader 返回 status=downloaded 按成功处理（1.1.2 回归）", async () => {
-	const file = join(TMP, "staged.tgz");
-	writeFileSync(file, "tgz-bytes", "utf8");
-	const candidate = { target: { version: "1.2.0", tarball: "https://registry.npmjs.org/x/-/x-1.2.0.tgz", integrity: INTEGRITY } };
+await verify("stageCandidate：downloader 返回 status=downloaded 按成功处理 + 落到暂存目录（1.1.2/1.1.3 回归）", async () => {
+	const downloaded = join(TMP, "download-temp-package.tgz");
+	writeFileSync(downloaded, "tgz-bytes", "utf8");
+	const candidate = { name: "dsh-drydock", target: { version: "1.2.0", tarball: "https://registry.npmjs.org/x/-/x-1.2.0.tgz", integrity: INTEGRITY } };
 	// 下载器（lib/downloader.js）成功时返回的是 status:"downloaded"；1.1.0/1.1.1 只认 ok/success → 假失败
-	const ok = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ status: "downloaded", file, message: "已通过 HTTP 直链下载（已通过 sha512 摘要校验）", bytes: 9 }) });
-	eq([ok.ok, ok.file], [true, file], "status=downloaded 必须算成功");
+	const ok = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ status: "downloaded", file: downloaded, message: "已通过 HTTP 直链下载（已通过 sha512 摘要校验）", bytes: 9 }) });
+	eq(ok.ok, true, "status=downloaded 必须算成功");
 	if (!String(ok.message).includes("已校验并暂存")) throw new Error(`成功文案不对：${ok.message}`);
+	// 1.1.3：暂存文件必须落在 <DSH_HOME>/.drydock/self-update/（不再留在会被系统清理的临时目录）
+	const staging = join(DSH_HOME, ".drydock", "self-update");
+	if (!ok.file.startsWith(staging)) throw new Error(`暂存文件应落在 ${staging}，实际 ${ok.file}`);
+	if (!existsSync(ok.file)) throw new Error("暂存文件不存在");
+	eq(existsSync(downloaded), false, "临时目录里的源文件应已移走（或删除）");
 
 	// 旧词表仍兼容（注入式 download 可能返回 ok/success）
-	const legacy = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ status: "success", file }) });
+	const legacyFile = join(TMP, "legacy.tgz");
+	writeFileSync(legacyFile, "legacy-bytes", "utf8");
+	const legacy = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ status: "success", file: legacyFile }) });
 	eq(legacy.ok, true, "status=success 兼容");
-	const legacyOk = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ ok: true, file }) });
+	const legacyFile2 = join(TMP, "legacy2.tgz");
+	writeFileSync(legacyFile2, "legacy-bytes-2", "utf8");
+	const legacyOk = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ ok: true, file: legacyFile2 }) });
 	eq(legacyOk.ok, true, "无 status 但 ok:true 兼容");
 
 	// 失败状态必须仍然失败，且带机器可读 code
@@ -406,7 +423,44 @@ await verify("stageCandidate：downloader 返回 status=downloaded 按成功处�
 	eq([blocked.ok, blocked.code], [false, "download-blocked"], "status=blocked 仍失败");
 	const noFile = await stageCandidate({ candidate, dshHome: DSH_HOME, download: async () => ({ status: "downloaded" }) });
 	eq([noFile.ok, noFile.code], [false, "download-no-file"], "成功但无文件路径 → 明确报错");
-	return "downloaded/ok/success 三词表 + 失败路径";
+	return "downloaded/ok/success 三词表 + 暂存落盘 + 失败路径";
+});
+
+// ── ⑨ engineDeps：启停函数签名适配（1.1.3 修「装完重启抛错」）────────────────
+await verify("engineDeps：位置 profileDir → 引擎启动的选项对象；端口透传；noRestart 去掉重启", async () => {
+	const seen = [];
+	const deps = engineDeps({
+		startEngine: async (options) => {
+			seen.push(["start", options]);
+			return { ok: true };
+		},
+		stopEngine: async (profileDir, options) => {
+			seen.push(["stop", profileDir, options]);
+			return { ok: true };
+		},
+		waitForEngine: async (port) => {
+			seen.push(["wait", port]);
+			return true;
+		},
+		engineHealth: async (port) => {
+			seen.push(["health", port]);
+			return { ok: true };
+		},
+		port: 33123
+	});
+	const profileDir = join(DSH_HOME, "profiles", "web");
+	await deps.startEngine(profileDir);
+	await deps.stopEngine(profileDir);
+	await deps.waitForEngine();
+	await deps.health();
+	eq(seen[0], ["start", { profileDir, port: 33123 }], "startEngine 必须收到选项对象（旧实现收到字符串 → path undefined 抛错）");
+	eq(seen[1], ["stop", profileDir, { port: 33123 }], "stopEngine 保持位置 profileDir + 端口选项");
+	eq(seen[2], ["wait", 33123], "waitForEngine 端口透传");
+	eq(seen[3], ["health", 33123], "engineHealth 端口透传");
+
+	const noRestart = engineDeps({ startEngine: async () => {}, stopEngine: async () => {}, waitForEngine: async () => {}, engineHealth: async () => {}, noRestart: true });
+	eq([typeof noRestart.startEngine, typeof noRestart.waitForEngine, typeof noRestart.stopEngine], ["undefined", "undefined", "function"], "noRestart 只保留停引擎");
+	return "签名适配 + 端口透传 + noRestart";
 });
 
 // ── 汇总 ──────────────────────────────────────────────────

@@ -43,8 +43,8 @@ import {
 	statusText,
 	writeState
 } from "../lib/self-update.mjs";
-import { runWorker } from "../lib/self-update.mjs";
-import { engineHealth, startEngine, stopEngine, waitForEngine } from "../lib/enginectl.mjs";
+import { runWorker, engineDeps } from "../lib/self-update.mjs";
+import { engineHealth, readPidInfo, startEngine, stopEngine, waitForEngine } from "../lib/enginectl.mjs";
 import { readHostProfile, resolveHostForm } from "../lib/host-profile.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -136,6 +136,15 @@ function resolveForm({ dshHome, override }) {
 	if (cached !== null) return { form: cached.form, source: `首启画像（${cached.profiledAt}）` };
 	const probed = resolveHostForm();
 	return { form: probed.form, source: `实测（${probed.reason.slice(0, 40)}…，未落盘）` };
+}
+
+/**
+ * 引擎端口：优先用 `.rescue-daemon.pid` 里记录的**真实**端口（open-boot 可能用非默认端口起引擎），
+ * 读不到才回落到环境变量默认（1.1.3：不这样做的话，非默认端口下 worker 会探/起错端口）。
+ */
+function resolveEnginePort(profileDir) {
+	const info = readPidInfo(profileDir);
+	return typeof info?.port === "number" && info.port > 0 ? info.port : null;
 }
 
 function out(json, payload, text) {
@@ -261,12 +270,14 @@ async function main(argv = process.argv.slice(2)) {
 	if (args.rollback) {
 		const state = loadState();
 		const version = state?.currentVersion ?? currentVersion;
+		const rollbackProfileDir = state?.profileDir ?? profileDir;
 		const r = await runWorker({
-			state: { ...(state ?? {}), form: "web", stagedFile: `${PKG_NAME}@${version}`, currentVersion: currentVersion, targetVersion: version },
+			// form 用**实测/画像**的结果（旧实现写死 "web"）——桌面形态下 canSelfApply 判定会因此走错分支
+			state: { ...(state ?? {}), form, stagedFile: `${PKG_NAME}@${version}`, currentVersion: currentVersion, targetVersion: version },
 			dshHome,
-			profileDir,
+			profileDir: rollbackProfileDir,
 			dshCmd: args.dsh,
-			deps: { stopEngine, startEngine, waitForEngine, health: () => engineHealth() },
+			deps: engineDeps({ startEngine, stopEngine, waitForEngine, engineHealth, port: resolveEnginePort(rollbackProfileDir) }),
 			log: (line) => console.log(line)
 		});
 		console.log(r.ok ? `已回滚到 ${version}` : `回滚失败：${r.message}`);
@@ -284,12 +295,13 @@ async function main(argv = process.argv.slice(2)) {
 			console.error("worker：没有待处理更新，退出");
 			return 1;
 		}
+		const workerProfileDir = state.profileDir ?? profileDir;
 		const r = await runWorker({
 			state,
 			dshHome,
-			profileDir: state.profileDir ?? profileDir,
+			profileDir: workerProfileDir,
 			dshCmd: state.dshCmd ?? args.dsh,
-			deps: args.noRestart || state.noRestart === true ? { stopEngine, health: () => engineHealth() } : { stopEngine, startEngine, waitForEngine, health: () => engineHealth() },
+			deps: engineDeps({ startEngine, stopEngine, waitForEngine, engineHealth, noRestart: args.noRestart || state.noRestart === true, port: resolveEnginePort(workerProfileDir) }),
 			log: (line) => console.log(line)
 		});
 		console.log(r.ok ? `✓ ${r.message}` : `✘ ${r.message}`);

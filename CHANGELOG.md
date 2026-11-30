@@ -12,9 +12,32 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.1.3] - 2026-11-30
+
+> 定位：自更新链路收口版 + 撤回 1.1.1 / 1.1.2。 1.1.1 与 1.1.2 在真实机器上暴露了三个自更新缺陷（下载判定假失败、装完重启必抛错、暂存文件放在系统临时目录）， 且 1.1.2 的「重启抛错」会让用户在升级后卡在「新版本已装、引擎停着」。 1.1.3 把这条链一次修完并用隔离引擎真跑两轮验证（真实 registry 下载 → 停引擎 → 装 → 起 → 健康检查）， 两个有问题的中间版本已从 npm 撤下（详见 CHANGELOG / npm deprecate 说明）。 1.1.1…
+
+### Changed · 变更
+
+- 两个版本在 npm 上已挂 **deprecate**，提示「自更新链路有缺陷，请用 1.1.3+」；随后按需 unpublish（不保留可安装入口）。
+- 它们的 GitHub Release 与 tag 保留，作为审计痕迹；**安装请用 1.1.3 或更早的 1.1.0**。
+- 若你曾被装到 1.1.1/1.1.2：直接 `dsh plugin --profile web add dsh-drydock@1.1.3` 覆盖即可（profile 结构未变）。
+
+### Fixed · 修复
+
+- 1 — 下载成功判定词表不一致（1.1.0 / 1.1.1） — `--fetch` 打印「下载/校验失败：已通过 HTTP 直链下载（已通过 sha512 摘要校验）」，`self-update.json` 永远落不了 pending — `stageCandidate()` 按下载器真实词表判定（`downloaded` / 兼容 `ok`、`success`）
+- 2 — 重启引擎参数形状错误（1.1.0 ~ 1.1.2） — worker 装完跳出 `The "path" argument must be of type string. Received undefined` → 新版本已装、**引擎停着**、状态 failed — 新增 `engineDeps()` 适配层：`startEngine` 收 `{profileDir, port}`、`stopEngine` 保持位置入参；CLI 统一走它
+- 3 — 重启抛错不回滚（1.1.0 ~ 1.1.2） — 违背「失败自动回滚」承诺 — 重启抛错同样回滚，并**回滚后尝试把引擎重新拉起来**（失败只记录，不抛）
+- 4 — 暂存文件放在系统临时目录 — 「稍后 → 明天再点现在」时 `%TEMP%` 可能已被清理 → 安装 ENOENT — 校验后立刻落到 `<DSH_HOME>/.drydock/self-update/`（跨卷 rename 失败则复制 + 删源）
+- 5 — `running` 被误判「陈旧」 — 装完、重启尚未完成的窗口里，`--status` 直接报 applied，UI 提前显示「已是最新」 — `isStaleState()` 对**刚起步的 running**（10 分钟内）不再判陈旧；久拖不动的 running 仍按陈旧处理
+- 6 — 管理台陈旧态误报 — 目标 ≤ 已装（stale / applied）仍被投影成 pending → 又显示「x → x」与「现在/稍后」按钮 — host RPC 投影：stale / applied → `pending: null`
+- 7 — `--rollback` 写死形态 — 桌面形态下 `canSelfApply` 判定走错分支 — 用实测/画像得到的 `form`
+- 8 — worker 端口取默认值 — 非默认端口（open-boot 指定端口）下会探/起错端口 — 优先取 `.rescue-daemon.pid` 里记录的真实端口
+
+> 完整发布说明：[`docs/releases/1.1.3.md`](docs/releases/1.1.3.md)
+
 ## [1.1.2] - 2026-11-30
 
-> 定位：自更新链路的热修。1.1.0 与 1.1.1 里，`dsh-drydock-update --fetch` 会假失败： `lib/downloader.js` 成功时返回 `status: "downloaded"`，而 `stageCandidate()` 只认 `ok` / `success`， 于是「sha512 已校验通过」的下载被当成失败（原文案：`下载/校验失败：已通过 HTTP 直链下载（已通过 sha512 摘要校验）`）， 自更新永远走不到安装步。1.1.2 把状态词表对齐，并补一条回…
+> ⛔ 本版已撤回（npm deprecate + unpublish）：它修好了 `--fetch` 假失败，但装完重启必抛错 （worker 把目录按位置传给只收选项对象的 `startEngine`）→ 升级后引擎会停着；暂存文件也仍在系统临时目录。 请改用 1.1.3（含全部修复与隔离引擎端到端验证）。保留本文件作为审计痕迹。 定位：自更新链路的热修。1.1.0 与 1.1.1 里，`dsh-drydock-update --fetch` 会假失败： `lib/downloader.js` 成功时返回 `…
 
 ### Fixed · 修复
 
@@ -25,7 +48,7 @@
 
 ## [1.1.1] - 2026-11-30
 
-> 定位：运维内核（operations core）。把「我在什么宿主上」「这个宿主复核过没有」「升级后哪些本地补丁需要重放」「这次实测有什么证据」做成可读 + 可机读 + 有有效期的事实，并把这些判定接进真实的安装/更新路径。 边界：只做运维层（事务、回滚、依赖、兼容预检、诊断、证据）。不做发现/搜索/推荐/榜单，不做背书/认证，不接管桌面壳，不写别人的 profile。 上一次 `latest` = 1.1.0（2026-11-29）。本版把 `latest` 推进到 1.1.1；`next`（1.1.0-r…
+> ⛔ 本版已撤回（npm deprecate + unpublish）：`--fetch` 假失败、装完重启必抛错（引擎会停着）、 暂存文件在系统临时目录。请改用 1.1.3。保留本文件作为审计痕迹。 定位：运维内核（operations core）。把「我在什么宿主上」「这个宿主复核过没有」「升级后哪些本地补丁需要重放」「这次实测有什么证据」做成可读 + 可机读 + 有有效期的事实，并把这些判定接进真实的安装/更新路径。 边界：只做运维层（事务、回滚、依赖、兼容预检、诊断、证据）。不做发现/搜索/推荐/榜单，…
 
 ### Added · 新增
 
