@@ -1,6 +1,6 @@
 # 环境要求与兼容矩阵（docs/COMPATIBILITY.md）
 
-> 适用版本：**dsh-drydock 1.0.4**。口径以 `package.json` 的 `version`、`engines.node`、`engines.dsh` 为准；本文是便于阅读的说明。
+> 适用版本：**dsh-drydock 1.1.4**。口径以 `package.json` 的 `version`、`engines.node`、`engines.dsh` 为准；本文是便于阅读的说明。
 
 ## 一、环境要求
 
@@ -23,11 +23,11 @@
 
 | 你的 DSH 引擎 | 本管理器版本 | 说明 |
 | --- | --- | --- |
-| **≥ 0.1.7-rc.2**（含 0.2.x，`<0.3.0-0`） | **1.0.4**（推荐）／ 1.0.3 / 1.0.2 / 1.0.1 / 1.0.0 | 独立插件页 + 兜底页 + 救援工具链全套；1.0.x 实测于 0.2.x 引擎（三分区 / 统一口径 / 事务卸载，隔离环境 + 主环境双验证） |
-| 0.1.6 及以后 | **1.0.4** | 官方 0.1.6 起内置插件管理页，本包接管（停用 `ui-plugin-manager` + 用自己的行 id `drydock`）；0.1.6-alpha.x 未单独实测 |
-| **0.1.7-rc.2 之前**（0.1.0-rc.6 ~ 0.1.5） | **不支持** | 1.0.x 的 `engines.dsh` 下界就是 `0.1.7-rc.2`；旧引擎请留在旧包名的历史版本（该包已挂弃用提示，包未删除） |
+| **≥ 0.1.7-rc.2**（含 0.2.x，`<0.3.0-0`） | **1.1.4**（推荐）／ 1.1.3 / 1.1.0 / 1.0.x | 独立插件页 + 兜底页 + 救援工具链全套；1.1.x 实测于 0.2.2-rc.5（运维内核 / 性能收口 / 自更新收口），1.0.x 实测于 0.2.x 引擎（三分区 / 统一口径 / 事务卸载，隔离环境 + 主环境双验证） |
+| 0.1.6 及以后 | **1.1.4**（推荐）／ 1.0.x | 官方 0.1.6 起内置插件管理页，本包接管（停用 `ui-plugin-manager` + 用自己的行 id `drydock`）；0.1.6-alpha.x 未单独实测 |
+| **0.1.7-rc.2 之前**（0.1.0-rc.6 ~ 0.1.5） | **不支持** | 本包的 `engines.dsh` 下界就是 `0.1.7-rc.2`；旧引擎请留在旧包名的历史版本（该包已挂弃用提示，包未删除） |
 
-> **一句话**：引擎 ≥ 0.1.7-rc.2 用 1.0.4。1.0.x 之间回退同一包名：`dsh plugin --profile web add dsh-drydock@1.0.3`。
+> **一句话**：引擎 ≥ 0.1.7-rc.2 用 1.1.4。1.1.x 之间回退同一包名：`dsh plugin --profile web add dsh-drydock@1.1.3`。
 
 - `engines.dsh` = `>=0.1.7-rc.2 <0.3.0-0`（`package.json`）。
 - 「已实测」记录来自彩排环境、干净环境装机报告与真机安装存档（`docs/releases/0.9.0-verify.md` 等）；开发工作区的 `upgrade-rehearsal/`、`audit/install-090/` 不进 npm 包。
@@ -52,13 +52,13 @@
 ## 三、旧版本（0.9.1 之前）为什么不支持
 
 - `dsh-plugin-manager-pro` 的 0.9.1 之前版本（含 `0.9.1-rc2`）**已淘汰**：存在已知供应链风险，且 Node < 22.14 加载即崩；npm 上已挂**强化弃用提示**（不删包，历史版本仍可安装，但不要用）。
-- 升级路径：`dsh plugin --profile web remove dsh-plugin-manager-pro && dsh plugin --profile web add dsh-drydock@^1.0.4`，详见 [INSTALL.md](INSTALL.md) §10。
-- 同一台机器上并存旧包与新包时，请只保留一个（旧包会与 1.0.x 抢同一个插件页入口）。
+- 升级路径：`dsh plugin --profile web remove dsh-plugin-manager-pro && dsh plugin --profile web add dsh-drydock@^1.1.4`，详见 [INSTALL.md](INSTALL.md) §10。
+- 同一台机器上并存旧包与新包时，请只保留一个（旧包会与新版抢同一个插件页入口）。
 
 ## 四、运行期依赖与体积
 
 - 运行期依赖只有 **`yaml`** 与 **`zod`**（外加引擎提供的 `@deepseek-ai/*` peer，由 profile 的 pnpm 复用）。
-- npm 包只含 `lib/*.js`、`lib/*.mjs`、`bin`、`cordis.patch.yml`、`README.md`、`LICENSE`；`docs/`、测试与开发脚本**不进包**。
+- npm 包只含 `lib/*.js`、`lib/*.mjs`、`bin`、`cordis.patch.yml`、`compat`（复核宿主表）、`schema`（证据/矩阵/徽章 JSON Schema）、`README.md`、`LICENSE`；`docs/`、测试与开发脚本**不进包**。
 - 构建产物 `lib/client.js` 由 `node build.mjs` 从 `src/client.jsx` 生成（可复现：连跑两次哈希相同）。
 
 ## 五、桌面 / 浏览器环境

@@ -1,6 +1,6 @@
 # 使用说明：管理台 / 事务化卸载 / 下载 / 市场 / 兜底页（docs/USAGE.md）
 
-> 适用版本：**dsh-drydock 1.0.4**。安装与更新见 [INSTALL.md](INSTALL.md)；救援工具链见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用版本：**dsh-drydock 1.1.4**。安装与更新见 [INSTALL.md](INSTALL.md)；救援工具链见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
 
 ## 一、载体一览
 

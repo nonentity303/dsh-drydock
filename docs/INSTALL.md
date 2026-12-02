@@ -1,22 +1,22 @@
 # 安装 / 更新 / 卸载 / 回退（docs/INSTALL.md）
 
-> 适用版本：**dsh-drydock 1.0.4**。安装方式与命令在 1.0.x 线内保持一致；版本号以 `package.json` 与 npm 为准（`npm view dsh-drydock version`）。
+> 适用版本：**dsh-drydock 1.1.4**。安装方式与命令在 1.1.x 线内保持一致；版本号以 `package.json` 与 npm 为准（`npm view dsh-drydock version`）。
 > 环境要求与兼容矩阵见 [COMPATIBILITY.md](COMPATIBILITY.md)；权限与数据范围见 [SECURITY.md](SECURITY.md)。
 
 ## 一、推荐方式：用 `dsh plugin` 装进 profile
 
 ```sh
 # 1) 推荐：显式版本号，不会被 24 小时冷静期挡住
-dsh plugin --profile web add dsh-drydock@1.0.4
+dsh plugin --profile web add dsh-drydock@1.1.4
 
 # 2) 发版满 24 小时后，也可以用 latest
 dsh plugin --profile web add dsh-drydock
 
 # 3) 离线 tgz（GitHub Release 页下载，或在自己机器上 npm pack 生成）
-dsh plugin --profile web add ./dsh-drydock-1.0.4.tgz
+dsh plugin --profile web add ./dsh-drydock-1.1.4.tgz
 
-# 4) 回退上一个正式版（1.0.x 之间回退走同一包名，不需要旧包）
-dsh plugin --profile web add dsh-drydock@1.0.3
+# 4) 回退上一个发布版（1.1.x 之间回退走同一包名，不需要旧包）
+dsh plugin --profile web add dsh-drydock@1.1.3
 
 # 重启 web 生效（客户端 bundle 在引擎启动时加载）
 dsh web
@@ -36,12 +36,12 @@ dsh web
 
 pnpm 11 起默认有 24 小时冷静期（`minimumReleaseAge` 默认 1440 分钟）：**当天刚发布**的版本，不带版本号会解析到旧版本。三种处理：
 
-1. **显式写版本号**（最可靠）：`dsh plugin --profile web add dsh-drydock@1.0.4`；
+1. **显式写版本号**（最可靠）：`dsh plugin --profile web add dsh-drydock@1.1.4`；
 2. 把版本加入 profile 的 `pnpm-workspace.yaml`：
 
    ```yaml
    minimumReleaseAgeExclude:
-     - dsh-drydock@1.0.4
+     - dsh-drydock@1.1.4
    ```
 
 3. 等满 24 小时后再装 `latest`。
@@ -73,7 +73,7 @@ pnpm 11 起默认有 24 小时冷静期（`minimumReleaseAge` 默认 1440 分钟
 # 方式二：
 pnpm update dsh-drydock --latest --dir <profile>
 # 方式三（与安装相同，推荐显式版本号）：
-dsh plugin --profile web add dsh-drydock@1.0.4
+dsh plugin --profile web add dsh-drydock@1.1.4
 ```
 
 更新源在引擎内按信任模型裁决（registry 权威、自定义源默认只兜底、明文源默认「明文 · 仅兜底」），完整口径见 [SECURITY.md](SECURITY.md) §3。
@@ -127,11 +127,11 @@ npx dsh-drydock --uninstall
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro
-dsh plugin --profile web add dsh-drydock@^1.0.4
+dsh plugin --profile web add dsh-drydock@^1.1.4
 dsh web
 ```
 
-- 新包名 `dsh-drydock` 是唯一推荐入口；1.0.x 之间回退同一包名。
+- 新包名 `dsh-drydock` 是唯一推荐入口；1.1.x 之间回退同一包名。
 - 0.9.1（旧包 latest）上已有的弃用提示保留，指向 `^1.0.4`。
 
 ## 十一、核对版本

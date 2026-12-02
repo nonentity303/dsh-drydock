@@ -37,7 +37,7 @@ With the engine down, `http://127.0.0.1:3081/plugins` still toggles, updates, un
 dsh plugin --profile web add dsh-drydock@1.1.4   # web profile (stable = npm latest); after 24 h you may omit the version
 dsh plugin --profile desktop add dsh-drydock@desktop  # DSH Desktop: start it once, fully quit, use its own CLI, reopen
 dsh plugin --profile web add ./dsh-drydock-<version>.tgz  # offline tgz (GitHub Release or `npm pack`)
-dsh plugin --profile web add dsh-drydock@1.0.4   # roll back to the previous stable release
+dsh plugin --profile web add dsh-drydock@1.1.3   # roll back to the previous stable release
 dsh web                                          # restart to apply (client bundles load at engine startup)
 ```
 
@@ -76,7 +76,7 @@ npx dsh-drydock-modules --audit                               # ④ files that n
 
 - **Dependency**: `zod` `^4.4.3` → **`^4.6.6`** (GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404: `$ZodArray` accumulated one issue per failing element, so an oversized array could exhaust memory).
 - **Second gate**: client-facing array parameters now have business bounds (batch ops `.max(500)`, `setSources` `.max(50)`, evidence `checks` `.max(100)`, `matrix.entries` `.max(10000)`); schemas regenerated with `maxItems`.
-- **Performance**: self-update status read in-process (134–174 ms → 0.1–0.2 ms per plugin-page open); startup snapshot preheat (kills the ~271 ms cold first open); progressive section rendering (80 rows first page + show-more/auto-reveal; full 344 rows dropped from ~7,355 to ~1,700 DOM nodes); exactly one `list()` RPC per mount. See `dev-docs/drydock-1.1.4-性能优化方案.md`.
+- **Performance**: self-update status read in-process (134–174 ms → 0.1–0.2 ms per plugin-page open); startup snapshot preheat (removes drydock's ~271 ms list/README cold path — page/engine cold start itself remains); progressive section rendering (80 rows first page + show-more/auto-reveal; full 344 rows dropped from ~7,355 to ~1,700 DOM nodes); exactly one `list()` RPC per mount. **Known remaining slow spot (engine-side, not fixed here)**: every switch to the "official bundles" tab still costs ~0.7 s because the engine's `listBundles()` rebuilds a 100+ package inventory per call; see [docs/FAQ.md](docs/FAQ.md) §6 (client cache planned for 1.1.5). See `dev-docs/drydock-1.1.4-性能优化方案.md`.
 - Also includes **1.1.3** (self-update hardening) and the 1.1.1 **operations core**; **1.1.1 / 1.1.2 are withdrawn** — use 1.1.4 or 1.1.0. Details: [docs/releases/1.1.4.md](docs/releases/1.1.4.md) · history: [CHANGELOG.md](CHANGELOG.md)
 
 ## Entries

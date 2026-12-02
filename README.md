@@ -48,8 +48,8 @@ dsh plugin --profile desktop add dsh-drydock@desktop
 # 离线 tgz（GitHub Release 页下载，或 npm pack 自建）
 dsh plugin --profile web add ./dsh-drydock-<版本>.tgz
 
-# 回退上一个正式版（1.0.x 之间回退走同一包名）
-dsh plugin --profile web add dsh-drydock@1.0.4
+# 回退上一个发布版（1.1.x 之间回退走同一包名）
+dsh plugin --profile web add dsh-drydock@1.1.3
 
 # 重启 web 生效（客户端 bundle 在引擎启动时加载）
 dsh web
@@ -73,7 +73,7 @@ dsh plugin --profile web add dsh-drydock@^1.1.4          # 安装唯一推荐入
 dsh web                                                   # 重启生效
 ```
 
-新包名 `dsh-drydock` 是唯一推荐入口；1.0.x 之间回退用同一包名（如 `dsh-drydock@1.0.3`）。引擎要求 ≥ 0.1.7-rc.2，更老的引擎请留在历史版本。详见 [docs/INSTALL.md](docs/INSTALL.md) 与 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
+新包名 `dsh-drydock` 是唯一推荐入口；1.1.x 之间回退用同一包名（如 `dsh-drydock@1.1.3`）。引擎要求 ≥ 0.1.7-rc.2，更老的引擎请留在历史版本。详见 [docs/INSTALL.md](docs/INSTALL.md) 与 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
 
 ## 桌面版（DSH Desktop）支持（1.1.0 新增）
 
@@ -95,7 +95,7 @@ npx dsh-drydock-modules --audit                             # ④ 本环境永�
 ## 1.1.4 发布说明（安全修复 + 性能收口 + 自更新收口 + 运维内核）
 
 - **安全修复**：`zod` 升到 `^4.6.6`（GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404：数组校验逐元素累积 issue，超大数组可耗尽内存）+ 所有对外入参数组加业务上界（批量 500 / 来源 50 / 证据 checks 100 / 矩阵 10000）。
-- **性能收口（本版新增）**：① 自更新状态改**进程内读取**（不再每次开「全部插件」页 spawn 一个 node CLI，实测 **134–174ms → 0.1–0.2ms**）；② 引擎启动后**后台预热**一次插件快照（首次开插件页不再吃 ~271ms 冷路径）；③ 插件列表**分区渐进渲染**（每区首屏 80 行，「显示更多」/滚动自动续页，344 行全展开的 DOM 从 7,355 降到约 1,700）；④ 页面挂载只发一次 `list()` RPC（补了回归断言）。方案与实测见 `dev-docs/drydock-1.1.4-性能优化方案.md`。
+- **性能收口（本版新增）**：① 自更新状态改**进程内读取**（不再每次开「全部插件」页 spawn 一个 node CLI，实测 **134–174ms → 0.1–0.2ms**）；② 引擎启动后**后台预热**一次插件快照（消掉 drydock 列表/简介的 ~271ms 冷路径；**页面/引擎本身的首次冷启动仍在**）；③ 插件列表**分区渐进渲染**（每区首屏 80 行，「显示更多」/滚动自动续页，344 行全展开的 DOM 从 7,355 降到约 1,700）；④ 页面挂载只发一次 `list()` RPC（补了回归断言）。**已知慢点（非本版可控）**：「官方内置」页每次切过去仍要 ~0.7s——引擎 `listBundles()` 每次重建 100+ 包清单，1.1.5 计划客户端缓存 + 预取（见 [docs/FAQ.md](docs/FAQ.md) §六）。方案与实测见 `dev-docs/drydock-1.1.4-性能优化方案.md`。
 - **1.1.3 = 自更新收口**：修完三个真机上会出事的缺陷 —— ① `--fetch` 假失败（下载器成功词是 `downloaded`，旧代码只认 `ok/success`）；② 装完**重启必抛错**、引擎停着（worker 把目录按位置传给只收选项对象的 `startEngine`）；③ 暂存文件留在系统临时目录（「稍后」再装会 ENOENT）。另修：重启抛错也回滚并重新拉起引擎、`running` 不再被误判「已完成」、管理台陈旧态不再误报、`--rollback` 不再写死 web 形态、worker 端口取 PID 文件里的真实值。
 - **已撤回 1.1.1 / 1.1.2**（npm deprecate + unpublish）：它们带上面 ①②③ 缺陷，请用 **1.1.4**（或更早的 1.1.0）。本版仍包含 1.1.1 的**运维内核**（宿主描述 / 兼容门禁 / 补丁清点 / 证据生成器）与 1.1.0 的两处自更新修复。
 - 验证：`.dsh-test-engine` 隔离引擎（33080）真装真跑 1.1.4（服务端路由 + 客户端 bundle 在位）；`npm test`（含 build）全绿；性能基准 `node tools/dev/bench-pages.mjs` 可复跑。

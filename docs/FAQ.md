@@ -1,16 +1,17 @@
 # 常见问题与排错（docs/FAQ.md）
 
-> 适用版本：**dsh-drydock 1.0.4**。安装细节见 [INSTALL.md](INSTALL.md)；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用版本：**dsh-drydock 1.1.4**。安装细节见 [INSTALL.md](INSTALL.md)；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
 
 ## 一、安装与升级
 
 | 现象 | 原因与解决 |
 | --- | --- |
 | 装完界面还是旧的 / 新页面不出现 | 客户端 bundle 在引擎**启动时**加载：**必须重启 `dsh web`**（或让启动器重新拉起引擎） |
-| 装了 1.0.4 但还是旧版本 | ① 没重启；② 24 小时冷静期（`minimumReleaseAge`）把不带版本号的 add 解析到旧版——**显式写 `dsh-drydock@1.0.4`**，或把版本加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` |
+| 装了 1.1.4 但还是旧版本 | ① 没重启；② 24 小时冷静期（`minimumReleaseAge`）把不带版本号的 add 解析到旧版——**显式写 `dsh-drydock@1.1.4`**，或把版本加入 profile `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` |
 | `dsh plugin add` 报 "Already up to date" 不更新 | pnpm 按版本号缓存 tarball：**修改后必须升版本号**再 add |
 | 从 `dsh-plugin-manager-pro` 升级后两个入口都在 | 旧包没移除干净：`dsh plugin --profile web remove dsh-plugin-manager-pro` 后再 `dsh web`；同一 profile 只保留一个插件管理器 |
-| 还在 0.9.1 之前的旧包（含 `0.9.1-rc2`） | 已淘汰（供应链风险 / Node < 22.14 加载即崩，npm 已挂强化弃用提示）：`dsh plugin --profile web remove dsh-plugin-manager-pro && dsh plugin --profile web add dsh-drydock@^1.0.4` |
+| 还在 0.9.1 之前的旧包（含 `0.9.1-rc2`） | 已淘汰（供应链风险 / Node < 22.14 加载即崩，npm 已挂强化弃用提示）：`dsh plugin --profile web remove dsh-plugin-manager-pro && dsh plugin --profile web add dsh-drydock@^1.1.4` |
+| 装的是 1.1.1 / 1.1.2 | 这两个版本带**自更新链路缺陷**（`--fetch` 假失败 / 装完重启必抛错），npm 已 deprecate：请升级到 **1.1.4**（`dsh plugin --profile web add dsh-drydock@1.1.4` + 重启引擎） |
 | 在 profile 里 `npm install` 报 `ERESOLVE` | 不要在 profile 里用 npm 装；用 `dsh plugin --profile web add`（pnpm 复用引擎自带的 `@deepseek-ai/*`），详见 [INSTALL.md](INSTALL.md) §2 |
 | 刚发版装不到 | pnpm 24 小时冷静期，见上；或改用离线 tgz |
 | 卸载后自启 / 守护还在 | `npx dsh-drydock --uninstall-autostart`，必要时 `npx dsh-drydock --uninstall`（退出码 2 = 归属未确认，不动任何进程） |
@@ -24,7 +25,7 @@
 | 列表分区和我认知的不一样 | 1.0 起按来源三分区（核心组件 / 引擎内置组件 / 用户插件）；「推荐」只是行内标签，不再是分区 |
 | 想禁用管理器自己 | 3080 界面内**不可自禁**：去 `http://127.0.0.1:3081/plugins`（独立于引擎存活）或用 `dsh plugin remove`；3080 内允许的是**卸载**（额外警告路径，自动清理自启） |
 | 第三方插件没有 ⚙ 配置入口 | 它尚未注册 `plugins.row.config` 槽位（或还没适配 0.1.7 的 slots）——请向插件作者反馈；未注册槽位不会出现空按钮 |
-| 浏览器报 `waiting for service: remote.xxx` | 客户端 inject 不能包含自身挂载的 remote（死锁）；inject 只保留 `["slots","locale","remote"]` |
+| 浏览器报 `waiting for service: remote.xxx` | inject 只放**本插件依赖的服务**（当前为 `@deepseek-ai/dsh-client-ui-renderer` / `dsh-client-ui-settings` / `dsh-client-locale` / `dsh-api-gateway`）；**不能**把自身挂载的 remote / slot 写进 inject（会死锁在等自己） |
 | 卸载时提示要重启 / 文件被占用（EBUSY） | 引擎运行中且目标启用时拒绝硬删：先禁用 → 重启引擎 → 再操作；Windows 文件锁残留登记 `pendingRemovals`，下次启动自动清理 |
 | 卸载后提示「未知」 | `pnpm remove` 超时或进程状态不明时**不盲目回滚**（避免把半删状态变成更坏状态），请人工确认结果 |
 | 场景应用后没变化 | 场景只改启停状态，同样要**重启引擎**生效；应用前会展示变更预览 |
@@ -63,5 +64,20 @@
 | 它会把我的数据传出去吗？ | 不会：没有账号、没有云端、没有遥测；只查询你配置的更新源。见 [SECURITY.md](SECURITY.md) §1 |
 | 读得到我的 API Key 吗？ | 读不到：`lib/` 里没有读取 `settings.yaml` / `.credentials.yaml` 的代码路径 |
 | 下载的包怎么保证没被篡改？ | 摘要校验 + 重定向逐跳明文检测 + provenance 来源记录；但只有摘要没有签名，挡不住恶意发布者（见 [SECURITY.md](SECURITY.md) §5） |
+
+## 六、性能与延迟（1.1.4 实测口径）
+
+> 数据来源：2026-12-02 真实 3080 + 真浏览器、长会话 6.62MB 下复测；方法与完整数字见
+> `dev-docs/drydock-1.1.4-交付与复核包.md` §9。1.1.4 优化了「管理器自身」状态读取与列表渲染；
+> **「官方内置」页的 ~0.7s 是引擎侧瓶颈，没有在本版修**（原因见下表）。
+
+| 现象 | 原因与解决 |
+| --- | --- |
+| 重启引擎后**第一次**打开插件管理页要等几秒 | 正常：页面/客户端模块冷启动 + 引擎刚重启（文件缓存/JIT 冷）+ 引擎首次扫描官方插件清单。A3 的「启动 3 秒后预热」只覆盖 drydock 自己的插件快照，**不覆盖**引擎清单。建议重启后等 3–5 秒再打开；打开过一次后会明显变快 |
+| 「官方内置」页**每次**切过去还要 ~0.7s | 已知引擎侧瓶颈：该页数据来自引擎自带的 `dsh-plugin-manager` 的 `listBundles()`，它**每次调用都同步重建全量清单**（selected 10 + profile 依赖 10 + 安装锚点 91 + 官方目录 16 ≈ 100+ 个包，逐包读 package.json / 解析目录 / semver 判定）。1.1.4 实测「点 tab → 内容出现」715/720/740ms（loading 文案 63ms，≈650ms 花在引擎 RPC）。drydock 只负责渲染，改不了上游；缓解办法是少来回切换。A6（客户端缓存 + 预取）计划在 **1.1.5**，设计稿见 `dev-docs/drydock-A6-官方内置页缓存与预取方案.md` |
+| 「全部插件」页比以前快了吗 | 是。1.1.4 把自更新状态改成**进程内读取**：「全部插件」→「管理器自身」卡片从 **253–305ms 降到 60–68ms** |
+| 展开列表后为什么每个分区只显示 80 行 / 行数比条目总数少 | 1.1.4 的分区渐进渲染（A4）：每区首屏 80 行，滚动到接近底部自动续 80 行，或点「显示更多（剩余 N）」；搜索 / 来源筛选变化会重置窗口。收益：344 行全展开的 DOM 从 7,355 节点降到约 1,700（实测 216 行 → 95 li / 93 行） |
+| 切到很长的会话（几 MB）要多久 | 一般 **0.2–0.4s**（会话投影缓存已热）；很久没打开的 V3 会话首次会做**惰性迁移**（生成 V4 日志、原文件保留），属正常。会话越长、消息越多越慢；长期建议重要长任务结束后新开会话，旧会话留档 |
+| 引擎占用高 / 越用越卡 | 先看 `~/.dsh/sessions` 体积（常见 100+ 文件、150MB+）与常驻重插件；可归档旧会话、少挂常驻插件，也**不要反复关掉 3080 标签页**（每次都要重新加载客户端 bundle） |
 
 更多「现象 → 入口」速查见 [RESCUE.md](RESCUE.md) §4 与 [LAUNCHER.md](LAUNCHER.md) 的排错表。

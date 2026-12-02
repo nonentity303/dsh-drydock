@@ -48,6 +48,9 @@
   node test/test-patch-inventory.mjs # T3 补丁清点 + 幂等重放（只读断言）
   node test/test-evidence.mjs      # T4 evidence/matrix/badge schema 与 30 天过期
   node test/test-evidence-cli.mjs  # T4 verify / matrix / badge 三个 CLI
+  node test/test-perf.mjs          # 1.1.4 性能收口：进程内状态与 CLI 对拍 + 预热 / 可关
+  node tools/dev/bench-pages.mjs   # 1.1.4 性能基准（A1/A3/A4，可 --json）
+  node tools/dev/verify-isolated-engine.mjs --tgz <包> # 隔离引擎一条命令验收（15 断言，不碰 3080/3081）
   node tools/dev/gen-schema.mjs --check # schema/*.json 是否与 zod 定义逐字节一致
   node tools/smoke-plugins-api.mjs # 独立端口 + 临时 DSH_HOME 的 /plugins API 冒烟
   npm run check:vendor        # 迁移件内容级校验（tgz 内文件 sha256 == 工作树）

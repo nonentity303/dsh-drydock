@@ -1,6 +1,6 @@
 # 安全口径：权限、信任模型、下载 provenance（docs/SECURITY.md）
 
-> 适用版本：**dsh-drydock 1.0.4**。本文回答「它到底动了我什么」「更新源凭什么可信」「哪些边界没做」。
+> 适用版本：**dsh-drydock 1.1.4**。本文回答「它到底动了我什么」「更新源凭什么可信」「哪些边界没做」。
 > 安装命令见 [INSTALL.md](INSTALL.md)；命令行与退出码见 [LAUNCHER.md](LAUNCHER.md)；进程架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 一、权限与数据范围
