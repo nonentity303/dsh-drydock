@@ -14,6 +14,8 @@
 | `verify-refresh.mjs` | 刷新耗时/缓存检查；结果 JSON 默认写 `tmpdir()`（`REFRESH_VERIFY_OUT`） |
 | `verify-sandbox.mjs` | 沙箱 profile（默认 `~/.dsh/profiles/web-test`，`VERIFY_PROFILE_DIR` 可覆盖）的隔离验证 |
 | `verify-stable.mjs` | 稳定性冒烟；结果 JSON 默认写 `tmpdir()`（`STABLE_VERIFY_OUT`） |
+| `verify-isolated-engine.mjs` | 隔离引擎一条命令验收：`--tgz <包> [--profile t114] [--port 33080] [--home E:\harness\.dsh-test-engine] [--keep]` → 全新 web profile + 装包 + 起引擎 + 断言（`/` 200 含 `dsh-drydock/client.js`、`/plugins-launcher`/`/rescue` 401 drydock 文案、`/nope-xyz` 404、版本一致）→ 停引擎/清端口/清 profile；纯 Node 无依赖，绝不碰 3080/3081 与 `~/.dsh` |
+| `bench-pages.mjs` | 1.1.4 性能基准（A1 自更新状态进程内 vs CLI spawn、A3 snapshot 冷/热与文件探测次数、A4 jsdom 344 条目渐进渲染）；人读表或 `--json`；不进 `npm test`（墙钟抖动），只做证据 |
 | `pack.mjs` | `node build.mjs` + `npm pack` 的等价封装（正式口径见 `docs/RELEASING.md`） |
 | `push-via-api.mjs` | `github.com:443` 被墙时用 GitHub Git Data API 推送本地 commit（`gh auth token`） |
 | `artifacts/` | 历史 tarball 归档（`*.tgz` 已被 `.gitignore` 忽略，永远不会进发布物） |

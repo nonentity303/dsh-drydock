@@ -35,6 +35,7 @@ import {
 	isStaleState,
 	localCandidate,
 	promptText,
+	readSelfUpdateStatus,
 	readState,
 	resolveDshHome,
 	spawnDetachedWorker,
@@ -184,21 +185,12 @@ async function main(argv = process.argv.slice(2)) {
 
 	// ── --status（只读）──────────────────────────────────────
 	if (args.status) {
-		const state = loadState();
+		// 1.1.4（A1）：状态读取逻辑收到 lib/self-update.mjs —— CLI 与 host 的进程内读取共用同一份实现。
+		const status = readSelfUpdateStatus({ dshHome, currentVersion, form });
 		out(
 			args.json,
-			{
-				dshHome,
-				profileDir,
-				form,
-				formSource,
-				currentVersion,
-				channel: distTagForForm(form),
-				canApply: canSelfApply(form),
-				state,
-				prompt: promptText(state, { canApply: canSelfApply(state?.form ?? form) })
-			},
-			statusText(state)
+			{ ...status, profileDir, formSource },
+			statusText(status.state)
 		);
 		return 0;
 	}

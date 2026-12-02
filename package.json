@@ -74,7 +74,7 @@
   "scripts": {
     "build": "node build.mjs",
     "prepack": "node build.mjs",
-    "test": "node build.mjs && node test/test-bundle.mjs && node test/test-admission.mjs && node test/test-daemon-security.mjs && node test/test-render.mjs && node test/test-integration.mjs && node test/test-launcher.mjs && node test/test-ux.mjs && node test/test-downloader.mjs && node test/test-security-provenance.mjs && node test/test-capabilities.mjs && node test/test-origin.mjs && node test/test-cors.mjs && node test/test-diagnostics.mjs && node test/test-rescue-profile.mjs && node test/test-host-strip.mjs && node test/test-self-update.mjs && node test/test-mod-list.mjs && node test/test-boot-diff.mjs && node test/test-watchdog.mjs && node test/test-sources.mjs && node test/test-isolation.mjs && node test/test-channels.mjs && node test/test-host-descriptor.mjs && node test/test-compat.mjs && node test/test-patch-inventory.mjs && node test/test-evidence.mjs && node test/test-evidence-cli.mjs && node test/test-docs.mjs",
+    "test": "node build.mjs && node test/test-bundle.mjs && node test/test-admission.mjs && node test/test-daemon-security.mjs && node test/test-render.mjs && node test/test-integration.mjs && node test/test-launcher.mjs && node test/test-ux.mjs && node test/test-downloader.mjs && node test/test-security-provenance.mjs && node test/test-capabilities.mjs && node test/test-origin.mjs && node test/test-cors.mjs && node test/test-diagnostics.mjs && node test/test-rescue-profile.mjs && node test/test-host-strip.mjs && node test/test-self-update.mjs && node test/test-mod-list.mjs && node test/test-boot-diff.mjs && node test/test-watchdog.mjs && node test/test-sources.mjs && node test/test-isolation.mjs && node test/test-channels.mjs && node test/test-host-descriptor.mjs && node test/test-compat.mjs && node test/test-patch-inventory.mjs && node test/test-evidence.mjs && node test/test-evidence-cli.mjs && node test/test-perf.mjs && node test/test-docs.mjs",
     "test:host-descriptor": "node test/test-host-descriptor.mjs",
     "test:compat": "node test/test-compat.mjs",
     "test:patch-inventory": "node test/test-patch-inventory.mjs",
@@ -112,7 +112,9 @@
     "publish:all": "node tools/dev/publish-all.mjs",
     "publish:status": "node tools/dev/publish-all.mjs --status",
     "verify:triple": "node tools/dev/verify-triple.mjs",
-    "test:daemon": "node test/test-daemon-security.mjs"
+    "test:daemon": "node test/test-daemon-security.mjs",
+    "test:perf": "node test/test-perf.mjs",
+    "bench": "node tools/dev/bench-pages.mjs"
   },
   "dependencies": {
     "yaml": "^2.9.0",

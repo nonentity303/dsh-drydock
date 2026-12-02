@@ -12,9 +12,16 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
-## [1.1.4] - 2026-11-30
+## [1.1.4] - 2026-12-02
 
-> 定位：安全修复版（依赖漏洞 + 入参上界）。 修复 Dependabot #1 / GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404：`zod < 4.6.6` 的 `$ZodArray` 在数组 schema 校验失败时为每个元素累积一条 issue，没有上限也不提前终止 —— 攻击者提交一个超大数组即可让校验进程内存暴涨直至 OOM。 本版把 zod 升到 `^4.6.6`（实测 4.6.6），并对所有对外入参数组再加一层业务上界（第二道闸）。 其余内容与 1.1.3 相同（自更新…
+> 定位：安全修复 + 性能收口版。 修复 Dependabot #1 / GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404：`zod < 4.6.6` 的 `$ZodArray` 在数组 schema 校验失败时为每个元素累积一条 issue，没有上限也不提前终止 —— 攻击者提交一个超大数组即可让校验进程内存暴涨直至 OOM。 本版把 zod 升到 `^4.6.6`（实测 4.6.6），并对所有对外入参数组再加一层业务上界（第二道闸）。 同批落地 3080 插件页性能收口（A1 自更新…
+
+### Changed · 变更
+
+- **A1** — 自更新状态改**进程内**读取：`readSelfUpdateStatus()` 与 CLI `--status` 同源（`lib/self-update.mjs`），host 不再 spawn；写盘/网络/worker 仍只在 CLI — 单次 **134–174ms → 0.1–0.2ms**（`test-perf.mjs` 断言 200 次中位 < 10ms，并断言 host 不调用 CLI）
+- **A3** — 引擎启动后延迟 `preheatDelayMs`（默认 3s）后台预热一次 `snapshot()`（`timer.unref()`，失败只记日志） — 首次打开插件页不再吃 ~271ms 冷路径；`test-perf.mjs` 断言预热恰好 1 次、`preheat:false` 时 0 次
+- **A4** — 客户端列表**分区渐进渲染**：每区首屏 80 行，`IntersectionObserver`（可用时）滚动自动续 80 行，无 IO 环境给「显示更多（剩余 N）」按钮；筛选变化重置窗口 — jsdom：220 行同区首屏从 220 行降到 80 行；344 行全展开 DOM 从 7,355 节点降到约 1,700（`test-render.mjs` 新增 5 条断言）
+- **A5** — 页面挂载只发一次 `list()`，不再单独 `getSources()`（来源随快照下发） — `test-render.mjs` 断言挂载后 `list=1`、`getSources=0`
 
 ### Security · 安全
 

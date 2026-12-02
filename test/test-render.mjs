@@ -47,10 +47,13 @@ const code = readFileSync("lib/client.js", "utf8");
 vm.runInContext(code, sandbox, { filename: "lib/client.js" });
 if (!handoff) throw new Error("bundle did not register");
 const exportsObj = handoff.factory((id) => require(id));
-const { PluginManagerTab, marketFilterItems, shouldDebounceSearch, SEARCH_DEBOUNCE_MS } = exportsObj;
+const { PluginManagerTab, marketFilterItems, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP } = exportsObj;
 if (typeof PluginManagerTab !== "function") throw new Error("no PluginManagerTab export");
 if (typeof marketFilterItems !== "function") throw new Error("no marketFilterItems export");
 if (typeof shouldDebounceSearch !== "function") throw new Error("no shouldDebounceSearch export (P-05)");
+// A4：渐进渲染窗口常量必须从客户端导出（测试据此断言行数，避免与实现各写一份魔法数字）
+if (!Number.isInteger(VISIBLE_ROWS_INITIAL) || VISIBLE_ROWS_INITIAL <= 0) throw new Error(`A4: VISIBLE_ROWS_INITIAL export missing/bad: ${VISIBLE_ROWS_INITIAL}`);
+if (!Number.isInteger(VISIBLE_ROWS_STEP) || VISIBLE_ROWS_STEP <= 0) throw new Error(`A4: VISIBLE_ROWS_STEP export missing/bad: ${VISIBLE_ROWS_STEP}`);
 
 // ---- 2b. P-05：搜索防抖的纯函数语义（可证伪：修复前没有「输入值 ≠ 生效过滤值」这个概念，
 //          过滤在每次 onChange 同步执行；现在必须由 shouldDebounceSearch 决定是否起定时器）
@@ -92,7 +95,7 @@ const makeSnapshot = (entriesMut) => ({
 
 // ---- 4. 渲染并模拟交互
 const root = createRoot(document.getElementById("root"));
-const calls = { list: 0, setEnabled: 0, update: 0, refresh: 0, setSources: 0 };
+const calls = { list: 0, setEnabled: 0, update: 0, refresh: 0, setSources: 0, getSources: 0 };
 const api = {
 	list: async () => {
 		calls.list++;
@@ -115,6 +118,12 @@ const api = {
 	setSources: async (sources) => {
 		calls.setSources++;
 		return makeSnapshot();
+	},
+	// A5：当前客户端本就不调用 getSources()（更新源随 list() 快照一起下发）。这里加计数包装，
+	// 一旦将来有人「顺手」补一次独立 RPC，断言会立刻失败，防回归。
+	getSources: async () => {
+		calls.getSources++;
+		return makeSnapshot();
 	}
 };
 const t = (k) => k;
@@ -125,6 +134,12 @@ try {
 		root.render(React.createElement(PluginManagerTab, { ...api, t }));
 	});
 	console.log("initial render OK; list calls:", calls.list);
+
+	// A5：挂载只发一次 list() RPC；不得单独再发 getSources()（来源随 list 快照下发）。
+	// 这里必须在后续场景（root2/root3… 复用同一份 api/calls 计数）挂载前断言，否则计数会被叠加。
+	if (calls.list !== 1) throw new Error(`A5：挂载后 list 调用次数应为 1，实际 ${calls.list}`);
+	if (calls.getSources !== 0) throw new Error(`A5：挂载不应调用 getSources()，实际 ${calls.getSources} 次`);
+	console.log("RESULT: PASS - A5 mount RPC (list=1, getSources=0)");
 
 	// 来源筛选：用户安装 chips（展开 recommended/optional 后断言）
 	const rootEl = document.getElementById("root");
@@ -959,6 +974,116 @@ try {
 	process.exitCode = 1;
 }
 
-if (!renderError && !failError && !marketError && !marketError2 && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError) {
+// ---- A4（1.1.4 性能收口）：分区渐进渲染 ----
+//      审计基线：344 行全展开首帧 7,355 DOM 节点。验收口径：单分区 220 条时首屏最多 VISIBLE_ROWS_INITIAL 行，
+//      「显示更多（剩余 N）」按钮文案带剩余数，点一次 +VISIBLE_ROWS_STEP，筛选变化后窗口重置。
+//      jsdom 没有 IntersectionObserver：这里只走按钮路径（不注入 IO 桩，保持简单；IO 分支由 typeof 守卫降级）。
+let progressiveError = null;
+try {
+	const BULK = 220;
+	const bulkEntries = Array.from({ length: BULK }, (_, i) => ({
+		entryId: `bulk-${i}`,
+		configId: `bulk-mod-${i}`,
+		moduleName: `bulk-mod-${i}`,
+		packageName: `bulk-mod-${i}`,
+		description: `批量条目 ${i}`,
+		necessity: "recommended",
+		enabled: true,
+		phase: "active",
+		error: null,
+		protected: false,
+		protectionReason: null,
+		archived: false,
+		origin: "builtin",
+		installedVersion: "1.0.0",
+		latestVersion: null,
+		updateSource: null,
+		needsUpdate: null,
+		managed: false
+	}));
+	const bulkApi = { ...api, list: async () => makeSnapshot(bulkEntries) };
+	const root17 = document.createElement("div");
+	document.body.appendChild(root17);
+	const root17Instance = createRoot(root17);
+	await act(async () => {
+		root17Instance.render(React.createElement(PluginManagerTab, { ...bulkApi, t }));
+	});
+	await settle();
+	const bulkHeader = Array.from(root17.querySelectorAll("header")).find((h) => h.textContent.startsWith("necessityBuiltin"));
+	if (!bulkHeader) throw new Error("A4: 220 条同区条目应渲染出 necessityBuiltin 分区头");
+	await act(async () => {
+		bulkHeader.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle();
+	const rowsIn = () => root17.querySelectorAll("li[data-entry-row]").length;
+	const moreButton = () => Array.from(root17.querySelectorAll("button")).find((b) => b.textContent.includes("showMoreRows"));
+
+	// 1) 首屏窗口：只渲染 VISIBLE_ROWS_INITIAL 行（220 条全渲染 = A4 未生效）
+	if (rowsIn() !== VISIBLE_ROWS_INITIAL) {
+		throw new Error(`A4: 首屏渲染行数应为 ${VISIBLE_ROWS_INITIAL}，实际 ${rowsIn()}`);
+	}
+	// 2) 余量按钮：t 是恒等函数 → 文案就是 key「showMoreRows」；剩余数由 data-remaining 断言（220-80=140）
+	const firstMore = moreButton();
+	if (firstMore === undefined) throw new Error("A4: 还有 140 行时「显示更多」按钮缺失");
+	if (firstMore.textContent.trim() !== "showMoreRows") {
+		throw new Error(`A4: 按钮文案错误（t 恒等时应只剩 key）："${firstMore.textContent}"`);
+	}
+	if (firstMore.getAttribute("data-remaining") !== String(BULK - VISIBLE_ROWS_INITIAL)) {
+		throw new Error(`A4: 剩余数应为 ${BULK - VISIBLE_ROWS_INITIAL}，实际 ${firstMore.getAttribute("data-remaining")}`);
+	}
+	// 无 IO 环境不得挂哨兵（哨兵是 aria-hidden 的 li）；列表尾部只多一个按钮 li
+	if (typeof IntersectionObserver !== "function") {
+		const sentinels = root17.querySelectorAll("li[aria-hidden='true']").length;
+		if (sentinels !== 0) throw new Error(`A4: 无 IntersectionObserver 时不应挂哨兵，实际 ${sentinels} 个`);
+	}
+	console.log(`RESULT: PASS - A4 first paint caps a ${BULK}-row section at ${VISIBLE_ROWS_INITIAL} rows + show-more (remaining ${BULK - VISIBLE_ROWS_INITIAL})`);
+
+	// 3) 点一次「显示更多」→ +VISIBLE_ROWS_STEP
+	await act(async () => {
+		firstMore.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle();
+	const afterOne = rowsIn();
+	if (afterOne !== VISIBLE_ROWS_INITIAL + VISIBLE_ROWS_STEP) {
+		throw new Error(`A4: 点击「显示更多」后行数应为 ${VISIBLE_ROWS_INITIAL + VISIBLE_ROWS_STEP}，实际 ${afterOne}`);
+	}
+	const secondMore = moreButton();
+	if (secondMore === undefined || secondMore.getAttribute("data-remaining") !== String(BULK - VISIBLE_ROWS_INITIAL - VISIBLE_ROWS_STEP)) {
+		throw new Error(`A4: 续页后剩余数应更新为 ${BULK - VISIBLE_ROWS_INITIAL - VISIBLE_ROWS_STEP}，按钮=${secondMore === undefined ? "缺失" : secondMore.getAttribute("data-remaining")}`);
+	}
+	console.log(`RESULT: PASS - A4 show-more adds ${VISIBLE_ROWS_STEP} rows (${VISIBLE_ROWS_INITIAL} -> ${afterOne}) and updates the remaining count`);
+
+	// 4) 来源筛选变化 → 各分区窗口重置回首屏（不保留已放出的 160 行）
+	const findChip = (text) => Array.from(root17.querySelectorAll("button")).find((b) => b.textContent.includes(text));
+	const builtinChip = findChip("originBuiltin");
+	if (builtinChip === undefined) throw new Error("A4: 来源筛选 chip 缺失");
+	await act(async () => {
+		builtinChip.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle();
+	if (rowsIn() !== VISIBLE_ROWS_INITIAL) {
+		throw new Error(`A4: 筛选变化后窗口应重置为 ${VISIBLE_ROWS_INITIAL}，实际 ${rowsIn()}`);
+	}
+	console.log("RESULT: PASS - A4 filter change resets the section window to the first page");
+
+	// 5) 连续续页直至全部放出 → 按钮消失（240 的窗口被 slice 截到 220，余量归零）
+	for (let k = 0; k < 2; k += 1) {
+		const button = moreButton();
+		if (button === undefined) throw new Error(`A4: 第 ${k + 1} 次续页前「显示更多」按钮已消失`);
+		await act(async () => {
+			button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+		});
+		await settle();
+	}
+	if (rowsIn() !== BULK) throw new Error(`A4: 连续续页后应渲染全部 ${BULK} 行，实际 ${rowsIn()}`);
+	if (moreButton() !== undefined) throw new Error("A4: 行已全部渲染，「显示更多」按钮应消失");
+	console.log(`RESULT: PASS - A4 repeated show-more reaches all ${BULK} rows and hides the button`);
+} catch (error) {
+	progressiveError = error;
+	console.error("PROGRESSIVE RENDER ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
+if (!renderError && !failError && !marketError && !marketError2 && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError) {
 	console.log("ALL RENDER TESTS PASSED");
 }

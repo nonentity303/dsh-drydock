@@ -600,7 +600,7 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 		logger: { info: () => {}, warn: () => {}, error: () => {} },
 		reflect: { provide: () => {} }
 	};
-	const perfSvc = new PluginManagerPro(perfCtx, { protectedEntries: [], settleTimeoutMs: 200 });
+	const perfSvc = new PluginManagerPro(perfCtx, { protectedEntries: [], settleTimeoutMs: 200, preheat: false });
 	__internals.resetReadmeIntroCache();
 
 	resetFsCounts();

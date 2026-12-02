@@ -72,12 +72,12 @@ npx dsh-drydock-modules --audit                               # ④ files that n
 
 **First-launch host probe + automatic stripping**: the first start probes web / desktop / unknown and persists it; modules that do not belong are **never even `import`ed** (desktop strips `lib/rescue-profile.mjs`, 1,331 lines). → [docs/环境自适应与剥离.md](docs/环境自适应与剥离.md) · ⚠️ covered by fixtures and injected unit tests, but **the real-machine path is not validated yet** — run `dsh-drydock-doctor` first.
 
-## 1.1.4 release notes (security fix)
+## 1.1.4 release notes (security fix + performance)
 
 - **Dependency**: `zod` `^4.4.3` → **`^4.6.6`** (GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404: `$ZodArray` accumulated one issue per failing element, so an oversized array could exhaust memory).
 - **Second gate**: client-facing array parameters now have business bounds (batch ops `.max(500)`, `setSources` `.max(50)`, evidence `checks` `.max(100)`, `matrix.entries` `.max(10000)`); schemas regenerated with `maxItems`.
-- Also includes **1.1.3** (self-update hardening: `--fetch` false failure, restart-after-install throwing, staged file in temp, rollback on restart failure, `running` no longer reported as applied) and the 1.1.1 **operations core**. **1.1.1 / 1.1.2 are withdrawn** — use 1.1.4 or 1.1.0.
-- Details: [docs/releases/1.1.4.md](docs/releases/1.1.4.md) · history: [CHANGELOG.md](CHANGELOG.md)
+- **Performance**: self-update status read in-process (134–174 ms → 0.1–0.2 ms per plugin-page open); startup snapshot preheat (kills the ~271 ms cold first open); progressive section rendering (80 rows first page + show-more/auto-reveal; full 344 rows dropped from ~7,355 to ~1,700 DOM nodes); exactly one `list()` RPC per mount. See `dev-docs/drydock-1.1.4-性能优化方案.md`.
+- Also includes **1.1.3** (self-update hardening) and the 1.1.1 **operations core**; **1.1.1 / 1.1.2 are withdrawn** — use 1.1.4 or 1.1.0. Details: [docs/releases/1.1.4.md](docs/releases/1.1.4.md) · history: [CHANGELOG.md](CHANGELOG.md)
 
 ## Entries
 

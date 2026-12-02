@@ -36,6 +36,16 @@ const NECESSITY_META = {
 
 const NECESSITY_ORDER = ["core", "builtin", "user"];
 
+/**
+ * A4（1.1.4 性能收口）：分区列表**渐进渲染**窗口。
+ * 每区首屏只渲染 VISIBLE_ROWS_INITIAL 行；「显示更多（剩余 N）」按钮或 IntersectionObserver 哨兵
+ * 每次再放出 VISIBLE_ROWS_STEP 行。依据（审计基线）：344 行全展开首帧 7,355 DOM 节点，
+ * 每区封顶 80 行后首帧约 1,700 节点（见 dev-docs/drydock-1.1.4-施工方案与性能收口.md §2.3）。
+ * 导出常量便于 test-render.mjs 直接断言（行数 = 首屏窗口 / 每次 +STEP）。
+ */
+const VISIBLE_ROWS_INITIAL = 80;
+const VISIBLE_ROWS_STEP = 80;
+
 // 分区重构 v5（用户验收返工）：**引擎侧 necessity 字段不能直接当分区**——它把 46 个架构 bundle 全标了 core。
 // 改为按「包名 + 来源」分三区：
 //   核心组件 = 引擎网页 UI 的必需组件（与 open-boot 的 CORE_BUNDLES 对齐，禁用开关受 protected 保护）；
@@ -156,6 +166,46 @@ function shouldDebounceSearch(query, filterQuery) {
 	return query !== filterQuery;
 }
 
+/**
+ * A4：分区列表尾部哨兵 —— 浏览器支持 IntersectionObserver 时，滚到离底 600px 内自动再放一屏。
+ * 设计约束：
+ *  - **不依赖** IO 也能用：IO 不存在 / 构造抛错 / observe 抛错时本组件只是不出 DOM 或不生效，
+ *    降级路径永远是「显示更多」按钮（jsdom 等无 IO 环境即走这里）；
+ *  - 回调放在 ref 里 + effect 空依赖：行数变化导致的父级重渲染不会反复 disconnect/reconnect，
+ *    否则「观察 → 续页 → 重渲染 → 重建 observer → 立刻再次观察」会连续空转；
+ *  - 卸载（或余量归零后哨兵被摘掉）时 disconnect，try/catch 吞掉 disconnect 异常。
+ */
+function ShowMoreSentinel({ onReveal }) {
+	const sentinelRef = React.useRef(null);
+	const revealRef = React.useRef(onReveal);
+	useEffect(() => {
+		revealRef.current = onReveal;
+	});
+	useEffect(() => {
+		if (typeof IntersectionObserver !== "function") return undefined;
+		const node = sentinelRef.current;
+		if (node === null || node === undefined) return undefined;
+		let observer = null;
+		try {
+			observer = new IntersectionObserver((entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) revealRef.current();
+			}, { rootMargin: "600px" });
+			observer.observe(node);
+		} catch {
+			// 老浏览器 / iframe 权限限制 / 被 polyfill 抛错：静默降级为按钮路径，绝不影响列表渲染。
+			observer = null;
+		}
+		return () => {
+			try {
+				observer?.disconnect();
+			} catch {
+				// 忽略：disconnect 失败不该影响卸载
+			}
+		};
+	}, []);
+	return <li ref={sentinelRef} aria-hidden="true" style={{ height: 1, margin: 0, padding: 0, listStyle: "none" }} />;
+}
+
 function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketCatalog, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces }) {
 	const [request, setRequest] = useState(0);
 	const [onlyUpdatableSelf, setOnlyUpdatableSelf] = useState(false);
@@ -165,6 +215,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	// 所以让它在输入停顿 SEARCH_DEBOUNCE_MS 之后只跑一次；输入框本身仍每键即时响应（不丢字、不丢光标）。
 	const [filterQuery, setFilterQuery] = useState("");
 	const [originFilter, setOriginFilter] = useState("all");
+	// A4：各分区当前放出的行数（缺省 = 首屏 VISIBLE_ROWS_INITIAL）；筛选/快照变化时清空回默认。
+	const [revealed, setRevealed] = useState({});
 	const [open, setOpen] = useState(new Set(["core"]));
 	const [showSources, setShowSources] = useState(false);
 	const [showRescue, setShowRescue] = useState(false);
@@ -238,6 +290,25 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			entries: filtered.filter((entry) => sectionKeyOfEntry(entry) === key)
 		})).filter((section) => section.entries.length > 0);
 	}, [filterQuery, originFilter, state.snapshot?.entries, onlyUpdatable, onlyUpdatableSelf]);
+
+	/**
+	 * A4：窗口重置 —— 搜索词（防抖后的 filterQuery）/ 来源筛选 / 仅可更新变化时，各分区回到首屏 VISIBLE_ROWS_INITIAL 行。
+	 * 用恒等守卫（已经为空就返回同一个对象）：既避免挂载后多一次无意义重渲染，也不会因为「重置 → 重渲染 → 重置」形成循环。
+	 * 刻意**不**把 `state.snapshot` 放进依赖：在 A 区点过「显示更多」后，去 B 区点一个开关/刷新都会换新快照，
+	 * 若据此重置，用户刚展开的列表会被莫名收回 80 行（评审发现的可感知回归）；快照变化时保留窗口是安全的
+	 * （slice 天然截断，行数只减不增）。
+	 */
+	useEffect(() => {
+		setRevealed((current) => (Object.keys(current).length === 0 ? current : {}));
+	}, [filterQuery, originFilter, onlyUpdatable, onlyUpdatableSelf]);
+
+	/** A4：把某个分区的窗口再放出 VISIBLE_ROWS_STEP 行（「显示更多」按钮与 IO 哨兵共用）。 */
+	const revealMore = (sectionKey) => {
+		setRevealed((current) => ({
+			...current,
+			[sectionKey]: (current[sectionKey] ?? VISIBLE_ROWS_INITIAL) + VISIBLE_ROWS_STEP
+		}));
+	};
 
 	/** 来源统计（chips 数量）。 */
 	const originCounts = useMemo(() => {
@@ -745,6 +816,10 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 					const enabledCount = section.entries.filter((entry) => entry.enabled).length;
 					const sectionUpdatable = section.entries.filter((entry) => entry.needsUpdate === true && entry.managed).length;
 					const isOpen = searching || open.has(section.key);
+					// A4：只渲染当前窗口内的行；余量决定是否出「显示更多」按钮 / IO 哨兵。
+					const visibleLimit = revealed[section.key] ?? VISIBLE_ROWS_INITIAL;
+					const visibleEntries = section.entries.slice(0, visibleLimit);
+					const remainingRows = section.entries.length - visibleEntries.length;
 					return (
 						<section key={section.key} style={{
 							border: "1px solid var(--dsw-alias-border-l2)",
@@ -784,7 +859,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 							</header>
 							{isOpen ? (
 								<ul style={{ listStyle: "none", margin: 0, padding: "0 8px 8px", display: "flex", flexDirection: "column", gap: 6 }}>
-									{section.entries.map((entry) => {
+									{visibleEntries.map((entry) => {
 										const status = statusOf(entry);
 										const statusMeta = STATUS_META[status];
 										const entrySection = sectionKeyOfEntry(entry);
@@ -802,7 +877,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 										const bundlePanelKey = bundleSurface ? `bundle:${bundleSurface.key}` : null;
 										const panelOpen = openConfig !== null && (openConfig === rowPanelKey || openConfig === bundlePanelKey);
 										return (
-											<li key={entry.entryId} style={{
+											<li key={entry.entryId} data-entry-row="1" style={{
 												display: "block",
 												padding: "9px 12px",
 												border: "1px solid var(--dsw-alias-border-l2)",
@@ -1030,6 +1105,17 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 											</li>
 										);
 									})}
+									{/* A4：还有余量 → 「显示更多（剩余 N）」按钮；支持 IntersectionObserver 时再挂一个哨兵自动续页。 */}
+									{remainingRows > 0 ? (
+										<li data-show-more="1" style={{ listStyle: "none", display: "flex", justifyContent: "center", padding: "2px 0 6px" }}>
+											<button type="button" data-remaining={remainingRows} onClick={() => revealMore(section.key)} style={buttonStyle}>
+												{t("showMoreRows").replace("{n}", String(remainingRows))}
+											</button>
+										</li>
+									) : null}
+									{remainingRows > 0 && typeof IntersectionObserver === "function" ? (
+										<ShowMoreSentinel onReveal={() => revealMore(section.key)} />
+									) : null}
 								</ul>
 							) : null}
 						</section>
@@ -2675,6 +2761,8 @@ const zh = {
 	selfUpdateLater: "稍后",
 	selfUpdateRunning: "正在升级：引擎会短暂重启，完成后刷新本页",
 	selfUpdateDesktopOnly: "桌面形态不自动安装（profile 由官方应用独占）：请按提示用桌面版自带 CLI 安装",
+	// A4：渐进渲染的「显示更多」按钮（{n} = 该分区剩余未渲染的行数）
+	showMoreRows: "显示更多（剩余 {n}）",
 	expandAll: "全部展开",
 	collapseAll: "全部收起",
 	sources: "更新源",
@@ -2932,6 +3020,8 @@ const en = {
 	selfUpdateLater: "Later",
 	selfUpdateRunning: "Updating: the engine will restart briefly — reload this page afterwards",
 	selfUpdateDesktopOnly: "Not auto-installed on desktop (the app owns the profile): install with the bundled CLI as prompted",
+	// A4: progressive rendering "show more" button ({n} = remaining rows in this section)
+	showMoreRows: "Show more ({n} remaining)",
 	expandAll: "Expand all",
 	collapseAll: "Collapse all",
 	sources: "Sources",
@@ -3394,4 +3484,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, OfficialPluginsPanel, apply, inject, marketFilterItems, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS };
+export { PluginManagerTab, OfficialPluginsPanel, apply, inject, marketFilterItems, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };
