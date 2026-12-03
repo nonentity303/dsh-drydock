@@ -1236,6 +1236,19 @@ try {
 	if (hostC.querySelector("[data-self-update-install]") !== null) throw new Error("桌面形态不应出现安装按钮");
 	if (hostC.querySelector("[data-self-update-desktop]") === null) throw new Error("桌面形态应给「不自动安装」提示");
 
+	// C2. 没有待更新（已是最新）→ 不出现安装按钮，并给「registry 可能还没发布」的预期说明
+	const hostC2 = document.createElement("div");
+	document.body.appendChild(hostC2);
+	const instC2 = createRoot(hostC2);
+	await act(async () => {
+		instC2.render(React.createElement(SelfUpdateDialog, makeProps({ data: { ...dialogData, pending: null } })));
+	});
+	await settle(80);
+	if (hostC2.querySelector("[data-self-update-install]") !== null) throw new Error("没有待更新时不应出现安装按钮");
+	const hintC2 = hostC2.querySelector("[data-self-update-no-pending-hint]");
+	if (hintC2 === null) throw new Error("没有待更新时应给一句预期说明（否则用户会把 registry 404 当成坏了）");
+	if (!hintC2.textContent.includes("selfUpdateNoPendingHint")) throw new Error("预期说明文案缺失");
+
 	// D. banner 的「预演并更新」能把弹窗打开（不直接升级）
 	const hostD = document.createElement("div");
 	document.body.appendChild(hostD);

@@ -52,6 +52,7 @@
 - **CI 假门禁**：Node 20 腿第一步 `node build.mjs` 就会被 `engines >=22.12` 拒绝构建，等于"每次都红、红了没人看"。`test.yml` 改为 **Windows 22/24（门禁）+ ubuntu 22/24（实验）**，并在文件头写清删除理由；`workflow-check` 增加对矩阵简写 `node: [22, 24]` 的识别，并新增 `test/test-workflow-check.mjs`（6 用例，含"缺 node 24 / write-all / 空 run 必须红"的负控）。
 - **自启清理在非 Windows 上过早返回**（`bin/open-boot.mjs`）：`removeProfileRunValues` 只看 `process.platform` 就返回 `skipped`，把"假注册表 + 注入依赖"的可证伪测试路径也挡掉了（ubuntu 腿 t31 拿不到 `kept/backup` 而崩）。现在**无注入时保持原行为**（非 Windows 跳过），注入了 `listValues/deleteValue/exportKey` 就继续走纯逻辑路径——生产行为不变，测试可跨平台验证。
 - **预演 0 秒失败（装机实测）**：宿主把 `<DSH_HOME>/.drydock/shadow` 当作隔离目录传给预演模块，那在用户真实 `~/.dsh` 里，被模块守卫正确拒绝（"dshHome 不能是 / 位于用户真实 ~/.dsh"）。改为不传、用 `lib/shadow-boot.mjs` 的默认值（`<系统临时目录>/dsh-drydock-shadow`）；CLI 帮助同步。回归：`test-shadow-boot.mjs` 新增"默认值不在 `~/.dsh` / host 不再拼路径 / 帮助无旧路径"三条。
+- **预演「当前版本」报错看不懂（装机实测）**：没待更新时预演会去 registry 装「当前版本」，若该版本尚未发布，pnpm 只抛 `ERR_PNPM_FETCH_404 / No matching version`。现在两处都补了人话：预演失败原因里追加「**registry 上还没有这个版本：若尚未发布这是预期失败，发布后重试；想测本地包用 `drydock-update --test --spec <本地 tgz>`**」；弹窗在没有待更新时也常驻一句同样的预期说明。
 - **设置页里嵌了一个"超 mini 管理器"**：官方「设置 → 内置插件」是弹窗里的窄面板，原先我们把带 6 个页签的完整管理器塞进它的 tab，形成多层嵌套。改为 `SettingsEntryPanel`：只给定位说明 + 「在侧边栏打开」（复用 `layout.selectPanel('plugins')`），完整页面只留侧边栏一个入口；jsdom 用例覆盖"跳转/禁用两态 + 不得再渲染整页"。
 
 > 完整发布说明：[`docs/releases/1.1.5.md`](docs/releases/1.1.5.md)

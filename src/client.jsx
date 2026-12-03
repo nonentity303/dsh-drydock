@@ -2869,6 +2869,13 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 					</details>
 				) : null}
 
+				{/* 1.1.5：没有待更新时给一句预期说明 —— 否则用户点「预演当前版本」看到 registry 404 会以为坏了 */}
+				{!hasPending ? (
+					<p data-self-update-no-pending-hint style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>
+						{t("selfUpdateNoPendingHint")}
+					</p>
+				) : null}
+
 				<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 4, borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 12 }}>
 					{pass && canApply && hasPending ? (
 						<button type="button" data-self-update-install onClick={() => void install()} disabled={phase === "installing"}
@@ -3156,6 +3163,7 @@ const zh = {
 	selfUpdateInstallNow: "安装并重启",
 	selfUpdateInstallHint: "会重启引擎（约 10–12 秒），完成后刷新本页。",
 	selfUpdateNoPending: "已是最新版本，无需安装。",
+	selfUpdateNoPendingHint: "当前没有待更新版本：预演会去 registry 装「当前版本」；如果这个版本还没发布，会因下载失败而报错——这是预期行为，发布后即可正常预演（想测未发布的本地包用 CLI：dsh-drydock-update --test --spec <本地 tgz>）。",
 	selfUpdateRetry: "重试",
 	selfUpdateClose: "关闭",
 	selfUpdateCancel: "取消",
@@ -3461,6 +3469,7 @@ const en = {
 	selfUpdateInstallNow: "Install & restart",
 	selfUpdateInstallHint: "Restarts the engine (~10–12s); refresh the page afterwards.",
 	selfUpdateNoPending: "Already up to date; nothing to install.",
+	selfUpdateNoPendingHint: "No pending update: the dry run installs the CURRENT version from the registry. If that version is not published yet the download fails — that is expected; retry after publishing (to test an unpublished local build use the CLI: dsh-drydock-update --test --spec <local tgz>).",
 	selfUpdateRetry: "Retry",
 	selfUpdateClose: "Close",
 	selfUpdateCancel: "Cancel",

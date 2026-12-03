@@ -62,7 +62,7 @@ function fakeChild(pid) {
  * 假 spawn：按参数分流 —— taskkill / --dump-config / plugin add / --no-open（引擎）/ 其它。
  * 引擎成功场景会在 stdout 里吐带 token 的入口 URL（与真实引擎第一行同形）。
  */
-function createSpawn({ port = 33091, addCode = 0, initCode = 0, engine = "ready", taskkillCode = 0 } = {}) {
+function createSpawn({ port = 33091, addCode = 0, initCode = 0, engine = "ready", taskkillCode = 0, addStderr = null } = {}) {
 	const calls = [];
 	const state = { engineChild: null };
 	const closeSoon = (code) => {
@@ -74,7 +74,15 @@ function createSpawn({ port = 33091, addCode = 0, initCode = 0, engine = "ready"
 		calls.push({ command: String(command), args: args.map(String) });
 		if (/taskkill/i.test(String(command))) return closeSoon(taskkillCode);
 		if (args.includes("--dump-config")) return closeSoon(initCode);
-		if (args.includes("plugin")) return closeSoon(addCode);
+		if (args.includes("plugin")) {
+			if (addStderr !== null) {
+				const child = fakeChild(3000 + calls.length);
+				setTimeout(() => child.stderr.emit("data", String(addStderr)), 0);
+				setTimeout(() => child.emit("close", addCode, null), 5);
+				return child;
+			}
+			return closeSoon(addCode);
+		}
 		if (args.includes("--no-open")) {
 			const child = fakeChild(4242);
 			state.engineChild = child;
@@ -113,8 +121,8 @@ const SHADOW_HOME = join(tmpdir(), "drydock-shadow-boot-test-home");
  * 组装一次预演的入参：假 spawn + 假 fsx + 假端口/pid/HTTP 探测。
  * `isPortFree` 默认"全部空闲"，`httpStatus` 默认 200。
  */
-function scenario({ port = 33091, addCode = 0, initCode = 0, engine = "ready", rmFails = false, version = null, isPortFree = null, httpStatus = 200, extra = {} } = {}) {
-	const fake = createSpawn({ port, addCode, initCode, engine });
+function scenario({ port = 33091, addCode = 0, initCode = 0, engine = "ready", rmFails = false, version = null, isPortFree = null, httpStatus = 200, addStderr = null, extra = {} } = {}) {
+	const fake = createSpawn({ port, addCode, initCode, engine, addStderr });
 	const fakeFsx = createFsx({ rmFails, version });
 	const options = {
 		spec: "dsh-drydock@1.1.5",
@@ -200,6 +208,16 @@ await check("全流程成功：steps 顺序正确 + 端口/目录清理 + token 
 	assert(typeof result.ms === "number" && result.ms >= 0, "ms 是数字");
 	assert(!result.logTail.includes("secret-token-abc"), "token 必须脱敏：" + result.logTail);
 	assert(/预演：通过/.test(summarizeShadowBoot(result).text), "摘要文案");
+});
+
+await check("装包失败（registry 没有该版本）→ 原因追加「预期失败」提示", async () => {
+	const { options } = scenario({ addCode: 1, addStderr: "ERR_PNPM_FETCH_404  No matching version found for dsh-drydock@1.1.5" });
+	const result = await runShadowBoot(options);
+	eq(result.ok, false, "ok");
+	eq(result.phase, "install", "phase");
+	assert(/registry 上还没有这个版本/.test(result.reason ?? ""), "应追加 registry 无版本提示：" + result.reason);
+	assert(/预期失败/.test(result.reason ?? ""), "提示应说明是预期失败：" + result.reason);
+	assert(/--spec/.test(result.reason ?? ""), "提示应给本地 tgz 的替代命令：" + result.reason);
 });
 
 // ---------------------------------------------------------------- ④ 安装失败
