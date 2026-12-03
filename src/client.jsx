@@ -232,12 +232,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const [state, setState] = useState({ status: "loading" });
 	// 1.1.0：管理器自身的更新（权威源 → 校验暂存 → 现在/稍后 → worker 重启）。执行体在 host 侧转发的 CLI 里。
 	const [selfUpdate, setSelfUpdate] = useState({ status: "idle", data: null, busy: null, message: null });
-	// 1.1.5：自更新预演（隔离环境装一遍 + 起一遍）。只作建议，不改变「现在升级」按钮的可用性。
-	const [selfUpdateTestState, setSelfUpdateTestState] = useState(null);
-	const selfUpdateTestMounted = useRef(true);
-	useEffect(() => () => {
-		selfUpdateTestMounted.current = false;
-	}, []);
+	// 1.1.5：自更新弹窗（预演通过才给安装按钮）。关闭即卸载，下次打开重新预演。
+	const [selfUpdateDialog, setSelfUpdateDialog] = useState(false);
 
 	// 第三方配置槽位的**已注册键**（响应式：槽位 ledger 变化即重渲染）。
 	// renderSlot 由声明了 plugins.* children 的那条 main 注册（框架契约）提供；
@@ -567,32 +563,6 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		}
 	};
 
-	/**
-	 * 1.1.5：跑一次预演 —— 在隔离 DSH_HOME + 临时端口把目标版本完整装一遍、起一遍，跑完清理。
-	 * 全程不碰正在运行的引擎；结果只作建议（失败原因 + 日志尾部会展示出来）。
-	 */
-	const runSelfUpdateTest = async () => {
-		if (typeof selfUpdateTest !== "function" || typeof selfUpdateTestStatus !== "function") return;
-		if (selfUpdateTestState?.state === "running") return;
-		setSelfUpdateTestState({ state: "running", ok: null, phase: "prepare", ms: null, port: null, spec: null, reason: null, logTail: null, steps: [] });
-		try {
-			let current = await selfUpdateTest();
-			if (selfUpdateTestMounted.current) setSelfUpdateTestState(current);
-			const deadline = Date.now() + 240000;
-			while (current?.state === "running" && Date.now() < deadline) {
-				await new Promise((resolve) => setTimeout(resolve, 1500));
-				if (!selfUpdateTestMounted.current) return;
-				current = await selfUpdateTestStatus();
-				if (selfUpdateTestMounted.current) setSelfUpdateTestState(current);
-			}
-			if (current?.state === "running" && selfUpdateTestMounted.current) {
-				setSelfUpdateTestState({ ...current, state: "fail", ok: false, reason: "预演超过 4 分钟仍未返回（已停止等待；宿主侧可能仍在跑，稍后再点一次会显示真实结果）。" });
-			}
-		} catch (error) {
-			if (selfUpdateTestMounted.current) setSelfUpdateTestState({ state: "fail", ok: false, reason: String(error?.message ?? error), phase: null, ms: null, port: null, spec: null, logTail: null, steps: [] });
-		}
-	};
-
 	if (state.status === "loading") {
 		return <p style={{ color: "var(--dsw-alias-label-tertiary)", fontSize: 13 }}>{t("loading")}</p>;
 	}
@@ -651,9 +621,9 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 						) : selfUpdate.data.pending !== null ? (
 							selfUpdate.data.canApply ? (
 								<>
-									<button type="button" onClick={() => actSelfUpdate("now")} disabled={selfUpdate.busy !== null}
+									<button type="button" data-open-self-update-dialog onClick={() => setSelfUpdateDialog(true)} disabled={selfUpdate.busy !== null}
 										style={{ ...buttonStyle, fontWeight: 600, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", color: "#fff" }}>
-										{t("selfUpdateNow")}
+										{t("selfUpdateRunDialog")}
 									</button>
 									<button type="button" onClick={() => actSelfUpdate("later")} disabled={selfUpdate.busy !== null} style={buttonStyle}>
 										{t("selfUpdateLater")}
@@ -663,45 +633,18 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 								<span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateDesktopOnly")}</span>
 							)
 						) : (
-							<button type="button" onClick={() => actSelfUpdate("prepare")} disabled={selfUpdate.busy !== null} style={buttonStyle}>
-								{selfUpdate.busy === "prepare" ? t("selfUpdateChecking") : t("selfUpdateCheck")}
-							</button>
+							<>
+								<button type="button" onClick={() => actSelfUpdate("prepare")} disabled={selfUpdate.busy !== null} style={buttonStyle}>
+									{selfUpdate.busy === "prepare" ? t("selfUpdateChecking") : t("selfUpdateCheck")}
+								</button>
+								{typeof selfUpdateTest === "function" ? (
+									<button type="button" data-open-self-update-dialog onClick={() => setSelfUpdateDialog(true)} style={buttonStyle} title={t("selfUpdateDialogIntro")}>
+										{t("selfUpdatePretest")}
+									</button>
+								) : null}
+							</>
 						)}
-						{typeof selfUpdateTest === "function" ? (
-							<button
-								type="button"
-								onClick={() => void runSelfUpdateTest()}
-								disabled={selfUpdate.busy !== null || selfUpdateTestState?.state === "running"}
-								style={{ ...buttonStyle, ...(selfUpdateTestState?.state === "running" ? { opacity: 0.6, cursor: "default" } : null) }}
-								title={t("selfUpdateTestNote")}
-							>
-								{selfUpdateTestState?.state === "running" ? t("selfUpdateTesting") : t("selfUpdateTest")}
-							</button>
-						) : null}
 						{selfUpdate.message !== null ? <span style={{ color: "var(--dsw-alias-label-secondary)" }}>{selfUpdate.message}</span> : null}
-					</div>
-				) : null}
-				{/* 1.1.5：预演结果（通过/失败 + 阶段 + 原因 + 日志尾部）。只作建议，不改变升级按钮的可用性。 */}
-				{selfUpdateTestState !== null && selfUpdateTestState.state !== "running" ? (
-					<div data-self-update-test-result style={{ border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, padding: "8px 10px", background: "var(--dsw-alias-bg-layer-1)", display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-						<div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-							<span style={{ fontWeight: 600, color: selfUpdateTestState.ok === true ? "var(--dsw-alias-state-success-primary, #22c55e)" : "var(--dsw-alias-state-error-primary)" }}>
-								{selfUpdateTestState.ok === true ? t("selfUpdateTestPassed") : t("selfUpdateTestFailed")}
-							</span>
-							{typeof selfUpdateTestState.spec === "string" && selfUpdateTestState.spec !== "" ? <code style={{ fontFamily: "var(--ds-font-family-code)" }}>{selfUpdateTestState.spec}</code> : null}
-							{Number.isFinite(selfUpdateTestState.ms) ? <span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{Math.round(selfUpdateTestState.ms / 1000)}s</span> : null}
-							{typeof selfUpdateTestState.phase === "string" && selfUpdateTestState.phase !== "" ? <span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateTestPhase")}: {selfUpdateTestState.phase}</span> : null}
-						</div>
-						{selfUpdateTestState.ok === true ? null : typeof selfUpdateTestState.reason === "string" && selfUpdateTestState.reason !== "" ? (
-							<span style={{ color: "var(--dsw-alias-state-error-primary)" }}>{selfUpdateTestState.reason}</span>
-						) : null}
-						{typeof selfUpdateTestState.logTail === "string" && selfUpdateTestState.logTail !== "" ? (
-							<details>
-								<summary style={{ cursor: "pointer", color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateTestLog")}</summary>
-								<pre style={{ margin: "4px 0 0", maxHeight: 180, overflow: "auto", fontSize: 11, whiteSpace: "pre-wrap", fontFamily: "var(--ds-font-family-code)" }}>{selfUpdateTestState.logTail}</pre>
-							</details>
-						) : null}
-						<span style={{ color: "var(--dsw-alias-label-tertiary)", fontSize: 11 }}>{t("selfUpdateTestNote")}</span>
 					</div>
 				) : null}
 				{/* 新设计：搜索框与全部操作按钮收进同一行工具栏（搜索弹性占宽，按钮自动换行） */}
@@ -1194,6 +1137,19 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			 * 因此该路径已整体删除，第三方的配置入口改由上面的
 			 * `plugins.row.config` / `plugins.bundle.config` 出口承担（0.1.7 仅存的配置槽位）。
 			 */}
+			{/* 1.1.5：自更新弹窗（预演通过才出现安装按钮）。挂在页面根节点上，避免被列表容器裁切。 */}
+			{selfUpdateDialog && typeof selfUpdateTest === "function" ? (
+				<SelfUpdateDialog
+					t={t}
+					data={selfUpdate.data}
+					selfUpdateTest={selfUpdateTest}
+					selfUpdateTestStatus={selfUpdateTestStatus}
+					selfUpdatePrepare={selfUpdatePrepare}
+					selfUpdateDecide={selfUpdateDecide}
+					onClose={() => setSelfUpdateDialog(false)}
+					onAfterInstall={(decided) => setSelfUpdate((cur) => ({ ...cur, message: decided?.message ?? cur.message }))}
+				/>
+			) : null}
 		</section>
 	);
 }
@@ -2749,6 +2705,191 @@ function SettingsEntryPanel({ t, openSidebar }) {
 	);
 }
 
+/**
+ * 自更新弹窗（1.1.5 起点评后的形态）：**预演通过才允许安装**。
+ *
+ * 为什么是弹窗而不是在卡片里再加一行：1.1.5 首次装机时把结果做成 banner 里的一行小字，
+ * 用户实测"呈现不完全"（阶段/原因/日志挤在一行里，失败时看不到全貌）。这里改成独立弹窗：
+ *   · 左侧/主体是 6 个阶段的进度（prepare → install → start → ready → stop → cleanup），带耗时与当前阶段；
+ *   · 通过 → 底部出现可用的「安装并重启」（走 prepare → decide('now') 两条既有链路）；
+ *   · 不通过 → 只给原因 + 重试 + 日志，**不出现安装按钮**；
+ *   · 桌面形态（canApply=false）→ 安装按钮禁用并显示原因。
+ */
+function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfUpdatePrepare, selfUpdateDecide, onClose, onAfterInstall }) {
+	const [phase, setPhase] = useState("testing"); // testing | pass | fail | installing | done | error
+	const [test, setTest] = useState(null);
+	const [message, setMessage] = useState(null);
+	const [elapsed, setElapsed] = useState(0);
+	const alive = useRef(true);
+	const startedAt = useRef(Date.now());
+	useEffect(() => () => {
+		alive.current = false;
+	}, []);
+	useEffect(() => {
+		if (phase !== "testing") return undefined;
+		// 用 setTimeout 自续而不是 setInterval：客户端 bundle 可能跑在受限沙箱（jsdom/vm）里，
+		// 那里只保证了 setTimeout，setInterval 不一定存在（1.1.5 的 jsdom 测试就这么炸过）。
+		let stopped = false;
+		let timer = null;
+		const tick = () => {
+			if (stopped || !alive.current) return;
+			setElapsed(Math.round((Date.now() - startedAt.current) / 1000));
+			timer = setTimeout(tick, 500);
+		};
+		timer = setTimeout(tick, 500);
+		return () => {
+			stopped = true;
+			if (timer !== null) clearTimeout(timer);
+		};
+	}, [phase]);
+
+	const runTest = async () => {
+		if (typeof selfUpdateTest !== "function" || typeof selfUpdateTestStatus !== "function") {
+			setPhase("error");
+			setMessage(t("selfUpdateUnavailable"));
+			return;
+		}
+		startedAt.current = Date.now();
+		setElapsed(0);
+		setPhase("testing");
+		setMessage(null);
+		try {
+			let current = await selfUpdateTest();
+			if (!alive.current) return;
+			setTest(current);
+			const deadline = Date.now() + 240000;
+			while (current?.state === "running" && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 1200));
+				if (!alive.current) return;
+				current = await selfUpdateTestStatus();
+				if (alive.current) setTest(current);
+			}
+			if (!alive.current) return;
+			if (current?.state === "running") {
+				setPhase("fail");
+				setTest({ ...current, reason: t("selfUpdateTimeout") });
+				return;
+			}
+			setPhase(current?.state === "pass" ? "pass" : "fail");
+		} catch (error) {
+			if (!alive.current) return;
+			setPhase("error");
+			setMessage(String(error?.message ?? error));
+		}
+	};
+
+	useEffect(() => {
+		void runTest();
+		// 只在打开时自动跑一次；重试走按钮
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	const install = async () => {
+		if (typeof selfUpdatePrepare !== "function" || typeof selfUpdateDecide !== "function") return;
+		setPhase("installing");
+		setMessage(t("selfUpdateInstalling"));
+		try {
+			const prepared = await selfUpdatePrepare();
+			if (!alive.current) return;
+			setMessage(prepared?.message ?? t("selfUpdateStaged"));
+			const decided = await selfUpdateDecide("now");
+			if (!alive.current) return;
+			setPhase("done");
+			setMessage(decided?.message ?? t("selfUpdateRestarting"));
+			if (typeof onAfterInstall === "function") onAfterInstall(decided);
+		} catch (error) {
+			if (!alive.current) return;
+			setPhase("error");
+			setMessage(String(error?.message ?? error));
+		}
+	};
+
+	const PHASES = [
+		["prepare", "selfUpdatePhasePrepare"],
+		["install", "selfUpdatePhaseInstall"],
+		["start", "selfUpdatePhaseStart"],
+		["ready", "selfUpdatePhaseReady"],
+		["stop", "selfUpdatePhaseStop"],
+		["cleanup", "selfUpdatePhaseCleanup"]
+	];
+	const steps = Array.isArray(test?.steps) ? test.steps : [];
+	const phaseOf = (id) => steps.find((step) => step.phase === id) ?? null;
+	const currentPhase = typeof test?.phase === "string" ? test.phase : "prepare";
+	const currentIndex = Math.max(0, PHASES.findIndex(([id]) => id === currentPhase));
+	const canApply = data?.canApply === true;
+	const hasPending = data?.pending !== null && data?.pending !== undefined;
+	const pass = phase === "pass";
+	const busyTesting = phase === "testing";
+	const closed = phase === "done" || phase === "error";
+
+	const stateColor = pass ? "var(--dsw-alias-state-success-primary, #22c55e)" : phase === "fail" || phase === "error" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-state-business-primary, #4f8cff)";
+
+	return (
+		<div data-self-update-dialog style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+			<div role="dialog" aria-modal="true" aria-label={t("selfUpdateDialogTitle")} style={{ width: "min(680px, 96vw)", maxHeight: "86vh", overflow: "auto", borderRadius: 12, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-0, var(--dsw-alias-bg-layer-1))", color: "var(--dsw-alias-label-primary)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12, boxShadow: "0 18px 60px rgba(0,0,0,0.45)" }}>
+				<div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+					<h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{t("selfUpdateDialogTitle")}</h3>
+					<span style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
+						{t("selfUpdateCurrent")} <code style={{ fontFamily: "var(--ds-font-family-code)" }}>{data?.currentVersion ?? "?"}</code>
+						{hasPending ? <> → <code style={{ fontFamily: "var(--ds-font-family-code)" }}>{data.pending.targetVersion}</code></> : null}
+					</span>
+					<span data-self-update-dialog-state style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, color: stateColor }}>
+						{busyTesting ? `${t("selfUpdateTesting")} ${elapsed}s` : pass ? t("selfUpdateTestPassed") : phase === "fail" ? t("selfUpdateTestFailed") : phase === "installing" ? t("selfUpdateInstallingShort") : phase === "done" ? t("selfUpdateDone") : t("selfUpdateErrorShort")}
+					</span>
+				</div>
+
+				<p style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "19px" }}>
+					{t("selfUpdateDialogIntro")}
+				</p>
+
+				<div data-self-update-phases style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+					{PHASES.map(([id, labelKey], index) => {
+						const done = phaseOf(id)?.ok === true || (pass && index < 6);
+						const active = busyTesting && id === currentPhase;
+						const failed = (phase === "fail" || phase === "error") && id === currentPhase;
+						return (
+							<div key={id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: failed ? "var(--dsw-alias-state-error-primary)" : done ? "var(--dsw-alias-label-primary)" : "var(--dsw-alias-label-tertiary)" }}>
+								<span aria-hidden="true" style={{ width: 16, textAlign: "center" }}>{failed ? "✕" : done ? "✓" : active ? "◐" : "○"}</span>
+								<span style={{ minWidth: 72 }}>{t(labelKey)}</span>
+								{active ? <span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateRunningNow")}</span> : null}
+								{phaseOf(id) !== null && Number.isFinite(phaseOf(id).ms) ? <span style={{ color: "var(--dsw-alias-label-tertiary)", marginLeft: "auto" }}>{Math.round(phaseOf(id).ms / 100) / 10}s</span> : null}
+							</div>
+						);
+					})}
+				</div>
+
+				{test?.reason && phase !== "pass" ? (
+					<p data-self-update-reason role="alert" style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-state-error-primary)", whiteSpace: "pre-wrap" }}>{test.reason}</p>
+				) : null}
+				{message !== null ? <p role="status" style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-secondary)" }}>{message}</p> : null}
+				{typeof test?.logTail === "string" && test.logTail !== "" ? (
+					<details>
+						<summary style={{ cursor: "pointer", fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateTestLog")}</summary>
+						<pre style={{ margin: "6px 0 0", maxHeight: 180, overflow: "auto", fontSize: 11, whiteSpace: "pre-wrap", fontFamily: "var(--ds-font-family-code)" }}>{test.logTail}</pre>
+					</details>
+				) : null}
+
+				<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 4, borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 12 }}>
+					{pass && canApply && hasPending ? (
+						<button type="button" data-self-update-install onClick={() => void install()} disabled={phase === "installing"}
+							style={{ ...buttonStyle, fontWeight: 700, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "transparent", color: "#fff" }}>
+							{t("selfUpdateInstallNow")}
+						</button>
+					) : pass && !hasPending ? (
+						<span style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateNoPending")}</span>
+					) : pass && !canApply ? (
+						<span data-self-update-desktop style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateDesktopOnly")}</span>
+					) : phase === "fail" || phase === "error" ? (
+						<button type="button" data-self-update-retry onClick={() => void runTest()} style={buttonStyle}>{t("selfUpdateRetry")}</button>
+					) : null}
+					{hasPending && pass && canApply ? <span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateInstallHint")}</span> : null}
+					<button type="button" onClick={onClose} disabled={phase === "installing"} style={{ ...buttonStyle, marginLeft: "auto" }}>{closed ? t("selfUpdateClose") : t("selfUpdateCancel")}</button>
+				</div>
+			</div>
+		</div>
+	);
+}
+
 function PluginManagerProPage(props) {
 	const t = props.t;
 	const [tab, setTab] = useState("official");
@@ -2999,6 +3140,33 @@ const zh = {
 	selfUpdateLater: "稍后",
 	selfUpdateRunning: "正在升级：引擎会短暂重启，完成后刷新本页",
 	selfUpdateDesktopOnly: "桌面形态不自动安装（profile 由官方应用独占）：请按提示用桌面版自带 CLI 安装",
+	// 1.1.5：自更新弹窗（预演通过才给安装按钮）
+	selfUpdateRunDialog: "预演并更新…",
+	selfUpdatePretest: "预演当前版本",
+	selfUpdateDialogTitle: "自更新 · 隔离预演",
+	selfUpdateCurrent: "当前",
+	selfUpdateDialogIntro: "先在隔离目录与临时端口把目标版本完整装一遍、起一遍（全程不碰当前引擎）。通过后才会出现「安装并重启」；不通过只给原因与日志。",
+	selfUpdatePhasePrepare: "准备",
+	selfUpdatePhaseInstall: "安装",
+	selfUpdatePhaseStart: "启动",
+	selfUpdatePhaseReady: "就绪",
+	selfUpdatePhaseStop: "停止",
+	selfUpdatePhaseCleanup: "清理",
+	selfUpdateRunningNow: "进行中…",
+	selfUpdateInstallNow: "安装并重启",
+	selfUpdateInstallHint: "会重启引擎（约 10–12 秒），完成后刷新本页。",
+	selfUpdateNoPending: "已是最新版本，无需安装。",
+	selfUpdateRetry: "重试",
+	selfUpdateClose: "关闭",
+	selfUpdateCancel: "取消",
+	selfUpdateUnavailable: "当前宿主没有预演能力（RPC 不可用），请用 CLI：dsh-drydock-update --test",
+	selfUpdateTimeout: "预演超过 4 分钟仍未返回；可稍后重试。",
+	selfUpdateInstalling: "正在安装：下载 / 校验 / 暂存…",
+	selfUpdateStaged: "已暂存，准备重启",
+	selfUpdateRestarting: "已开始重启：引擎会短暂重启，完成后刷新本页",
+	selfUpdateInstallingShort: "安装中",
+	selfUpdateDone: "已安装",
+	selfUpdateErrorShort: "出错",
 	// 1.1.5：自更新预演（隔离环境装一遍 + 起一遍）
 	selfUpdateTest: "测试（隔离预演）",
 	selfUpdateTesting: "预演中…",
@@ -3277,6 +3445,33 @@ const en = {
 	selfUpdateLater: "Later",
 	selfUpdateRunning: "Updating: the engine will restart briefly — reload this page afterwards",
 	selfUpdateDesktopOnly: "Not auto-installed on desktop (the app owns the profile): install with the bundled CLI as prompted",
+	// 1.1.5: self-update dialog (install button only after a passing dry run)
+	selfUpdateRunDialog: "Preview & update…",
+	selfUpdatePretest: "Preview current version",
+	selfUpdateDialogTitle: "Self-update · isolated dry run",
+	selfUpdateCurrent: "current",
+	selfUpdateDialogIntro: "Installs the target version into an isolated home and boots it on a temporary port (the running engine is never touched). Only a passing run reveals“Install & restart”; a failing one shows the reason and the log.",
+	selfUpdatePhasePrepare: "prepare",
+	selfUpdatePhaseInstall: "install",
+	selfUpdatePhaseStart: "start",
+	selfUpdatePhaseReady: "ready",
+	selfUpdatePhaseStop: "stop",
+	selfUpdatePhaseCleanup: "cleanup",
+	selfUpdateRunningNow: "running…",
+	selfUpdateInstallNow: "Install & restart",
+	selfUpdateInstallHint: "Restarts the engine (~10–12s); refresh the page afterwards.",
+	selfUpdateNoPending: "Already up to date; nothing to install.",
+	selfUpdateRetry: "Retry",
+	selfUpdateClose: "Close",
+	selfUpdateCancel: "Cancel",
+	selfUpdateUnavailable: "This host has no dry-run capability (RPC unavailable); use the CLI: dsh-drydock-update --test",
+	selfUpdateTimeout: "The dry run did not return within 4 minutes; try again later.",
+	selfUpdateInstalling: "Installing: download / verify / stage…",
+	selfUpdateStaged: "Staged; restarting",
+	selfUpdateRestarting: "Restart started: the engine restarts briefly; refresh this page when done",
+	selfUpdateInstallingShort: "installing",
+	selfUpdateDone: "installed",
+	selfUpdateErrorShort: "error",
 	// 1.1.5: self-update dry run (install + boot once in an isolated profile)
 	selfUpdateTest: "Test (isolated boot)",
 	selfUpdateTesting: "Testing…",
@@ -3773,4 +3968,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, OfficialPluginsPanel, SettingsEntryPanel, apply, inject, marketFilterItems, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };
+export { PluginManagerTab, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, apply, inject, marketFilterItems, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };

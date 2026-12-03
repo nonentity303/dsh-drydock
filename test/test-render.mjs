@@ -1090,16 +1090,16 @@ try {
 	if (!banner.textContent.includes("1.1.0-desktop.1") || !banner.textContent.includes("1.1.0-desktop.2")) {
 		throw new Error(`banner 没写版本对比：${banner.textContent.slice(0, 200)}`);
 	}
-	const nowBtn = Array.from(banner.querySelectorAll("button")).find((b) => b.textContent.includes("selfUpdateNow"));
+	const runDialogBtn = Array.from(banner.querySelectorAll("button")).find((b) => b.textContent.includes("selfUpdateRunDialog"));
 	const laterBtn = Array.from(banner.querySelectorAll("button")).find((b) => b.textContent.includes("selfUpdateLater"));
-	if (!nowBtn || !laterBtn) throw new Error(`「现在 / 稍后」按钮缺失：${banner.textContent.slice(0, 200)}`);
+	if (!runDialogBtn || !laterBtn) throw new Error(`「预演并更新 / 稍后」按钮缺失：${banner.textContent.slice(0, 200)}`);
 	await act(async () => {
 		laterBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 	});
 	await settle(20);
 	if (decisions.length !== 1 || decisions[0] !== "later") throw new Error(`点「稍后」没调到 selfUpdateDecide("later")：${JSON.stringify(decisions)}`);
 	if (!root15.textContent.includes("decided:later")) throw new Error("决策后的反馈没渲染");
-	console.log("RESULT: PASS - self-update banner（现在/稍后 → 调 selfUpdateDecide）");
+	console.log("RESULT: PASS - self-update banner（预演并更新 / 稍后 → 调 selfUpdateDecide）");
 
 	// 桌面形态：canApply=false → 只给提示，不给「现在」按钮
 	const root16 = document.createElement("div");
@@ -1126,87 +1126,145 @@ try {
 	process.exitCode = 1;
 }
 
-// ---- 1.1.5：自更新预演「测试」按钮（隔离装一遍 + 起一遍，只作建议）----
-let selfUpdateTestError = null;
+// ---- 1.1.5：自更新弹窗（预演通过才给「安装并重启」，失败只给原因/日志）----
+let selfUpdateDialogError = null;
 try {
-	const upToDate = { ok: true, message: "", currentVersion: "1.1.5", channel: "latest", form: "web", canApply: true, prompt: "", pending: null };
+	const { SelfUpdateDialog } = exportsObj;
+	if (typeof SelfUpdateDialog !== "function") throw new Error("SelfUpdateDialog not exported");
+	const dialogData = {
+		ok: true,
+		message: "",
+		currentVersion: "1.1.4",
+		channel: "latest",
+		form: "web",
+		canApply: true,
+		prompt: "",
+		pending: { targetVersion: "1.1.5", currentVersion: "1.1.4", channel: "latest", phase: "pending", decision: null, stagedFile: null, source: "registry", fetchedAt: null }
+	};
 	const passed = {
 		state: "pass",
 		ok: true,
 		phase: "done",
-		ms: 9300,
-		port: 33095,
+		ms: 20200,
+		port: 33090,
 		profile: "shadow-20261203",
 		spec: "dsh-drydock@1.1.5",
 		reason: null,
-		logTail: "dsh web: http://127.0.0.1:33095/?token=***",
-		startedAt: "2026-12-03T12:00:00.000Z",
-		finishedAt: "2026-12-03T12:00:09.300Z",
+		logTail: "dsh web: http://127.0.0.1:33090/?token=***",
+		startedAt: "2026-12-03T13:58:00.000Z",
+		finishedAt: "2026-12-03T13:58:20.200Z",
 		steps: [
 			{ phase: "prepare", ok: true, ms: 20, detail: "" },
 			{ phase: "install", ok: true, ms: 1600, detail: "" },
-			{ phase: "start", ok: true, ms: 7200, detail: "" }
+			{ phase: "start", ok: true, ms: 14900, detail: "" },
+			{ phase: "ready", ok: true, ms: 0, detail: "" },
+			{ phase: "stop", ok: true, ms: 200, detail: "" },
+			{ phase: "cleanup", ok: true, ms: 400, detail: "" }
 		]
 	};
 	const failed = { ...passed, state: "fail", ok: false, phase: "start", reason: "启动超时：180s 内没有可登录入口" };
-	let calls = 0;
-	const root18 = document.createElement("div");
-	document.body.appendChild(root18);
-	const root18Instance = createRoot(root18);
-	await act(async () => {
-		root18Instance.render(React.createElement(PluginManagerTab, {
-			...api,
-			t,
-			selfUpdateStatus: async () => upToDate,
-			selfUpdateTest: async () => {
-				calls += 1;
-				return passed;
-			},
-			selfUpdateTestStatus: async () => passed
-		}));
+
+	const makeProps = (overrides) => ({
+		t,
+		data: dialogData,
+		selfUpdateTest: async () => passed,
+		selfUpdateTestStatus: async () => passed,
+		selfUpdatePrepare: async () => ({ ok: true, message: "已暂存" }),
+		selfUpdateDecide: async () => ({ ok: true, message: "已开始升级" }),
+		onClose: () => {},
+		onAfterInstall: () => {},
+		...overrides
 	});
-	await settle(30);
-	const testBtn = Array.from(root18.querySelectorAll("button")).find((b) => b.textContent.includes("selfUpdateTest"));
-	if (!testBtn) throw new Error("自更新栏缺「测试（隔离预演）」按钮： " + root18.textContent.slice(0, 400));
+
+	// A. 预演通过 → 出现可用的「安装并重启」；点它走 prepare → decide("now")
+	let prepared = 0;
+	const decisions = [];
+	const hostA = document.createElement("div");
+	document.body.appendChild(hostA);
+	const instA = createRoot(hostA);
 	await act(async () => {
-		testBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+		instA.render(React.createElement(SelfUpdateDialog, makeProps({
+			selfUpdatePrepare: async () => { prepared += 1; return { ok: true, message: "已暂存" }; },
+			selfUpdateDecide: async (d) => { decisions.push(d); return { ok: true, message: "已开始升级" }; }
+		})));
 	});
-	await settle(60);
-	if (calls !== 1) throw new Error(`点「测试」应调用一次 selfUpdateTest（实际 ${calls}）`);
-	const result18 = root18.querySelector("[data-self-update-test-result]");
-	if (result18 === null) throw new Error("预演结果块缺失（通过时必须渲染）");
-	if (!result18.textContent.includes("selfUpdateTestPassed")) throw new Error("通过时缺「预演通过」标签");
-	if (!result18.textContent.includes("dsh-drydock@1.1.5")) throw new Error("结果里应显示被测版本 spec");
-	if (!result18.textContent.includes("9s")) throw new Error("结果里应显示耗时（9.3s 取整）");
-	if (!result18.textContent.includes("selfUpdateTestNote")) throw new Error("结果里应有「只作建议」的边界说明");
-	// 失败路径：reason 必须显示出来
-	const root19 = document.createElement("div");
-	document.body.appendChild(root19);
-	const root19Instance = createRoot(root19);
+	await settle(80);
+	const dlgA = hostA.querySelector("[data-self-update-dialog]");
+	if (dlgA === null) throw new Error("自更新弹窗未渲染");
+	if (!dlgA.textContent.includes("selfUpdateTestPassed")) throw new Error("通过时缺「预演通过」状态：" + dlgA.textContent.slice(0, 200));
+	if (!dlgA.textContent.includes("1.1.4") || !dlgA.textContent.includes("1.1.5")) throw new Error("弹窗应显示当前 → 目标版本");
+	const phasesA = dlgA.querySelector("[data-self-update-phases]");
+	if (phasesA === null || !phasesA.textContent.includes("selfUpdatePhaseCleanup")) throw new Error("阶段列表缺失（应含 6 个阶段）");
+	const installBtn = dlgA.querySelector("[data-self-update-install]");
+	if (installBtn === null) throw new Error("预演通过时必须出现「安装并重启」按钮");
+	if (installBtn.disabled === true) throw new Error("预演通过时安装按钮不应禁用");
 	await act(async () => {
-		root19Instance.render(React.createElement(PluginManagerTab, {
-			...api,
-			t,
-			selfUpdateStatus: async () => upToDate,
+		installBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(80);
+	if (prepared !== 1) throw new Error(`安装应调用一次 selfUpdatePrepare（实际 ${prepared}）`);
+	if (decisions[0] !== "now") throw new Error(`安装应调用 selfUpdateDecide("now")（实际 ${JSON.stringify(decisions)}）`);
+	if (!hostA.textContent.includes("已开始升级")) throw new Error("安装后的反馈未渲染");
+
+	// B. 预演失败 → 不出现安装按钮；给原因 + 重试
+	const hostB = document.createElement("div");
+	document.body.appendChild(hostB);
+	const instB = createRoot(hostB);
+	await act(async () => {
+		instB.render(React.createElement(SelfUpdateDialog, makeProps({
 			selfUpdateTest: async () => failed,
 			selfUpdateTestStatus: async () => failed
+		})));
+	});
+	await settle(80);
+	const dlgB = hostB.querySelector("[data-self-update-dialog]");
+	if (dlgB === null) throw new Error("失败态弹窗未渲染");
+	if (hostB.querySelector("[data-self-update-install]") !== null) throw new Error("预演失败时不得出现安装按钮");
+	if (!dlgB.textContent.includes("selfUpdateTestFailed")) throw new Error("失败态缺「预演失败」");
+	const reasonB = dlgB.querySelector("[data-self-update-reason]");
+	if (reasonB === null || !reasonB.textContent.includes("启动超时")) throw new Error("失败原因未展示");
+	if (hostB.querySelector("[data-self-update-retry]") === null) throw new Error("失败态应给「重试」");
+
+	// C. 桌面形态（canApply=false）→ 通过也不给安装按钮，给桌面提示
+	const hostC = document.createElement("div");
+	document.body.appendChild(hostC);
+	const instC = createRoot(hostC);
+	await act(async () => {
+		instC.render(React.createElement(SelfUpdateDialog, makeProps({ data: { ...dialogData, canApply: false, form: "desktop" } })));
+	});
+	await settle(80);
+	if (hostC.querySelector("[data-self-update-install]") !== null) throw new Error("桌面形态不应出现安装按钮");
+	if (hostC.querySelector("[data-self-update-desktop]") === null) throw new Error("桌面形态应给「不自动安装」提示");
+
+	// D. banner 的「预演并更新」能把弹窗打开（不直接升级）
+	const hostD = document.createElement("div");
+	document.body.appendChild(hostD);
+	const instD = createRoot(hostD);
+	const pendingSelf = { ok: true, message: "", currentVersion: "1.1.4", channel: "latest", form: "web", canApply: true, prompt: "", pending: dialogData.pending };
+	await act(async () => {
+		instD.render(React.createElement(PluginManagerTab, {
+			...api,
+			t,
+			selfUpdateStatus: async () => pendingSelf,
+			selfUpdateTest: async () => passed,
+			selfUpdateTestStatus: async () => passed,
+			selfUpdatePrepare: async () => ({ ok: true, message: "已暂存" }),
+			selfUpdateDecide: async () => ({ ok: true, message: "已开始升级" })
 		}));
 	});
-	await settle(30);
-	const failBtn = Array.from(root19.querySelectorAll("button")).find((b) => b.textContent.includes("selfUpdateTest"));
+	await settle(40);
+	const openBtn = hostD.querySelector("[data-open-self-update-dialog]");
+	if (openBtn === null) throw new Error("banner 缺「预演并更新」入口");
 	await act(async () => {
-		failBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+		openBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 	});
-	await settle(60);
-	const result19 = root19.querySelector("[data-self-update-test-result]");
-	if (result19 === null) throw new Error("失败时预演结果块缺失");
-	if (!result19.textContent.includes("selfUpdateTestFailed") || !result19.textContent.includes("启动超时")) {
-		throw new Error("失败结果应同时显示标签与真实原因：" + result19.textContent.slice(0, 300));
-	}
-	console.log("RESULT: PASS - self-update dry-run button（通过/失败两态 + spec/耗时/原因）");
+	await settle(120);
+	if (hostD.querySelector("[data-self-update-dialog]") === null) throw new Error("点「预演并更新」后弹窗未出现");
+	if (hostD.querySelector("[data-self-update-install]") === null) throw new Error("弹窗自动预演通过后应出现安装按钮");
+	console.log("RESULT: PASS - self-update dialog（通过才给安装 / 失败只给原因与重试 / 桌面不给装 / banner 能打开）");
 } catch (error) {
-	selfUpdateTestError = error;
-	console.error("SELF-UPDATE TEST BUTTON ERROR:", error && error.stack ? error.stack : error);
+	selfUpdateDialogError = error;
+	console.error("SELF-UPDATE DIALOG ERROR:", error && error.stack ? error.stack : error);
 	process.exitCode = 1;
 }
 

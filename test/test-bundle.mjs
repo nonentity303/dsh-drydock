@@ -526,10 +526,12 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	const lines = code.split("\n").length;
 	// 体积（1.1.4 校准）：zod 4.4.3 → 4.6.6（CVE-2023-54404 修复）后，客户端打包进来的 zod core 变大，
 	// minify 后从 ~256 KB 涨到约 326 KB（gzip ~89 KB）。这是**安全修复的必要代价**：旧包里的客户端同样含漏洞版 zod。
-	// 预算按「必须仍能区分是否 minify」设：体积 ≤ 360 KB、gzip ≤ 96 KB（未 minify 时为 796,658 B / 123,064 B）。
+	// 预算按「必须仍能区分是否 minify」设：体积 ≤ 360 KB、gzip ≤ 100 KB（未 minify 时为 796,658 B / 123,064 B）。
+	// 2026-12-03（1.1.5）：自更新弹窗（阶段进度 + 通过才给安装按钮）把 gzip 从 92,617 B 推到 96,246 B，
+	// 原 96,000 B 上限只差 246 B —— 属功能增长而非回退，上限提到 100,000 B；raw 仍压 360 KB。
 	// 后续优化见 dev-docs/drydock-1.1.4-性能优化方案.md（懒加载/拆分 remote schema，可把这部分再压回去）。
 	if (bytes > 360000) sizeChecks.push(`client.js 仍偏大：${bytes} B（未 minify 时 796,658 B；当前预算 ≤ 360 KB）`);
-	if (gzip > 96000) sizeChecks.push(`gzip 仍偏大：${gzip} B（未 minify 时 123,064 B；当前预算 ≤ 96 KB）`);
+	if (gzip > 100000) sizeChecks.push(`gzip 仍偏大：${gzip} B（未 minify 时 123,064 B；当前预算 ≤ 100 KB）`);
 	// 未 minify 的产物是 1.8 万行；minify 后个位数~几十行
 	if (lines > 400) sizeChecks.push(`client.js 未 minify：${lines} 行（minify 后应 ≤ 400）`);
 	// React 必须仍在外部模块表（审计 P-01 确认 external 生效；本地构建不得回退成内联）
