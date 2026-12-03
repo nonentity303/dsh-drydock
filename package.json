@@ -124,7 +124,8 @@
     "gate:json": "node tools/dev/gate-check.mjs --json",
     "test:shadow-boot": "node test/test-shadow-boot.mjs",
     "test:preflight-roots": "node test/test-preflight-roots.mjs",
-    "test:workflow-check": "node test/test-workflow-check.mjs"
+    "test:workflow-check": "node test/test-workflow-check.mjs",
+    "release:ready": "node tools/dev/release-ready.mjs"
   },
   "dependencies": {
     "yaml": "^2.9.0",

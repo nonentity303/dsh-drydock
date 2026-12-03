@@ -56,6 +56,7 @@
   node tools/dev/workflow-check.mjs # 1.1.5 GitHub 工作流结构自检（负控会红）
   node tools/dev/bench-downtime.mjs --cycles 3 # 1.1.5 停机预算基线（隔离引擎）
   node tools/dev/renew-reviewed-hosts.mjs      # 1.1.5 复核表续期（dry-run；--write 需 --notes）
+  npm run release:ready -- --tgz <包>          # 1.1.5 发布就绪检查（只读：版本/tag/通道/tarball/registry/CI）
   node tools/dev/bench-pages.mjs   # 1.1.4 性能基准（A1/A3/A4，可 --json）
   node tools/dev/verify-isolated-engine.mjs --tgz <包> # 隔离引擎一条命令验收（15 断言，不碰 3080/3081）
   node tools/dev/gen-schema.mjs --check # schema/*.json 是否与 zod 定义逐字节一致

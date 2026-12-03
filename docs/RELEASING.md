@@ -758,3 +758,27 @@ node tools/dev/workflow-check.mjs --json          # 机读 JSON
   2. 核对 `npm view dsh-drydock dist-tags`（手工路径不会自动判定通道，预发布必须自己加 `--tag next`）；
   3. 把 CI OIDC 恢复情况记在下次发布说明里；**不允许**用"删掉 attestation 断言"的方式让流水线变绿。
 - **恢复正式链**：下一次 tag 发布走 `release.yml`，按 §12.3 看到全部 ✅ 即视为收敛。
+
+### 12.6 发布就绪检查：`npm run release:ready`（只读，不发布）
+
+打 tag 之前跑这一条，把"人记不住"的前置条件一次核对完（**它不会发布、不会打 tag、不会 push**）：
+
+```sh
+npm run release:ready -- --tgz E:\\harness\\.dsh-test-engine\\pack-1.1.5\\dsh-drydock-1.1.5.tgz
+# 或：node tools/dev/release-ready.mjs --offline --json    # 断网/CI 之外自检
+```
+
+检查项（任一不过 → exit 1，并列出阻塞项 id）：
+
+| id | 检查 | 为什么 |
+|---|---|---|
+| `worktree-clean` | `git status --porcelain` 为空 | 打包/复核必须对"提交过的树"做，否则 tarball 与 tag 指向的内容不一致 |
+| `pushed` | `HEAD == origin/master` | tag 推送的是远端提交；本地领先时打 tag 会漏改动 |
+| `readme-version` / `changelog-entry` / `release-doc` | README、README.en、CHANGELOG、`docs/releases/<v>.md` 四处版本一致 | `test-docs` 也会拦，但这条在发布前更早暴露 |
+| `tag-absent-local` / `tag-absent-remote` | `v<version>` 本地与远端都不存在 | 同版本不能重发；要重发必须升版本 |
+| `channel` | `channels.mjs --print-dist-tag` 能解析且预发布不落 `latest` | 通道口径唯一事实源是 `release/channels.json` |
+| `tgz` | 文件名 = `<name>-<version>.tgz`；内容 ⊆ 发布白名单（`lib/*.js|*.mjs`、`bin/*`、`cordis.patch.yml`、`compat/*`、`schema/*`、`README*`、`LICENSE*`、`package.json`）；打印 sha256 | 防"把备份/测试/tools 打进包"（1.1.5 就踩过 `compat/*.bak-*`） |
+| `npm-latest` / `npm-version-free` | registry 可读、目标版本尚未占用 | 发布失败最常见原因之一 |
+| `ci-green` | master 最近一次 CI 为 `success` | 红着发布等于跳门禁 |
+
+通过后会打印两条发布路径（CI OIDC / 本机 webauth）与各自前置，照抄即可。
