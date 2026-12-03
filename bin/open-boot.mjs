@@ -1299,7 +1299,10 @@ export function removeProfileRunValues(args = {}, deps = {}) {
 			message: "⚠ 拒绝清理自启值：缺少明确的 --profile 目标（按 profile 作用域清理必须知道自己在为哪个 profile 卸载）"
 		};
 	}
-	if (process.platform !== "win32") {
+	if (process.platform !== "win32" && deps.listValues === void 0 && deps.deleteValue === void 0 && deps.exportKey === void 0) {
+		// 生产路径在非 Windows 上直接跳过（没有 HKCU\...\Run）。
+		// **但注入了依赖时不要提前返回**：那是「纯逻辑 + 假注册表」的可证伪测试路径，
+		// 2026-12-03 之前它被这条守卫挡掉，导致 t31 的注入式断言只能在 Windows 跑（ubuntu 腿因此红）。
 		return { ok: true, skipped: true, readable: false, removed: [], deleted: [], kept: [], failed: [], backup: null, message: "非 Windows：跳过注册表清理" };
 	}
 	const values = listValues();
