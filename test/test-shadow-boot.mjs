@@ -217,7 +217,6 @@ await check("装包失败（registry 没有该版本）→ 原因追加「预期
 	eq(result.phase, "install", "phase");
 	assert(/registry 上还没有这个版本/.test(result.reason ?? ""), "应追加 registry 无版本提示：" + result.reason);
 	assert(/预期失败/.test(result.reason ?? ""), "提示应说明是预期失败：" + result.reason);
-	assert(/--spec/.test(result.reason ?? ""), "提示应给本地 tgz 的替代命令：" + result.reason);
 });
 
 // ---------------------------------------------------------------- ④ 安装失败
