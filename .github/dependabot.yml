@@ -41,6 +41,14 @@ updates:
       - npm
     commit-message:
       prefix: "chore(deps)"
+    # 2026-12-03：**大版本不再自动开 PR**（当天一次涌了 4 条：react 18→19、react-dom 18→19、
+    # jsdom 24→31、esbuild 0.25→0.28）。理由：本仓库的测试栈是 React 18 + react-dom/test-utils 的 act()、
+    # jsdom 24 的 DOM 行为，大版本会连带改测试与渲染语义，必须人工另开专项 PR +
+    # 隔离引擎/真机各验一轮（见 dev-docs/drydock-后续路线图与决策记录.md 的维护日历）。
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
 
   # ── GitHub Actions 生态 ─────────────────────────────────────
   # workflow 里钉的是 actions/checkout@v4 这类 tag：上游退役旧大版本时不会报错，只会**静默失效**
@@ -58,3 +66,9 @@ updates:
       - github-actions
     commit-message:
       prefix: "chore(ci)"
+    # 同上：Actions 大版本（checkout@vN / setup-node@vN / pnpm-action@vN）也改为人工按季度统一升，
+    # 避免一次开 3 条 PR 挤占发布窗口。升级时看 release.yml 的 `npm install -g npm@<ver>` 与 OIDC 要求。
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"

@@ -7,9 +7,9 @@
     "channels": "https://github.com/nonentity303/dsh-drydock/blob/master/docs/版本与轨道.md",
     "selfUpdate": "https://github.com/nonentity303/dsh-drydock/blob/master/docs/自更新.md"
   },
-  "generatedAt": "2026-12-02T14:35:37.798Z",
+  "generatedAt": "2026-12-03T15:17:08.946Z",
   "working": {
-    "version": "1.1.4",
+    "version": "1.1.5",
     "channel": "latest"
   },
   "channels": [
