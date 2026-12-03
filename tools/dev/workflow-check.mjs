@@ -118,7 +118,16 @@ function findKeyValues(value, keys, wanted) {
 	const hits = [];
 	const visit = (current, trail) => {
 		if (Array.isArray(current)) {
-			current.forEach((item, index) => visit(item, [...trail, `[${index}]`]));
+			// 矩阵简写 `node: [22, 24]` 是常见写法：数组元素本身也要参与匹配，
+			// 且要在路径里带上父键（否则 log 里只看到 `.strategy.matrix.[1]`，没人知道那是 node）。
+			current.forEach((item, index) => {
+				const nodeTrail = trail.length > 0 ? [...trail, `[${index}]`] : [`[${index}]`];
+				if (keys.includes(trail[trail.length - 1]) && String(item) === String(wanted)) {
+					const parent = trail.slice(0, -1).join(".");
+					hits.push(`${parent}.${trail[trail.length - 1]}[${index}]=${String(item)}`);
+				}
+				visit(item, nodeTrail);
+			});
 			return;
 		}
 		if (current === null || typeof current !== "object") return;
