@@ -723,6 +723,50 @@ try {
 	process.exitCode = 1;
 }
 
+// ---- 10d. 设置页入口卡片（1.1.5）：只给定位说明 + 跳转，不嵌套整个管理器 ----
+let settingsEntryError = null;
+try {
+	const { SettingsEntryPanel } = exportsObj;
+	if (typeof SettingsEntryPanel !== "function") throw new Error("SettingsEntryPanel not exported");
+	let jumps = 0;
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const instance = createRoot(host);
+	await act(async () => {
+		instance.render(React.createElement(SettingsEntryPanel, { t, openSidebar: () => { jumps += 1; } }));
+	});
+	await settle(20);
+	const text = host.textContent;
+	if (!text.includes("settingsEntryTitle")) throw new Error("设置入口卡片缺标题：" + text.slice(0, 200));
+	if (!text.includes("settingsEntryBody")) throw new Error("设置入口卡片缺说明");
+	const openBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent.includes("settingsEntryOpen"));
+	if (!openBtn) throw new Error("设置入口卡片缺「在侧边栏打开」按钮");
+	await act(async () => {
+		openBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(20);
+	if (jumps !== 1) throw new Error(`点按钮应调用一次 openSidebar（实际 ${jumps}）`);
+	// 没有 layout 时按钮必须禁用而不是静默无效
+	const host2 = document.createElement("div");
+	document.body.appendChild(host2);
+	const instance2 = createRoot(host2);
+	await act(async () => {
+		instance2.render(React.createElement(SettingsEntryPanel, { t, openSidebar: null }));
+	});
+	await settle(20);
+	const disabledBtn = Array.from(host2.querySelectorAll("button")).find((b) => b.textContent.includes("settingsEntryOpen"));
+	if (!disabledBtn || disabledBtn.disabled !== true) throw new Error("拿不到 layout 时按钮应禁用");
+	// 关键回归：设置页那条注册不得再把整个管理器页面塞进去（静态断言，防止回退）
+	const src = readFileSync(new URL("../src/client.jsx", import.meta.url), "utf8");
+	const settingsBlock = src.slice(src.indexOf('"settings.plugins.tab"'), src.indexOf('"sidebar.panellist"'));
+	if (/PluginManagerProPage/.test(settingsBlock)) throw new Error("settings.plugins.tab 又渲染了 PluginManagerProPage（会变成超 mini 嵌套）");
+	console.log("RESULT: PASS - settings entry card（跳转/禁用两态；不嵌套整个管理器）");
+} catch (error) {
+	settingsEntryError = error;
+	console.error("SETTINGS ENTRY ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
 // ---- 11. 行内卸载按钮：用户安装行有「卸载」，架构自带行没有 ----
 // root5 只展开了 user 分区 => 可见用户行 e3/e4/e5/e6（4 行，v5 分区重构后 e4 按 origin=user 归入 user 区）
 const uninstallBtnCount = (root5.textContent.match(/rescueUninstall/g) || []).length;

@@ -16,9 +16,13 @@
  * 退出码：0 = 全绿；1 = 有 FAIL。
  */
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runShadowBoot, summarizeShadowBoot } from "../lib/shadow-boot.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // ---------------------------------------------------------------- 测试脚手架
 
@@ -294,6 +298,32 @@ await check("自动选端口：从 33090 起探测，跳过占用端口", async 
 	eq(result.ok, true, "ok");
 	eq(result.port, 33092, "选中端口");
 	assert(probed.slice(0, 3).join(",") === "33090,33091,33092", "探测顺序：" + probed.join(","));
+});
+
+// ---------------------------------------------------------------- ⑩ 隔离目录默认值（1.1.5 装机回归）
+// 事故：host 曾把 `<DSH_HOME>/.drydock/shadow` 当 dshHome 传进来（在用户真实 ~/.dsh 里），
+// 模块守卫正确拒绝 →「预演：0s 失败 · 阶段 prepare · dshHome 不能是 / 位于用户真实 ~/.dsh」。
+// 现在默认值必须在系统临时目录、且 host 不许再自己拼路径。
+
+await check("默认隔离目录：系统临时目录下、不在用户真实 ~/.dsh 里", async () => {
+	const { DEFAULT_SHADOW_HOME } = await import("../lib/shadow-boot.mjs");
+	assert(isAbsolute(DEFAULT_SHADOW_HOME), "默认值必须是绝对路径：" + DEFAULT_SHADOW_HOME);
+	eq(DEFAULT_SHADOW_HOME, join(tmpdir(), "dsh-drydock-shadow"), "默认值");
+	const realHome = join(process.env.USERPROFILE || homedir(), ".dsh");
+	const norm = (p) => resolve(p).toLowerCase().replace(/[\\/]+$/, "");
+	assert(!norm(DEFAULT_SHADOW_HOME).startsWith(norm(realHome) + sep) && norm(DEFAULT_SHADOW_HOME) !== norm(realHome), "默认值不得位于真实 ~/.dsh：" + DEFAULT_SHADOW_HOME);
+});
+
+await check("host 不再自己拼 dshHome（静态回归）", async () => {
+	const source = readFileSync(join(ROOT, "lib", "index.js"), "utf8");
+	assert(!/dshHome:\s*join\(\s*dshHome/.test(source), "lib/index.js 不应再把 <DSH_HOME>/.drydock/... 传给 runShadowBoot");
+	assert(/lib\/shadow-boot\.mjs` 的默认值/.test(source), "应当在调用处写明「用模块默认值」的理由");
+});
+
+await check("CLI 帮助不再声称隔离目录在工作区里", async () => {
+	const help = readFileSync(join(ROOT, "bin", "drydock-update.mjs"), "utf8");
+	assert(!/dsh-test-engine-shadow/.test(help), "bin/drydock-update.mjs 里不应再有旧默认路径");
+	assert(resolve(tmpdir()).toLowerCase().slice(0, 3).length === 3, "tmpdir 可解析");
 });
 
 // ---------------------------------------------------------------- 汇总

@@ -2722,6 +2722,33 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, t
  * 页面外壳：把原来挤在列表工具栏里的二级面板拉平成一级 tab，只有一层导航。
  * 官方内置（可选） / 插件列表 / 插件市场 / 操作与场景 / 维护（更新源·救援中心）
  */
+/**
+ * 设置页「内置插件 → 插件管理」这个 tab 的**入口卡片**（1.1.5）。
+ *
+ * 为什么不再直接渲染整个管理器：官方「设置 → 内置插件」是一个弹窗里的窄面板，
+ * 我们的完整页面（自己还有 6 个页签 + 官方内置子页）嵌进去会变成"多层嵌套的超 mini 管理器"
+ * （1.1.5 装机复测时用户实测确认）。这里只留一句定位说明 + 一个跳到侧边栏的按钮：
+ * 完整管理能力仍然在侧边栏「插件管理」（同一份代码，只是不挤在弹窗里）。
+ */
+function SettingsEntryPanel({ t, openSidebar }) {
+	const canJump = typeof openSidebar === "function";
+	return (
+		<div style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 560 }}>
+			<div style={{ fontSize: 14, fontWeight: 600 }}>{t("settingsEntryTitle")}</div>
+			<p style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "19px" }}>
+				{t("settingsEntryBody")}
+			</p>
+			<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+				<button type="button" onClick={() => canJump && openSidebar()} disabled={!canJump}
+					style={{ ...buttonStyle, fontWeight: 600, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "transparent", color: "#fff", ...(canJump ? null : { opacity: 0.6, cursor: "default" }) }}>
+					{t("settingsEntryOpen")}
+				</button>
+				<span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("settingsEntryHint")}</span>
+			</div>
+		</div>
+	);
+}
+
 function PluginManagerProPage(props) {
 	const t = props.t;
 	const [tab, setTab] = useState("official");
@@ -2881,6 +2908,12 @@ const zh = {
 	tabMaintenance: "维护",
 	onlyUpdatable: "仅显示可更新",
 	pageSubtitle: "已接管内置插件页 · 侧边栏「插件管理」",
+	// 1.1.5：设置页入口只留卡片（避免在弹窗里嵌套整个管理器）
+	settingsEntryLabel: "插件管理（侧边栏）",
+	settingsEntryTitle: "完整管理在侧边栏「插件管理」",
+	settingsEntryBody: "这里只是官方「内置插件」清单的入口。装卸、事务化卸载与撤销、更新源与证据、救援与诊断都在侧边栏的「插件管理」里——同一个管理器，只是不挤在这个弹窗里显示。",
+	settingsEntryOpen: "在侧边栏打开",
+	settingsEntryHint: "也可以在左侧侧边栏直接点「插件管理」。",
 	officialTitle: "官方内置可选插件",
 	officialIntro: "引擎自带、默认未启用的能力包；启用后即可使用，部分插件还自带配置页。",
 	officialEmpty: "没有发现官方可选插件。",
@@ -3153,6 +3186,12 @@ const en = {
 	tabMaintenance: "Maintenance",
 	onlyUpdatable: "Updates only",
 	pageSubtitle: "Takes over the built-in Plugins page · sidebar entry",
+	// 1.1.5: the settings entry is a card only (don't nest the whole manager in the dialog)
+	settingsEntryLabel: "Plugin manager (sidebar)",
+	settingsEntryTitle: "The full manager lives in the sidebar",
+	settingsEntryBody: "This is only the entry for the official built-in plugin inventory. Install / transactional uninstall + undo / update sources and evidence / rescue and diagnostics all live in the sidebar“Plugin manager” — same manager, just not squeezed into this dialog.",
+	settingsEntryOpen: "Open in sidebar",
+	settingsEntryHint: "You can also click“Plugin manager”in the left sidebar.",
 	officialTitle: "Official optional plugins",
 	officialIntro: "Capability bundles shipped with the engine but off by default. Some register their own configuration page.",
 	officialEmpty: "No official optional plugins found.",
@@ -3590,15 +3629,23 @@ async function apply(ctx) {
 			configSurfaces: configSurfacesSource
 		});
 
-		// ① 设置页入口（保留）：同一个页面外壳，避免两套 UI 并存
+		// ① 设置页入口：**只放一张入口卡片**，不渲染整个管理器（1.1.5 起）。
+		// 原因：官方「设置 → 内置插件」是弹窗里的窄面板，把带 6 个页签的完整页面塞进去
+		// 会变成"多层嵌套的超 mini 管理器"（装机复测实测）。完整页面在侧边栏「插件管理」。
+		let openSidebarPanel = null;
 		scope.slots.inject("settings.plugins.tab", () => scope.slots.register({
 			name: "settings.plugins.tab",
 			id: "pluginManagerPro",
 			order: 60,
-			label: () => t("tab"),
+			label: () => t("settingsEntryLabel"),
 			locale: NS,
-			inject: pagePropsInjected
-		}, PluginManagerProPage));
+			inject: () => ({
+				...pagePropsInjected(),
+				openSidebar: () => {
+					if (typeof openSidebarPanel === "function") openSidebarPanel();
+				}
+			})
+		}, SettingsEntryPanel));
 
 		// ② 侧边栏一级入口：接管内置插件页（profile patch 里已 `ui-plugin-manager: disabled`）
 		scope.slots.inject("sidebar.panellist", () => scope.slots.register({
@@ -3632,6 +3679,14 @@ async function apply(ctx) {
 		ctx.inject(["layout"], (layoutScope) => {
 			const layout = typeof layoutScope.get === "function" ? layoutScope.get("layout") : layoutScope.layout;
 			if (layout === undefined || typeof layout.selectPanel !== "function") return;
+			// 设置页入口卡片上的「在侧边栏打开」也复用同一条跳转。
+			openSidebarPanel = () => {
+				try {
+					layout.selectPanel("plugins");
+				} catch {
+					/* 面板不可选时忽略 */
+				}
+			};
 			layoutScope.effect(() => layoutScope.reflect.provide("pluginNavigation", {
 				openBundle: () => {
 					try { layout.selectPanel("plugins"); } catch { /* 面板不可选时忽略 */ }
@@ -3718,4 +3773,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, OfficialPluginsPanel, apply, inject, marketFilterItems, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };
+export { PluginManagerTab, OfficialPluginsPanel, SettingsEntryPanel, apply, inject, marketFilterItems, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };

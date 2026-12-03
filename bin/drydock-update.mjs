@@ -73,7 +73,7 @@ const HELP = `用法: dsh-drydock-update [选项]
   --spec <名@版本|tgz>    预演目标（默认 dsh-drydock@<当前读到的版本>；也可给本地 .tgz 绝对路径）
   --timeout <秒>          预演整体预算（默认 180；到点即判失败并清理）
   --keep                  预演结束后保留隔离目录（排障用，默认清理）
-                          隔离目录默认 E:\\harness\\.dsh-test-engine-shadow（其它平台 ~/.dsh-test-engine-shadow）
+                          隔离目录默认在系统临时目录下（<tmp>/dsh-drydock-shadow），不碰用户真实 ~/.dsh
                           临时端口从 33090 起自动挑空闲；3080/3081/33080 一律拒绝
 
 路径与形态：
