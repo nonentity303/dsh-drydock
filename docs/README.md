@@ -21,6 +21,8 @@
 | [自更新.md](自更新.md) | **drydock 升级自己**：权威源 + SRI 校验 + 暂存 + 「现在/稍后」+ detached worker（停引擎→装→健康检查→重启→失败回滚）、门禁表与状态机、**1.1.5 客户端弹窗（预演通过才给安装按钮）**、还没接的部分（3081 兜底页提示条） |
 | [archive/README-v0.9.1-full.md](archive/README-v0.9.1-full.md) | **v0.9.1 时代的归档全文**（能力对比 / 兼容矩阵 / 权限与数据范围 / 故障排查 / 救砖速查），**不是当前手册**，仅作历史参考；当前中文入口见仓库根 [README.md](../README.md) |
 | [发布清单-rc2.md](发布清单-rc2.md) | **1.0.0 发布检查清单**（发 npm 前必跑项、dist-tag、回滚方案、发布后验证 URL、当日实测快照、一致性扫描结果；以 1.0.0-rc.2 名义起草，正式发行为 1.0.0）；口径仍以 RELEASING.md 为准 |
+| [审查报告-rc2-2026-11-24.md](审查报告-rc2-2026-11-24.md) | **0.9.1-rc.2 时点的独立审查快照**（安全/性能/一致性逐条结论与修复建议）；历史材料，**不代表当前实现**，当前口径看 SECURITY.md / ARCHITECTURE.md |
+| [桌面版移植-1.1.0设计.md](桌面版移植-1.1.0设计.md) | **桌面形态（`-desktop.N`）移植设计稿**：渲染进程来源 `dsh-app://app`、`guardWriteRequest` 的 Origin 白名单、token URL 在桌面端失效等 P0 项；设计快照，现状以 `docs/宿主描述与桌面消歧.md` 与代码为准 |
 | [releases/](releases/) | 每个版本的发布说明（当前版本以 `docs/releases/` 中最新文件为准；历史 `RELEASE_NOTES_*.md` 原样归档；`0.9.0-verify.md` 是干净环境装机验收报告）。预发布版由 `gen-changelog.mjs` 一并收录，段头带「（预发布）」标注 |
 | [bench/停机预算基线-2026-12-03.md](bench/停机预算基线-2026-12-03.md) | **停机预算基线（1.1.5）**：隔离引擎「停 → 起 → 就绪」3 轮实测（中位 11.7s / 9.5–11.7s；停止本身 98–197ms）、方法与局限（n=3 不给百分位、不是 SLA）、复跑命令 |
 | [review/](review/) | 审计与评审期的分析材料（`BUG_ANALYSIS_*.md`、`OPTIMIZATION_PLAN.md`、`PROBLEMS_README.md`、`IMPROVEMENTS_VERIFIED.md`）——历史快照，**不代表当前实现状态** |

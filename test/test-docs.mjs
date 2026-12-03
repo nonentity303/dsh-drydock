@@ -6,7 +6,7 @@
 // 1.0.4 起根 README 拆成「第一屏：特色 + 安装 + 升级自查」的入口页，细节进 docs/；
 // 这里把「版本号动态一致」「行数上限」「第一屏必须出现什么」「信任模型事实不得丢」「拆分文件齐全」
 // 都钉成断言，防止再次漂移。
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -277,6 +277,18 @@ check("package.json scripts.test 末尾挂了 test-docs.mjs", () => {
 	const test = String(pkg.scripts?.test ?? "");
 	if (!/&& node test\/test-docs\.mjs$/.test(test)) throw new Error(`scripts.test 末尾不是 "&& node test/test-docs.mjs"：${test.slice(-60)}`);
 	return "已挂载";
+});
+
+// ── (k) docs 索引覆盖：docs/ 顶层每个 .md 都必须登记在 docs/README.md ────────────
+// 为什么：2026-12-03 写《仓库与文档规范》时发现 18 个顶层文档里有 2 个（审查报告、桌面版移植设计）
+// 根本没进索引 —— 等于"加了文档没人找得到"。这条守住"一类文档一个去处"的最低要求。
+check("docs/ 顶层 .md 全部登记在 docs/README.md 索引", () => {
+	const dir = join(ROOT, "docs");
+	const all = readdirSync(dir).filter((name) => name.endsWith(".md") && name !== "README.md");
+	const index = readText("docs/README.md", "docs/README.md");
+	const missing = all.filter((name) => !index.includes(name));
+	if (missing.length > 0) throw new Error(`未登记到 docs/README.md：${missing.join("、")}（新增文档必须在索引表里加一行）`);
+	return `${all.length} 个顶层文档均已登记`;
 });
 
 // ── 汇总输出 ────────────────────────────────────────────────────────────────

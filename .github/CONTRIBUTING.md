@@ -10,6 +10,17 @@
 3. **不在 PR 里提交构建产物**：`lib/client.js` 已 `gitignore`，由 `prepack` / `npm test` 自动构建。
 4. **不在 issue / PR / 日志里出现凭据**：API Key、`.npmrc` token、`_authToken`、DPAPI 文件内容。doctor 输出会自动脱敏，但仍请自查。
 
+## 0bis. 文档与仓库门面（维护者向，2026-12-03 起）
+
+> 完整版（含季度体检、发布后清单、现状基线）在工作区 `dev-docs/仓库与文档规范.md`；这里只列贡献者必须知道的。
+
+- **README 是入口页，不是手册**：硬上限 180 行（`test-docs` 守门），新增内容进 `docs/`；不许把版本历史写进 README（那是 `CHANGELOG.md` + `docs/releases/`）。
+- **一类文档一个去处**：用户手册 `docs/*.md`、发布说明 `docs/releases/<ver>.md`、实测基线 `docs/bench/`、历史快照 `docs/review|archive/`；**新增 `docs/` 顶层文档必须登记进 `docs/README.md` 索引**（已由 `test-docs` 守门）。
+- **生成物不手改**：`CHANGELOG.md`（`tools/dev/gen-changelog.mjs`）、`status.json`（`tools/dev/sync-status.mjs --write`）。
+- **发布只走 CI/OIDC**：tag 即发布；失败用 `gh run rerun --failed`，不重打 tag；发布后 attestation 必须存在（详见 `docs/RELEASING.md` §12）。
+- **依赖只自动收 minor/patch**：大版本（react/jsdom/esbuild/Actions vN）人工按季度开专项 PR，已 `ignore: semver-major`。
+- **分支保护**：`master` 有 ruleset（禁强推/禁删除 + 必需 `windows node 22/24` 门禁检查），维护者 bypass；实验性 ubuntu 腿不是必需项。
+
 ## 1. 开工前先读
 
 | 你要做什么 | 先读 |
@@ -18,6 +29,7 @@
 | 动桌面相关 | `docs/桌面版移植-1.1.0设计.md` + `lib/capabilities.mjs`（**能力门控是唯一开关事实来源，不许散落 `if (isDesktop)`**） |
 | 发版 / 改版本号 | `docs/RELEASING.md`（§10 核对表、§11 多通道） |
 | 改 Issue / PR 流程 | 本文件 + `.github/ISSUE_TEMPLATE/` |
+| 改 README / docs / 发布说明 | 本文件 §0bis + 工作区 `dev-docs/仓库与文档规范.md`（仓库门面与 docs 结构） |
 
 ## 2. 分支与命名
 
