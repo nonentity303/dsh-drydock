@@ -18,7 +18,7 @@
 | [补丁清点与升级.md](补丁清点与升级.md) | **T3 补丁清点**：归属行（drydock / 旧标记 / 第三方 / 未识别）、锚点命中计数、升级后「补丁失效清单」与重放建议；`.rescue-bak-*` 历史备份；为什么**只提示不自动写**；`dsh-drydock-upgrade` 的用法与退出码 |
 | [../schema/README.md](../schema/README.md) | **T4 证据 schema**：`evidence-v1` / `matrix-v1` / `badge-v1` 三份 JSON Schema 的字段、30 天过期策略、生成与校验命令（`tools/dev/gen-schema.mjs`）、「不永久背书」口径 |
 | [../evidence/README.md](../evidence/README.md) | **T4 证据样例**：真实本地 tgz 的浅档实测（pass）+ 故意失败样例（fail）、复现命令、30 天过期与泄露纪律（证据只含包与版本信息） |
-| [自更新.md](自更新.md) | **drydock 升级自己**：权威源 + SRI 校验 + 暂存 + 「现在/稍后」+ detached worker（停引擎→装→健康检查→重启→失败回滚）、门禁表与状态机、哪部分还没接（客户端弹窗） |
+| [自更新.md](自更新.md) | **drydock 升级自己**：权威源 + SRI 校验 + 暂存 + 「现在/稍后」+ detached worker（停引擎→装→健康检查→重启→失败回滚）、门禁表与状态机、**1.1.5 客户端弹窗（预演通过才给安装按钮）**、还没接的部分（3081 兜底页提示条） |
 | [archive/README-v0.9.1-full.md](archive/README-v0.9.1-full.md) | **v0.9.1 时代的归档全文**（能力对比 / 兼容矩阵 / 权限与数据范围 / 故障排查 / 救砖速查），**不是当前手册**，仅作历史参考；当前中文入口见仓库根 [README.md](../README.md) |
 | [发布清单-rc2.md](发布清单-rc2.md) | **1.0.0 发布检查清单**（发 npm 前必跑项、dist-tag、回滚方案、发布后验证 URL、当日实测快照、一致性扫描结果；以 1.0.0-rc.2 名义起草，正式发行为 1.0.0）；口径仍以 RELEASING.md 为准 |
 | [releases/](releases/) | 每个版本的发布说明（当前版本以 `docs/releases/` 中最新文件为准；历史 `RELEASE_NOTES_*.md` 原样归档；`0.9.0-verify.md` 是干净环境装机验收报告）。预发布版由 `gen-changelog.mjs` 一并收录，段头带「（预发布）」标注 |

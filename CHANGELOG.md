@@ -25,11 +25,13 @@
 - 客户端「官方内置」页优先走宿主缓存，**拿不到就回落到引擎 official remote**（旧宿主行为不变）；新增「宿主缓存 · 更新于 HH:MM:SS」提示与手动「刷新」按钮；刷新失败时显示上次成功的数据 + 原因。
 - 实测：缓存命中读 **0.16ms（中位）/ 0.44ms（P95）**（`lib/official-cache.mjs` 微基准，120 条假清单），对比引擎 `listBundles()` 的 **~650ms/次**。UI 侧渲染耗时不变（1.1.4 的 A4 继续生效）。
 - 边界：引擎的宿主服务**不能禁用**（`tool-plugin-manager` 与设置页库存都依赖它）；本版只是让 UI 不再走它的慢读路径。
-- **自更新「测试（隔离预演）」**
-- 新增 `lib/shadow-boot.mjs`：在隔离 `DSH_HOME` + 临时端口（33090 起自动挑空闲；**3080/3081/33080 一律拒绝**）建模板 profile → 装目标版本 → 起引擎 → 等就绪 → 停引擎（进程树）→ 清理；失败保留 `reason` + 脱敏日志尾部。
-- 新增 `drydock-update --test [--spec <名@版本|tgz>] [--timeout 秒] [--keep] [--json]`；管理器「管理器自身」卡片加「测试（隔离预演）」按钮 + 结果区（通过/失败、阶段、耗时、原因、可展开日志）。
-- 目标版本：有「待安装更新」就测待装版本，否则测当前版本；单飞，不挡「现在升级」。
-- 真实冒烟（本机隔离环境，本地 1.1.4 tgz）：**9.3s 通过**（install 1.6s / start 7.2s），端口与隔离目录清理干净。
+- **自更新：隔离预演弹窗（通过才给安装按钮）**
+- 新增 `lib/shadow-boot.mjs`：在隔离 `DSH_HOME`（**系统临时目录**，不落用户 `~/.dsh`）+ 临时端口（33090 起自动挑空闲；**3080/3081/33080 一律拒绝**）建模板 profile → 装目标版本 → 起引擎 → 等就绪 → 停引擎（进程树）→ 清理；失败保留 `reason` + 脱敏日志尾部。
+- 新增 `drydock-update --test [--spec <名@版本|tgz>] [--timeout 秒] [--keep] [--json]`（CLI 与 UI 共用同一实现）。
+- **客户端改为弹窗**（`SelfUpdateDialog`）：「管理器自身」卡片点「预演并更新…」打开弹窗，展示 6 个阶段（准备/安装/启动/就绪/停止/清理）的实时状态、耗时；**预演通过才出现「安装并重启」** （内部走 prepare → decide('now') 既有链路），失败只给原因 + 可展开日志 + 重试，**不出现安装按钮**；桌面形态（`canApply=false`）不给安装按钮并说明原因。旧版「卡片里加一行结果」的呈现已删除。
+- 目标版本：有「待安装更新」就测待装版本，否则测当前版本；单飞，不挡既有升级链路。
+- 真实冒烟（本机隔离环境）：CLI 对本地 1.1.5 tgz **20.2s 通过**（隔离目录 `%TEMP%\dsh-drydock-shadow`，跑完清理）；隔离引擎 UI 实测预演通过 ~12s。失败/通过/桌面三态由 `test-render.mjs` 覆盖。
+- 排障/演示钩子（默认关）：`DSH_DRYDOCK_SELFTEST_SPEC` 覆盖预演目标；`DSH_DRYDOCK_DEMO_PENDING=1` 合成待更新（仅演示用）。
 - **兼容门禁：续期 + 到期预警**
 - `compat/reviewed-hosts.json` 在本版重跑隔离验证后续期（`reviewedAt` / `expiresAt` 按 30 天窗口）。
 - `lib/compat.mjs` 新增 `REVIEW_WARNING_DAYS=14` 与只读体检 `reviewExpiry(rule, now)`（ok/warning/expired/unknown）； `drydock-doctor` 的「兼容门禁」段提前 14 天打印 `⚠ … 将在 N 天后到期`，**不改变门禁判定**（未过期仍放行）。
@@ -43,6 +45,14 @@
 - 新增 `tools/dev/bench-downtime.mjs`：隔离环境「停 → 起 → 就绪」循环，输出每轮 `stopMs/startMs/downMs` 与中位/极值。
 - 本机实测（n=3，Windows 10 / Node 24 / 隔离引擎）：**停机中位 11.7s**、最小 9.5s、最大 11.7s；其中停止本身 98–197ms，预算几乎全在「重新拉起 + 就绪」。n=3 不给百分位，**不作为 SLA 承诺**。
 - 方法与局限见 `docs/bench/停机预算基线-2026-12-03.md`。
+
+### Fixed · 修复
+
+- **Linux 上 `verifyProfile` 必崩**（`lib/preflight.mjs`）：解析全局 npm 根时写了 `join(process.env.LOCALAPPDATA || process.env.APPDATA, "npm", "node_modules")`，Linux 上两个变量都不存在 → `join(undefined, …)` 抛 `ERR_INVALID_ARG_TYPE`，`.filter(Boolean)` 来不及生效，整条 `verifyProfile → resolveBundleExportsPatch` 崩掉（ubuntu CI 腿因此一直红）。改用 `lib/platform.js` 里候选表已被 test-bundle 钉死的 `npmGlobalRootsFor()`（Windows 的 `LOCALAPPDATA` 变体只在该平台追加），并新增 `test/test-preflight-roots.mjs`（真删 `APPDATA`/`LOCALAPPDATA` 复现 Linux 形状，11 断言）。
+- **CI 假门禁**：Node 20 腿第一步 `node build.mjs` 就会被 `engines >=22.12` 拒绝构建，等于"每次都红、红了没人看"。`test.yml` 改为 **Windows 22/24（门禁）+ ubuntu 22/24（实验）**，并在文件头写清删除理由；`workflow-check` 增加对矩阵简写 `node: [22, 24]` 的识别，并新增 `test/test-workflow-check.mjs`（6 用例，含"缺 node 24 / write-all / 空 run 必须红"的负控）。
+- **自启清理在非 Windows 上过早返回**（`bin/open-boot.mjs`）：`removeProfileRunValues` 只看 `process.platform` 就返回 `skipped`，把"假注册表 + 注入依赖"的可证伪测试路径也挡掉了（ubuntu 腿 t31 拿不到 `kept/backup` 而崩）。现在**无注入时保持原行为**（非 Windows 跳过），注入了 `listValues/deleteValue/exportKey` 就继续走纯逻辑路径——生产行为不变，测试可跨平台验证。
+- **预演 0 秒失败（装机实测）**：宿主把 `<DSH_HOME>/.drydock/shadow` 当作隔离目录传给预演模块，那在用户真实 `~/.dsh` 里，被模块守卫正确拒绝（"dshHome 不能是 / 位于用户真实 ~/.dsh"）。改为不传、用 `lib/shadow-boot.mjs` 的默认值（`<系统临时目录>/dsh-drydock-shadow`）；CLI 帮助同步。回归：`test-shadow-boot.mjs` 新增"默认值不在 `~/.dsh` / host 不再拼路径 / 帮助无旧路径"三条。
+- **设置页里嵌了一个"超 mini 管理器"**：官方「设置 → 内置插件」是弹窗里的窄面板，原先我们把带 6 个页签的完整管理器塞进它的 tab，形成多层嵌套。改为 `SettingsEntryPanel`：只给定位说明 + 「在侧边栏打开」（复用 `layout.selectPanel('plugins')`），完整页面只留侧边栏一个入口；jsdom 用例覆盖"跳转/禁用两态 + 不得再渲染整页"。
 
 > 完整发布说明：[`docs/releases/1.1.5.md`](docs/releases/1.1.5.md)
 
