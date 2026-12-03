@@ -62,7 +62,7 @@ jobs:
       - name: 门禁 · 工作流结构自检（tools/dev/workflow-check.mjs）
         run: node tools/dev/workflow-check.mjs
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 11
 
@@ -117,7 +117,7 @@ jobs:
       - name: 实验 · 工作流结构自检（tools/dev/workflow-check.mjs）
         run: node tools/dev/workflow-check.mjs
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 11
 
