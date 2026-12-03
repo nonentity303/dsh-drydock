@@ -12,6 +12,40 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.1.5] - 2026-12-03
+
+> 定位：官方内置页提速 + 自更新预演 + 门禁现代化。 1.1.4 留下的唯一大慢点（「官方内置」页每次切过去 ~0.7s，真机经常破 1s）在本版从数据路径上解决： 清单改由宿主侧缓存提供，UI 不再每次付引擎 `listBundles()` 的 ~650ms。 同时给自更新加了「测试（隔离预演）」按钮：先在隔离 `DSH_HOME` + 临时端口把目标版本完整装一遍、起一遍， 跑完即清理，不碰正在运行的引擎。 门禁侧做了一轮现代化：依赖更新（dependabot 分组）、CI 增加 Node 24 腿、一…
+
+### Changed · 变更
+
+- **官方内置清单：宿主缓存 + 启动预热（A6 落地）**
+- 新增 `lib/official-cache.mjs`：单飞 + stale-while-revalidate（TTL 60s）+ 写操作后精确失效；不写盘、不发网络。
+- 宿主 `ctx.inject(["pluginManager"])` 直接调引擎服务的 `listBundles()` / `listVersionExemptions()`，并用 `officialBundles` / `officialBundlesRefresh` / `officialSetBundleEnabled` / `officialSetVersionExemption` 四条快 RPC 代理给 UI；写成功后宿主缓存立即失效。
+- 启动后 `preheatDelayMs + 2s` 后台预热一次官方清单（`unref`，失败只记日志）——「首次打开」也命中缓存。
+- 客户端「官方内置」页优先走宿主缓存，**拿不到就回落到引擎 official remote**（旧宿主行为不变）；新增「宿主缓存 · 更新于 HH:MM:SS」提示与手动「刷新」按钮；刷新失败时显示上次成功的数据 + 原因。
+- 实测：缓存命中读 **0.16ms（中位）/ 0.44ms（P95）**（`lib/official-cache.mjs` 微基准，120 条假清单），对比引擎 `listBundles()` 的 **~650ms/次**。UI 侧渲染耗时不变（1.1.4 的 A4 继续生效）。
+- 边界：引擎的宿主服务**不能禁用**（`tool-plugin-manager` 与设置页库存都依赖它）；本版只是让 UI 不再走它的慢读路径。
+- **自更新「测试（隔离预演）」**
+- 新增 `lib/shadow-boot.mjs`：在隔离 `DSH_HOME` + 临时端口（33090 起自动挑空闲；**3080/3081/33080 一律拒绝**）建模板 profile → 装目标版本 → 起引擎 → 等就绪 → 停引擎（进程树）→ 清理；失败保留 `reason` + 脱敏日志尾部。
+- 新增 `drydock-update --test [--spec <名@版本|tgz>] [--timeout 秒] [--keep] [--json]`；管理器「管理器自身」卡片加「测试（隔离预演）」按钮 + 结果区（通过/失败、阶段、耗时、原因、可展开日志）。
+- 目标版本：有「待安装更新」就测待装版本，否则测当前版本；单飞，不挡「现在升级」。
+- 真实冒烟（本机隔离环境，本地 1.1.4 tgz）：**9.3s 通过**（install 1.6s / start 7.2s），端口与隔离目录清理干净。
+- **兼容门禁：续期 + 到期预警**
+- `compat/reviewed-hosts.json` 在本版重跑隔离验证后续期（`reviewedAt` / `expiresAt` 按 30 天窗口）。
+- `lib/compat.mjs` 新增 `REVIEW_WARNING_DAYS=14` 与只读体检 `reviewExpiry(rule, now)`（ok/warning/expired/unknown）； `drydock-doctor` 的「兼容门禁」段提前 14 天打印 `⚠ … 将在 N 天后到期`，**不改变门禁判定**（未过期仍放行）。
+- 新增 `tools/dev/renew-reviewed-hosts.mjs`（dry-run 默认，`--write` 才写盘并自动备份旧表；`--write` 必须带 `--notes`）。
+- **GitHub / npm 门禁现代化**
+- `.github/dependabot.yml`：npm（weekly，runtime/dev 分组，只收 minor/patch，大版本留给人工评审）+ github-actions。
+- `test.yml`：Windows 增加 **Node 24** 全量腿（与 engines/release 对齐）；三条腿都跑 `workflow-check`；门禁腿补 `gen-schema --check` / `test-channels` / `test-docs` / `gate-check`。
+- `release.yml`：发布后**强制校验 attestation**（`dist.attestations` 必须存在、`/-/npm/v1/attestations/<pkg>@<ver>` ≥1 条，缺失直接失败并打印 packument 片段）+ dist-tag / integrity 硬断言 + `concurrency` 防重复发布。（此前 1.1.4 因 npm 未配 Trusted Publisher 退回手工 webauth，**无 attestation**——本版把这条缺口变成 CI 硬门禁。）
+- 新增 `tools/dev/gate-check.mjs`（本地一键门禁：compat-scan / channels / gen-schema / check-vendor / test-docs / npm-pack 内容清单， `--json`、`--only`，退出码 0/1/2）与 `tools/dev/workflow-check.mjs`（工作流结构自检，负控已验证会红）。
+- **停机预算基线（只测不承诺）**
+- 新增 `tools/dev/bench-downtime.mjs`：隔离环境「停 → 起 → 就绪」循环，输出每轮 `stopMs/startMs/downMs` 与中位/极值。
+- 本机实测（n=3，Windows 10 / Node 24 / 隔离引擎）：**停机中位 11.7s**、最小 9.5s、最大 11.7s；其中停止本身 98–197ms，预算几乎全在「重新拉起 + 就绪」。n=3 不给百分位，**不作为 SLA 承诺**。
+- 方法与局限见 `docs/bench/停机预算基线-2026-12-03.md`。
+
+> 完整发布说明：[`docs/releases/1.1.5.md`](docs/releases/1.1.5.md)
+
 ## [1.1.4] - 2026-12-02
 
 > 定位：安全修复 + 性能收口版。 修复 Dependabot #1 / GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404：`zod < 4.6.6` 的 `$ZodArray` 在数组 schema 校验失败时为每个元素累积一条 issue，没有上限也不提前终止 —— 攻击者提交一个超大数组即可让校验进程内存暴涨直至 OOM。 本版把 zod 升到 `^4.6.6`（实测 4.6.6），并对所有对外入参数组再加一层业务上界（第二道闸）。 同批落地 3080 插件页性能收口（A1 自更新…

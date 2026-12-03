@@ -14,12 +14,16 @@
  *   dsh-drydock-update --status [--json]       # 看状态（不改任何东西）
  *   dsh-drydock-update --rollback              # 失败后手动回滚到当前记录的版本
  *   dsh-drydock-update --worker                # 内部：worker 本体（由 --now 拉起，不建议手敲）
+ *   dsh-drydock-update --test [--spec <名@版本|tgz>] [--timeout 秒] [--json] [--keep]
+ *                                              # 预演：隔离 DSH_HOME + 临时端口把目标版本装一次、起一次，跑完清理
  *
  * 安全默认：
  *   · 只认 npm 官方 registry 的 **https** tarball + **SRI 摘要**；无摘要 / http / 名字不符 / 降级一律拒；
  *   · 本地 tgz 必须 `--accept-local`（没有权威源可对照，记录 sha512 且标注 source=local-file）；
  *   · 桌面形态**绝不自己装**（profile 由 Electron 独占）——只提示，由人按官方流程操作；
  *   · `--now` 才动引擎；`--no-restart` 可只装不重启（你自己重启）。
+ *   · `--test` 只在隔离 DSH_HOME + 临时端口（默认 33090 起）上预演，禁用 3080/3081/33080，
+ *     **不碰正在运行的引擎、不写真实 ~/.dsh**；跑完立刻停进程、清临时 profile（`--keep` 可保留）。
  *
  * 退出码：0 = 正常；1 = 有错误 / 更新失败；2 = 用法错误。
  */
@@ -47,6 +51,7 @@ import {
 import { runWorker, engineDeps } from "../lib/self-update.mjs";
 import { engineHealth, readPidInfo, startEngine, stopEngine, waitForEngine } from "../lib/enginectl.mjs";
 import { readHostProfile, resolveHostForm } from "../lib/host-profile.mjs";
+import { runShadowBoot, summarizeShadowBoot, SHADOW_PHASE_LABELS } from "../lib/shadow-boot.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const PKG_NAME = "dsh-drydock";
@@ -62,6 +67,14 @@ const HELP = `用法: dsh-drydock-update [选项]
   --status [--json]       查看状态（只读）
   --rollback              按状态里记录的 currentVersion 手动回滚
   --worker                内部 worker 本体（由 --now 拉起）
+
+  --test                  自更新预演：在隔离 DSH_HOME + 临时端口把目标版本装一次、起一次，跑完立即清理
+                          （不碰 3080/3081、不碰正在运行的引擎、不写真实 ~/.dsh；不用 --home/--profile）
+  --spec <名@版本|tgz>    预演目标（默认 dsh-drydock@<当前读到的版本>；也可给本地 .tgz 绝对路径）
+  --timeout <秒>          预演整体预算（默认 180；到点即判失败并清理）
+  --keep                  预演结束后保留隔离目录（排障用，默认清理）
+                          隔离目录默认 E:\\harness\\.dsh-test-engine-shadow（其它平台 ~/.dsh-test-engine-shadow）
+                          临时端口从 33090 起自动挑空闲；3080/3081/33080 一律拒绝
 
 路径与形态：
   --home <dir>            DSH_HOME（默认 $DSH_HOME > ~/.dsh）
@@ -95,6 +108,10 @@ function parseArgs(argv) {
 		status: has("--status"),
 		rollback: has("--rollback"),
 		worker: has("--worker"),
+		test: has("--test"),
+		spec: opt("--spec", null),
+		timeout: opt("--timeout", null),
+		keep: has("--keep"),
 		json: has("--json"),
 		noRestart: has("--no-restart"),
 		force: has("--force"),
@@ -106,8 +123,8 @@ function parseArgs(argv) {
 		unknown: argv.filter((a, i) => a.startsWith("-") && !HELP_FLAGS.has(a) && !(i > 0 && HELP_FLAGS_WITH_VALUE.has(argv[i - 1])))
 	};
 }
-const HELP_FLAGS = new Set(["--help", "-h", "--check", "--fetch", "--prompt", "--now", "--later", "--status", "--rollback", "--worker", "--json", "--no-restart", "--force", "--accept-local", "--home", "--profile", "--form", "--dsh", "--registry"]);
-const HELP_FLAGS_WITH_VALUE = new Set(["--accept-local", "--home", "--profile", "--form", "--dsh", "--registry"]);
+const HELP_FLAGS = new Set(["--help", "-h", "--check", "--fetch", "--prompt", "--now", "--later", "--status", "--rollback", "--worker", "--test", "--spec", "--timeout", "--keep", "--json", "--no-restart", "--force", "--accept-local", "--home", "--profile", "--form", "--dsh", "--registry"]);
+const HELP_FLAGS_WITH_VALUE = new Set(["--accept-local", "--home", "--profile", "--form", "--dsh", "--registry", "--spec", "--timeout"]);
 
 /** 目标 profile 目录：名字 → `<DSH_HOME>/profiles/<名字>`；给绝对路径则原样用。 */
 function resolveProfileDir({ dshHome, profile }) {
@@ -153,6 +170,51 @@ function out(json, payload, text) {
 	else console.log(text);
 }
 
+/** 预演默认预算（秒）。 */
+const DEFAULT_TEST_TIMEOUT_SEC = 180;
+
+/** `--timeout <秒>`：只认 1..3600 的纯数字；非法返回 null（调用方报用法错误）。 */
+function parseTimeoutSeconds(raw) {
+	if (typeof raw !== "string") return null;
+	const text = raw.trim();
+	if (!/^\d+$/.test(text)) return null;
+	const value = Number(text);
+	return value >= 1 && value <= 3600 ? value : null;
+}
+
+/**
+ * 自更新预演（`--test`）：隔离 DSH_HOME + 临时端口里「装一次 → 起一次 → 验一次 → 清掉」。
+ * 人读输出形如：
+ *   预演：通过（12.3s，端口 33091，隔离目录已清理）
+ *   预演：失败（阶段=启动，原因=…）
+ */
+async function runShadowTest(args) {
+	const timeoutSec = parseTimeoutSeconds(args.timeout);
+	if (args.timeout !== null && timeoutSec === null) {
+		console.error(`--timeout 需要 1..3600 的正整数秒：${args.timeout}`);
+		return 2;
+	}
+	const shadow = await runShadowBoot({
+		spec: typeof args.spec === "string" ? args.spec : undefined,
+		timeoutMs: (timeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC) * 1000,
+		keep: args.keep === true
+	});
+	if (args.json) {
+		console.log(JSON.stringify(shadow, null, 2));
+		return shadow.ok ? 0 : 1;
+	}
+	for (const step of shadow.steps) {
+		const label = SHADOW_PHASE_LABELS[step.phase] ?? step.phase;
+		console.log(`  ${step.ok ? "✓" : "✘"} ${label}（${(step.ms / 1000).toFixed(1)}s）${step.detail ? `：${step.detail}` : ""}`);
+	}
+	const summary = summarizeShadowBoot(shadow);
+	console.log(summary.text);
+	if (summary.note) console.log(`注意：${summary.note}`);
+	if (!shadow.ok && shadow.logTail) console.log(`引擎日志尾部（已脱敏）：\n${shadow.logTail}`);
+	if (shadow.logFile) console.log(`预演日志：${shadow.logFile}`);
+	return shadow.ok ? 0 : 1;
+}
+
 async function main(argv = process.argv.slice(2)) {
 	const args = parseArgs(argv);
 	if (args.help) {
@@ -167,6 +229,9 @@ async function main(argv = process.argv.slice(2)) {
 		console.error(`拒绝非 https 权威源：${args.registry}`);
 		return 2;
 	}
+
+	// ── --test（预演；隔离环境，不碰正在运行的引擎）────────
+	if (args.test) return await runShadowTest(args);
 
 	const dshHome = typeof args.home === "string" && args.home !== "" ? resolve(args.home) : resolveDshHome();
 	const profileDir = resolveProfileDir({ dshHome, profile: args.profile });

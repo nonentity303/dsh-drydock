@@ -25,6 +25,12 @@ name: Release to npm
 #     Workflow filename     : release.yml        ← 必须与 .github/workflows/release.yml 同名
 #     Environment           : （留空）
 #   三者必须逐字匹配，否则 npm 会以 404/401 拒绝 OIDC 交换。
+#
+# 发布后硬核对（2026-12-03 起）：packument / dist-tag / integrity / 双渠道同字节 / **provenance attestation**。
+#   背景（2026-12-02 事故）：那时 npm 网站没配 Trusted Publisher，CI OIDC 发布返回 404，只能退回本机
+#   Windows Hello 手工 `publish:webauth`（**无 attestation**），包发出去了却没有 provenance。
+#   现在：OIDC 配置是前置，且发布后**校验 attestation 真实存在**（`npm view … --json` 的
+#   `dist.attestations` + registry 的 attestations 端点）—— 拿不到就 red，不让"手工发布顶替 CI"悄悄混过去。
 
 on:
   push:
@@ -35,6 +41,13 @@ on:
 permissions:
   contents: read
   id-token: write # OIDC 换取一次性发布凭据（Trusted Publishing 的核心）
+
+# 防重复发布：同一 ref 重复触发（重跑 / 双击 workflow_dispatch / 推送又补 tag）时排队而不是并行。
+# 两个 `npm publish` 撞在一起会一个成功一个 E409，且发布后核对会互相污染。
+# `cancel-in-progress: false`：已经开始的发布**不能中断**（会留下半发布状态）；排队等它跑完即可。
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -120,11 +133,19 @@ jobs:
       #   · packument 立刻可见，但 tarball 在 CDN 上可能滞后数分钟 → 旧版 10×15s 轮询会误报失败
       #   · 现在分两段判定：packument（发布是否成功）+ tarball 可达（传播）；只有 packument 缺失才算失败
       #   · 并补上双渠道同字节核对（本地 npm pack vs registry 下载件）—— D1 纪律自动化
-      - name: 发布后核对 registry（packument + tarball + 双渠道同字节）
+      #
+      # 2026-12-03 补齐三条硬断言（原来只打印、不判）：
+      #   · dist-tag：`npm view <pkg> dist-tags --json` 里预期 tag 必须**正好**指向本次版本
+      #     （红线：预发布绝不能顶掉 latest；发错通道也从这里暴露）
+      #   · integrity：本地 `npm pack` 算出的 `sha512-<base64>` 必须等于 packument 的 `dist.integrity`
+      #     （比"只比 sha256 文件"更直接：registry 的完整性元数据与实际产物对不上时立刻红）
+      #   · provenance/attestation：另起一步核对（见下一步），缺了直接 throw
+      - name: 发布后核对 registry（packument + dist-tag + integrity + tarball + 双渠道同字节）
         shell: pwsh
         run: |
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $name = $pkg.name; $want = $pkg.version
+          $expectedTag = "${{ steps.disttag.outputs.dist_tag }}"
           $seen = $false
           for ($i = 1; $i -le 30; $i++) {
             $got = (npm view "$name@$want" version 2>$null | Out-String).Trim()
@@ -133,7 +154,45 @@ jobs:
             Start-Sleep -Seconds 20
           }
           if (-not $seen) { throw "发布失败：registry packument 在约 10 分钟内始终没有 $name@$want" }
-          Write-Host "✅ packument 已确认：$name@$want（dist-tag: ${{ steps.disttag.outputs.dist_tag }}）"
+          Write-Host "✅ packument 已确认：$name@$want（预期 dist-tag: $expectedTag）"
+
+          # ── dist-tag 硬断言：预期标签必须正好指向本次版本 ──
+          $tagsRaw = (npm view $name dist-tags --json 2>$null | Out-String)
+          if ([string]::IsNullOrWhiteSpace($tagsRaw)) { throw "拿不到 dist-tags：npm view $name dist-tags --json 输出为空" }
+          $tags = $tagsRaw | ConvertFrom-Json
+          $tagProp = $tags.PSObject.Properties[$expectedTag]
+          if ($null -eq $tagProp) {
+            Write-Host "当前 dist-tags JSON：`n$tagsRaw"
+            throw "dist-tags 里没有预期标签「$expectedTag」——版本 $want 发到了错误的通道"
+          }
+          if ($tagProp.Value -ne $want) {
+            Write-Host "当前 dist-tags JSON：`n$tagsRaw"
+            throw "dist-tag「$expectedTag」指向 $($tagProp.Value)，不是本次版本 $want（预发布绝不能顶掉 latest）"
+          }
+          Write-Host "✅ dist-tag 正确：$expectedTag -> $want"
+
+          # ── 本地 npm pack：integrity 与"双渠道同字节"共用同一份产物 ──
+          $tmp = Join-Path $env:RUNNER_TEMP "packcheck"
+          New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+          npm pack --pack-destination $tmp | Out-Null
+          $local = (Get-ChildItem $tmp -Filter *.tgz | Select-Object -First 1).FullName
+          $localBytes = [System.IO.File]::ReadAllBytes($local)
+          $sha512 = [System.Security.Cryptography.SHA512]::Create()
+          $localIntegrity = "sha512-" + [Convert]::ToBase64String($sha512.ComputeHash($localBytes))
+
+          # ── integrity 硬断言：registry 元数据 vs 本地产物 ──
+          $infoRaw = (npm view "$name@$want" --json 2>$null | Out-String)
+          if ([string]::IsNullOrWhiteSpace($infoRaw)) { throw "拿不到 $name@$want 的 packument JSON，无法核对 integrity" }
+          $info = $infoRaw | ConvertFrom-Json
+          $wantIntegrity = $info.dist.integrity
+          if ([string]::IsNullOrWhiteSpace($wantIntegrity)) {
+            Write-Host "packument JSON（前 1200 字符）：`n$($infoRaw.Substring(0, [Math]::Min(1200, $infoRaw.Length)))"
+            throw "packument 里没有 dist.integrity，无法核对"
+          }
+          if ($wantIntegrity -ne $localIntegrity) {
+            throw "integrity 不一致：registry=$wantIntegrity / 本地 npm pack=$localIntegrity（D1 红线：两个渠道的字节不同）"
+          }
+          Write-Host "✅ integrity 一致：$localIntegrity"
 
           $url = "https://registry.npmjs.org/$name/-/$name-$want.tgz"
           $ready = $false
@@ -151,10 +210,6 @@ jobs:
           }
           Write-Host "✅ tarball 已就绪：$url"
 
-          $tmp = Join-Path $env:RUNNER_TEMP "packcheck"
-          New-Item -ItemType Directory -Path $tmp -Force | Out-Null
-          npm pack --pack-destination $tmp | Out-Null
-          $local = (Get-ChildItem $tmp -Filter *.tgz | Select-Object -First 1).FullName
           $remote = Join-Path $tmp "registry.tgz"
           Invoke-WebRequest -Uri $url -OutFile $remote -TimeoutSec 180
           $h1 = (Get-FileHash $local -Algorithm SHA256).Hash
@@ -164,3 +219,66 @@ jobs:
           if ($h1 -ne $h2) { throw "双渠道不同字节：本地 pack=$h1 / registry=$h2（D1 红线）" }
           Write-Host "✅ 双渠道同字节（Release 附件请用 registry 下载的同一份）"
           npm view $name dist-tags
+
+      # ── provenance / attestation 硬断言（2026-12-02 事故的教训）──
+      # 为什么现在必须校验：attestation 是 registry 上**唯一**能证明"这个 tarball 由本仓库 release.yml 的
+      # OIDC 构建"的凭证。2026-12-02 那次 npm 网站没配 Trusted Publisher → CI 发布 404 → 退回本机
+      # Windows Hello 手工 `publish:webauth`（无 attestation），发布日志看起来完全正常，但 registry 上
+      # 没有任何 provenance。所以不能只看"发布成功"，必须回读 `dist.attestations`：
+      #   1) `npm view <name>@<ver> --json` 的 `dist.attestations` 必须存在（url + provenance.predicateType）；
+      #   2) 再打一次 registry 的 `/-/npm/v1/attestations/<name>@<ver>` 端点，确认索引不是空气
+      #      （packument 字段可能被缓存，端点才是真记录）。
+      # 任一缺失 → throw。手工应急发布请改用 docs/RELEASING.md §12.5 的显式流程，不要在这里放松。
+      - name: 发布后核对 provenance / attestation（缺了就是 red）
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $name = $pkg.name; $want = $pkg.version
+          $raw = (npm view "$name@$want" --json 2>$null | Out-String)
+          if ([string]::IsNullOrWhiteSpace($raw)) { throw "拿不到 $name@$want 的 packument JSON，无法核对 attestation" }
+          $info = $raw | ConvertFrom-Json
+          $att = $info.dist.attestations
+          if ($null -eq $att) {
+            Write-Host "packument JSON（前 1200 字符，便于定位缺少的字段）："
+            Write-Host $raw.Substring(0, [Math]::Min(1200, $raw.Length))
+            throw "dist.attestations 不存在：$name@$want 没有 provenance —— 本次不是 CI OIDC（npm publish --provenance）发的"
+          }
+          if ([string]::IsNullOrWhiteSpace($att.url)) {
+            throw "dist.attestations 存在但没有 url：$($att | ConvertTo-Json -Compress)"
+          }
+          Write-Host "✅ attestation 存在：$($att.url)"
+          $predicate = $att.provenance.predicateType
+          if ([string]::IsNullOrWhiteSpace($predicate)) {
+            Write-Warning "⚠ dist.attestations.provenance.predicateType 为空（可能是 npm 版本差异）——attestations.url 已存在，继续核对端点"
+          } else {
+            Write-Host "✅ provenance predicateType：$predicate"
+          }
+
+          $endpoint = "https://registry.npmjs.org/-/npm/v1/attestations/$name@$want"
+          $endpointOk = $false
+          $endpointDetail = ""
+          # 12×10s ≈ 2 分钟：attestation 与 packument 是同一次发布写入的，正常情况下立刻可读；
+          # 留重试只是为了不吃 registry 侧短时的 5xx/传播抖动。
+          for ($i = 1; $i -le 12; $i++) {
+            try {
+              $resp = Invoke-WebRequest -Uri $endpoint -TimeoutSec 60 -SkipHttpErrorCheck
+              if ($resp.StatusCode -eq 200) {
+                $body = $resp.Content | ConvertFrom-Json
+                $count = @($body.attestations).Count
+                if ($count -ge 1) {
+                  $endpointOk = $true
+                  $endpointDetail = "$count 条 attestation 记录"
+                  break
+                }
+                $endpointDetail = "端点返回 0 条记录"
+              } else {
+                $endpointDetail = "HTTP $($resp.StatusCode)"
+              }
+            } catch {
+              $endpointDetail = $_.Exception.Message
+            }
+            Write-Host "第 $i 次 attestations 端点未就绪（$endpointDetail），等 10s 重试…"
+            Start-Sleep -Seconds 10
+          }
+          if (-not $endpointOk) { throw "无法从 registry 读回 attestations（$endpoint）：$endpointDetail" }
+          Write-Host "✅ registry attestations 端点确认：$endpointDetail（$endpoint）"

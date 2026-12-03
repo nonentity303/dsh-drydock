@@ -1,7 +1,7 @@
 // namespace import：shell 的 react 是 CJS（module.exports = React，无 default），
 // default 导入会被 esbuild 生成 .default 引用导致运行时崩溃（TabBoundary extends undefined）。
 import * as React from "react";
-const { useEffect, useMemo, useState, useSyncExternalStore } = React;
+const { useEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
 
 /**
  * 插件管理器 —— 浏览器端 v0.2（打包产物 lib/client.js 由客户端模块系统提供）。
@@ -206,7 +206,7 @@ function ShowMoreSentinel({ onReveal }) {
 	return <li ref={sentinelRef} aria-hidden="true" style={{ height: 1, margin: 0, padding: 0, listStyle: "none" }} />;
 }
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketCatalog, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketCatalog, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces }) {
 	const [request, setRequest] = useState(0);
 	const [onlyUpdatableSelf, setOnlyUpdatableSelf] = useState(false);
 	const [query, setQuery] = useState("");
@@ -232,6 +232,12 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const [state, setState] = useState({ status: "loading" });
 	// 1.1.0：管理器自身的更新（权威源 → 校验暂存 → 现在/稍后 → worker 重启）。执行体在 host 侧转发的 CLI 里。
 	const [selfUpdate, setSelfUpdate] = useState({ status: "idle", data: null, busy: null, message: null });
+	// 1.1.5：自更新预演（隔离环境装一遍 + 起一遍）。只作建议，不改变「现在升级」按钮的可用性。
+	const [selfUpdateTestState, setSelfUpdateTestState] = useState(null);
+	const selfUpdateTestMounted = useRef(true);
+	useEffect(() => () => {
+		selfUpdateTestMounted.current = false;
+	}, []);
 
 	// 第三方配置槽位的**已注册键**（响应式：槽位 ledger 变化即重渲染）。
 	// renderSlot 由声明了 plugins.* children 的那条 main 注册（框架契约）提供；
@@ -561,6 +567,32 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		}
 	};
 
+	/**
+	 * 1.1.5：跑一次预演 —— 在隔离 DSH_HOME + 临时端口把目标版本完整装一遍、起一遍，跑完清理。
+	 * 全程不碰正在运行的引擎；结果只作建议（失败原因 + 日志尾部会展示出来）。
+	 */
+	const runSelfUpdateTest = async () => {
+		if (typeof selfUpdateTest !== "function" || typeof selfUpdateTestStatus !== "function") return;
+		if (selfUpdateTestState?.state === "running") return;
+		setSelfUpdateTestState({ state: "running", ok: null, phase: "prepare", ms: null, port: null, spec: null, reason: null, logTail: null, steps: [] });
+		try {
+			let current = await selfUpdateTest();
+			if (selfUpdateTestMounted.current) setSelfUpdateTestState(current);
+			const deadline = Date.now() + 240000;
+			while (current?.state === "running" && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 1500));
+				if (!selfUpdateTestMounted.current) return;
+				current = await selfUpdateTestStatus();
+				if (selfUpdateTestMounted.current) setSelfUpdateTestState(current);
+			}
+			if (current?.state === "running" && selfUpdateTestMounted.current) {
+				setSelfUpdateTestState({ ...current, state: "fail", ok: false, reason: "预演超过 4 分钟仍未返回（已停止等待；宿主侧可能仍在跑，稍后再点一次会显示真实结果）。" });
+			}
+		} catch (error) {
+			if (selfUpdateTestMounted.current) setSelfUpdateTestState({ state: "fail", ok: false, reason: String(error?.message ?? error), phase: null, ms: null, port: null, spec: null, logTail: null, steps: [] });
+		}
+	};
+
 	if (state.status === "loading") {
 		return <p style={{ color: "var(--dsw-alias-label-tertiary)", fontSize: 13 }}>{t("loading")}</p>;
 	}
@@ -635,7 +667,41 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 								{selfUpdate.busy === "prepare" ? t("selfUpdateChecking") : t("selfUpdateCheck")}
 							</button>
 						)}
+						{typeof selfUpdateTest === "function" ? (
+							<button
+								type="button"
+								onClick={() => void runSelfUpdateTest()}
+								disabled={selfUpdate.busy !== null || selfUpdateTestState?.state === "running"}
+								style={{ ...buttonStyle, ...(selfUpdateTestState?.state === "running" ? { opacity: 0.6, cursor: "default" } : null) }}
+								title={t("selfUpdateTestNote")}
+							>
+								{selfUpdateTestState?.state === "running" ? t("selfUpdateTesting") : t("selfUpdateTest")}
+							</button>
+						) : null}
 						{selfUpdate.message !== null ? <span style={{ color: "var(--dsw-alias-label-secondary)" }}>{selfUpdate.message}</span> : null}
+					</div>
+				) : null}
+				{/* 1.1.5：预演结果（通过/失败 + 阶段 + 原因 + 日志尾部）。只作建议，不改变升级按钮的可用性。 */}
+				{selfUpdateTestState !== null && selfUpdateTestState.state !== "running" ? (
+					<div data-self-update-test-result style={{ border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, padding: "8px 10px", background: "var(--dsw-alias-bg-layer-1)", display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+						<div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+							<span style={{ fontWeight: 600, color: selfUpdateTestState.ok === true ? "var(--dsw-alias-state-success-primary, #22c55e)" : "var(--dsw-alias-state-error-primary)" }}>
+								{selfUpdateTestState.ok === true ? t("selfUpdateTestPassed") : t("selfUpdateTestFailed")}
+							</span>
+							{typeof selfUpdateTestState.spec === "string" && selfUpdateTestState.spec !== "" ? <code style={{ fontFamily: "var(--ds-font-family-code)" }}>{selfUpdateTestState.spec}</code> : null}
+							{Number.isFinite(selfUpdateTestState.ms) ? <span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{Math.round(selfUpdateTestState.ms / 1000)}s</span> : null}
+							{typeof selfUpdateTestState.phase === "string" && selfUpdateTestState.phase !== "" ? <span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateTestPhase")}: {selfUpdateTestState.phase}</span> : null}
+						</div>
+						{selfUpdateTestState.ok === true ? null : typeof selfUpdateTestState.reason === "string" && selfUpdateTestState.reason !== "" ? (
+							<span style={{ color: "var(--dsw-alias-state-error-primary)" }}>{selfUpdateTestState.reason}</span>
+						) : null}
+						{typeof selfUpdateTestState.logTail === "string" && selfUpdateTestState.logTail !== "" ? (
+							<details>
+								<summary style={{ cursor: "pointer", color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateTestLog")}</summary>
+								<pre style={{ margin: "4px 0 0", maxHeight: 180, overflow: "auto", fontSize: 11, whiteSpace: "pre-wrap", fontFamily: "var(--ds-font-family-code)" }}>{selfUpdateTestState.logTail}</pre>
+							</details>
+						) : null}
+						<span style={{ color: "var(--dsw-alias-label-tertiary)", fontSize: 11 }}>{t("selfUpdateTestNote")}</span>
 					</div>
 				) : null}
 				{/* 新设计：搜索框与全部操作按钮收进同一行工具栏（搜索弹性占宽，按钮自动换行） */}
@@ -2295,12 +2361,14 @@ function unwrapEngine(result) {
 	return result;
 }
 
-function OfficialPluginsPanel({ officialApi, itemsSource, renderSlot, t }) {
+function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, t }) {
 	const [state, setState] = useState({ status: "loading" });
 	const [busy, setBusy] = useState(null);
 	const [feedback, setFeedback] = useState(null);
 	const [openItem, setOpenItem] = useState(null);
 	const [request, setRequest] = useState(0);
+	/** 1.1.5：数据来源与新鲜度（host=宿主缓存 / official=引擎 remote 直连）。 */
+	const [meta, setMeta] = useState(null);
 
 	// C6：官方插件清单按「plugins.item 槽位版本 + 语言版本」做响应式投影（内置页同样跟随 ledger 与 locale），
 	// 因此运行时切换界面语言、后台新注册的条目都会实时反映，而不是首帧一次性快照。
@@ -2310,30 +2378,80 @@ function OfficialPluginsPanel({ officialApi, itemsSource, renderSlot, t }) {
 		(itemsSource ?? EMPTY_ITEMS_SOURCE).getSnapshot
 	);
 
+	// 1.1.5：官方清单优先走宿主缓存（`officialBundles`，命中 ~0.2ms；引擎直连每次 ~650ms）。
+	// 拿不到（旧宿主 / plugin-manager 被禁用 / RPC 不存在）才回落引擎的 official remote——行为与 1.1.4 一致。
+	// 只取函数引用（不拿整个 props 对象）：页面每次渲染都会新建 props，若把它放进 deps 会触发无限重渲染。
+	const hostList = hostApi !== null && hostApi !== void 0 && typeof hostApi.officialBundles === "function" ? hostApi.officialBundles : null;
+	const hostRefresh = hostApi !== null && hostApi !== void 0 && typeof hostApi.officialBundlesRefresh === "function" ? hostApi.officialBundlesRefresh : null;
+	const hostSetEnabled = hostApi !== null && hostApi !== void 0 && typeof hostApi.officialSetBundleEnabled === "function" ? hostApi.officialSetBundleEnabled : null;
+	const hostRevokeExemption = hostApi !== null && hostApi !== void 0 && typeof hostApi.officialSetVersionExemption === "function" ? hostApi.officialSetVersionExemption : null;
+
 	useEffect(() => {
 		let alive = true;
-		if (!officialApi || typeof officialApi.listBundles !== "function") {
-			setState({ status: "unavailable" });
-			return () => { alive = false; };
-		}
-		setState({ status: "loading" });
-		Promise.all([
-			officialApi.listBundles().then(unwrapEngine),
-			typeof officialApi.listVersionExemptions === "function"
-				? officialApi.listVersionExemptions().then(unwrapEngine).catch(() => ({ exemptions: {} }))
-				: Promise.resolve({ exemptions: {} })
-		]).then(([bundles, exemptions]) => {
+		const settle = (next, info) => {
 			if (!alive) return;
-			setState({
-				status: "ready",
-				bundles: Array.isArray(bundles) ? bundles : [],
-				exemptions: exemptions && exemptions.exemptions ? exemptions.exemptions : {}
+			setState(next);
+			setMeta(info ?? null);
+		};
+		const loadDirect = () => {
+			if (!officialApi || typeof officialApi.listBundles !== "function") {
+				settle({ status: "unavailable" });
+				return Promise.resolve();
+			}
+			return Promise.all([
+				officialApi.listBundles().then(unwrapEngine),
+				typeof officialApi.listVersionExemptions === "function"
+					? officialApi.listVersionExemptions().then(unwrapEngine).catch(() => ({ exemptions: {} }))
+					: Promise.resolve({ exemptions: {} })
+			]).then(([bundles, exemptions]) => {
+				settle(
+					{
+						status: "ready",
+						bundles: Array.isArray(bundles) ? bundles : [],
+						exemptions: exemptions && exemptions.exemptions ? exemptions.exemptions : {}
+					},
+					{ from: "official" }
+				);
+			}, (error) => {
+				settle({ status: "error", message: error instanceof Error ? error.message : String(error) });
 			});
-		}, (error) => {
-			if (alive) setState({ status: "error", message: error instanceof Error ? error.message : String(error) });
-		});
-		return () => { alive = false; };
-	}, [officialApi, request]);
+		};
+		const load = async () => {
+			if (hostList !== null) {
+				try {
+					const result = await hostList();
+					if (!alive) return;
+					if (result !== null && result !== void 0 && result.available === true) {
+						settle(
+							{
+								status: "ready",
+								bundles: Array.isArray(result.bundles) ? result.bundles : [],
+								exemptions: result.exemptions && typeof result.exemptions === "object" ? result.exemptions : {}
+							},
+							{
+								from: "host",
+								cachedAt: result.cachedAt ?? null,
+								stale: result.stale === true,
+								degraded: result.degraded === true,
+								reason: result.reason ?? null,
+								calls: result.calls ?? 0,
+								ms: result.ms ?? 0
+							}
+						);
+						return;
+					}
+					// available=false：这台宿主没有官方服务 → 交回直连路径给出原有提示
+				} catch {
+					/* RPC 失败也回落直连，不在 UI 上双重报错 */
+				}
+			}
+			await loadDirect();
+		};
+		load();
+		return () => {
+			alive = false;
+		};
+	}, [officialApi, hostList, request]);
 
 	const optional = state.status === "ready"
 		? state.bundles.filter((bundle) => bundle.optional === true || OFFICIAL_OPTIONAL_LABEL[bundle.name] !== undefined)
@@ -2344,8 +2462,17 @@ function OfficialPluginsPanel({ officialApi, itemsSource, renderSlot, t }) {
 		setBusy(bundle.name);
 		setFeedback(null);
 		try {
-			// 官方可选包由引擎安装自带，启用 = 把它接入当前 profile（内置页走的是同一条 remote）
-			await officialApi.setBundleEnabled(bundle.name, enabled).then(unwrapEngine);
+			// 官方可选包由引擎安装自带，启用 = 把它接入当前 profile。
+			// 1.1.5：优先走宿主代理（宿主写完后会让它自己的清单缓存失效，避免"改了还显示旧状态"）；
+			// 拿不到代理时回落到引擎 remote（与 1.1.4 同一条路径）。
+			if (hostSetEnabled !== null) {
+				const result = await hostSetEnabled(bundle.name, enabled);
+				if (result === null || result === void 0 || result.ok !== true) {
+					throw new Error((result && result.message) || "切换失败");
+				}
+			} else {
+				await officialApi.setBundleEnabled(bundle.name, enabled).then(unwrapEngine);
+			}
 			setFeedback({ severity: "status", message: `${bundle.name}：已${enabled ? "启用" : "停用"}（刷新页面后生效）。` });
 			setRequest((value) => value + 1);
 		} catch (error) {
@@ -2359,7 +2486,14 @@ function OfficialPluginsPanel({ officialApi, itemsSource, renderSlot, t }) {
 		if (busy !== null) return;
 		setBusy(packageVersion);
 		try {
-			await officialApi.setVersionExemption(packageVersion, runtimeVersion, false, true).then(unwrapEngine);
+			if (hostRevokeExemption !== null) {
+				const result = await hostRevokeExemption(packageVersion, runtimeVersion);
+				if (result === null || result === void 0 || result.ok !== true) {
+					throw new Error((result && result.message) || "撤销失败");
+				}
+			} else {
+				await officialApi.setVersionExemption(packageVersion, runtimeVersion, false, true).then(unwrapEngine);
+			}
 			setFeedback({ severity: "status", message: `${packageVersion}：已撤销 ${runtimeVersion} 的豁免。` });
 			setRequest((value) => value + 1);
 		} catch (error) {
@@ -2367,6 +2501,51 @@ function OfficialPluginsPanel({ officialApi, itemsSource, renderSlot, t }) {
 		} finally {
 			setBusy(null);
 		}
+	};
+
+	/** 1.1.5：手动刷新——宿主有强制刷新就绕过 TTL，否则重挂载直连路径。 */
+	const refreshNow = async () => {
+		if (busy !== null) return;
+		if (hostRefresh === null) {
+			setRequest((value) => value + 1);
+			return;
+		}
+		setBusy("__refresh__");
+		setFeedback(null);
+		try {
+			const result = await hostRefresh();
+			if (result === null || result === void 0 || result.available !== true) {
+				throw new Error((result && result.reason) || "官方清单不可用");
+			}
+			setState({
+				status: "ready",
+				bundles: Array.isArray(result.bundles) ? result.bundles : [],
+				exemptions: result.exemptions && typeof result.exemptions === "object" ? result.exemptions : {}
+			});
+			setMeta({
+				from: "host",
+				cachedAt: result.cachedAt ?? null,
+				stale: result.stale === true,
+				degraded: result.degraded === true,
+				reason: result.reason ?? null,
+				calls: result.calls ?? 0,
+				ms: result.ms ?? 0
+			});
+		} catch (error) {
+			setFeedback({ severity: "error", message: `刷新失败：${error instanceof Error ? error.message : String(error)}` });
+		} finally {
+			setBusy(null);
+		}
+	};
+
+	/** ISO → 本地 HH:MM:SS（缓存时间提示用；解析失败返回空串，绝不显示 Invalid Date）。 */
+	const formatClock = (iso) => {
+		if (typeof iso !== "string" || iso === "") return "";
+		const stamp = Date.parse(iso);
+		if (!Number.isFinite(stamp)) return "";
+		const date = new Date(stamp);
+		const pad = (n) => String(n).padStart(2, "0");
+		return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 	};
 
 	const cardStyle = { display: "flex", alignItems: "center", gap: 12, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", borderRadius: 10, padding: "12px 14px" };
@@ -2392,6 +2571,27 @@ function OfficialPluginsPanel({ officialApi, itemsSource, renderSlot, t }) {
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
 			<p style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("officialIntro")}</p>
+			{/* 1.1.5：数据来源与新鲜度（宿主缓存 = 不再每次付 ~650ms；可手动强制刷新） */}
+			<div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", minHeight: 20 }}>
+				{meta?.from === "host" ? (
+					<span>
+						{t("officialCacheHint")}
+						{formatClock(meta.cachedAt) === "" ? "" : ` · ${formatClock(meta.cachedAt)}`}
+						{meta.stale === true ? ` · ${t("officialStaleHint")}` : ""}
+					</span>
+				) : null}
+				<button
+					type="button"
+					disabled={busy !== null}
+					onClick={() => void refreshNow()}
+					style={{ ...buttonStyle, marginLeft: "auto", ...(busy !== null ? { opacity: 0.6, cursor: "default" } : null) }}
+				>
+					{busy === "__refresh__" ? t("officialRefreshing") : t("officialRefresh")}
+				</button>
+			</div>
+			{meta?.degraded === true && typeof meta.reason === "string" && meta.reason !== "" ? (
+				<p role="status" style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-state-error-primary)" }}>{t("officialDegraded")}{meta.reason}</p>
+			) : null}
 			{feedback ? (
 				<p role={feedback.severity === "error" ? "alert" : "status"} style={{ margin: 0, fontSize: 12, color: feedback.severity === "error" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-tertiary)" }}>{feedback.message}</p>
 			) : null}
@@ -2614,7 +2814,7 @@ function PluginManagerProPage(props) {
 
 			{tab === "official" ? (
 				<TabBoundary>
-					<OfficialPluginsPanel officialApi={props.officialApi} itemsSource={props.officialItemsSource} renderSlot={props.renderSlot} t={t} />
+					<OfficialPluginsPanel officialApi={props.officialApi} hostApi={props} itemsSource={props.officialItemsSource} renderSlot={props.renderSlot} t={t} />
 				</TabBoundary>
 			) : null}
 
@@ -2685,6 +2885,11 @@ const zh = {
 	officialIntro: "引擎自带、默认未启用的能力包；启用后即可使用，部分插件还自带配置页。",
 	officialEmpty: "没有发现官方可选插件。",
 	officialUnavailable: "引擎未提供官方插件清单接口（pluginManager remote 不可用）。",
+	officialRefresh: "刷新",
+	officialRefreshing: "刷新中…",
+	officialCacheHint: "官方清单来自宿主缓存，不再每次重查引擎",
+	officialStaleHint: "旧数据，后台刷新中",
+	officialDegraded: "刷新失败，当前显示上次成功的数据：",
 	officialInstall: "启用",
 	officialInstalling: "启用中…",
 	officialDisable: "停用",
@@ -2761,6 +2966,14 @@ const zh = {
 	selfUpdateLater: "稍后",
 	selfUpdateRunning: "正在升级：引擎会短暂重启，完成后刷新本页",
 	selfUpdateDesktopOnly: "桌面形态不自动安装（profile 由官方应用独占）：请按提示用桌面版自带 CLI 安装",
+	// 1.1.5：自更新预演（隔离环境装一遍 + 起一遍）
+	selfUpdateTest: "测试（隔离预演）",
+	selfUpdateTesting: "预演中…",
+	selfUpdateTestPassed: "预演通过",
+	selfUpdateTestFailed: "预演失败",
+	selfUpdateTestPhase: "阶段",
+	selfUpdateTestLog: "查看预演日志",
+	selfUpdateTestNote: "在隔离目录与临时端口把目标版本完整装一遍、起一遍，跑完即清理；全程不碰当前引擎。通过只代表「能装上、能起来」，不代表升级一定无缝。",
 	// A4：渐进渲染的「显示更多」按钮（{n} = 该分区剩余未渲染的行数）
 	showMoreRows: "显示更多（剩余 {n}）",
 	expandAll: "全部展开",
@@ -2944,6 +3157,11 @@ const en = {
 	officialIntro: "Capability bundles shipped with the engine but off by default. Some register their own configuration page.",
 	officialEmpty: "No official optional plugins found.",
 	officialUnavailable: "The engine's official plugin inventory is unavailable (pluginManager remote missing).",
+	officialRefresh: "Refresh",
+	officialRefreshing: "Refreshing…",
+	officialCacheHint: "Official list served from the host cache (no engine round-trip per open)",
+	officialStaleHint: "stale copy, refreshing in background",
+	officialDegraded: "Refresh failed; showing the last successful data: ",
 	officialInstall: "Enable",
 	officialInstalling: "Enabling…",
 	officialDisable: "Disable",
@@ -3020,6 +3238,14 @@ const en = {
 	selfUpdateLater: "Later",
 	selfUpdateRunning: "Updating: the engine will restart briefly — reload this page afterwards",
 	selfUpdateDesktopOnly: "Not auto-installed on desktop (the app owns the profile): install with the bundled CLI as prompted",
+	// 1.1.5: self-update dry run (install + boot once in an isolated profile)
+	selfUpdateTest: "Test (isolated boot)",
+	selfUpdateTesting: "Testing…",
+	selfUpdateTestPassed: "Dry run passed",
+	selfUpdateTestFailed: "Dry run failed",
+	selfUpdateTestPhase: "phase",
+	selfUpdateTestLog: "Show dry-run log",
+	selfUpdateTestNote: "Installs the target version into an isolated home and boots it on a temporary port, then cleans up. The running engine is never touched. Passing means “it installs and boots”, not “the upgrade is seamlessly safe”.",
 	// A4: progressive rendering "show more" button ({n} = remaining rows in this section)
 	showMoreRows: "Show more ({n} remaining)",
 	expandAll: "Expand all",
@@ -3248,7 +3474,15 @@ async function apply(ctx) {
 			selfUpdateStatus: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateStatus(), "读取自更新状态", 45000)),
 			// 检查 = 查权威源 + 下载 + 摘要校验 + 暂存：放宽到 5 分钟
 			selfUpdatePrepare: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdatePrepare(), "检查管理器更新", 300000)),
-			selfUpdateDecide: async (decision) => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateDecide(decision), "执行更新决策", 120000))
+			selfUpdateDecide: async (decision) => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateDecide(decision), "执行更新决策", 120000)),
+			// 1.1.5：官方内置清单走宿主缓存（引擎 listBundles ~650ms/次且无缓存；宿主命中约 0.2ms）
+			officialBundles: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.officialBundles(), "读取官方插件清单", 20000)),
+			officialBundlesRefresh: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.officialBundlesRefresh(), "刷新官方插件清单", 60000)),
+			officialSetBundleEnabled: async (name, enabled) => unwrap(await withTimeout(scope.remote.pluginManagerPro.officialSetBundleEnabled(name, enabled), "切换官方可选插件", 120000)),
+			officialSetVersionExemption: async (packageVersion, runtimeVersion) => unwrap(await withTimeout(scope.remote.pluginManagerPro.officialSetVersionExemption(packageVersion, runtimeVersion), "撤销版本豁免", 120000)),
+			// 1.1.5：自更新预演（启动很快，真正的结果靠轮询 selfUpdateTestStatus）
+			selfUpdateTest: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateTest(), "启动预演", 30000)),
+			selfUpdateTestStatus: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateTestStatus(), "读取预演状态", 20000))
 		};
 		// C3：旧的 `settings.plugin.item`（旧设置页插件配置卡片）在 0.1.7 已无声明者 —— 整段读取与渲染均已删除，
 		// 第三方配置改由下面两个 0.1.7 现役槽位承担（键规则见 configSurfacesFor）。

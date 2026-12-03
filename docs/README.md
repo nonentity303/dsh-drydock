@@ -10,7 +10,7 @@
 | [FAQ.md](FAQ.md) | **常见问题与排错**：安装升级、使用界面、引擎起不来、更新下载、安全疑问 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | **架构**：三进程（引擎 3080 / open-boot 3081 / 救援守护 3082）、守护锁 `port+1000`、插件页分区与槽位契约、开关持久化与侧车、健康判定口径、卸载事务数据流、文件地图 |
 | [LAUNCHER.md](LAUNCHER.md) | **命令行口径**：三个 bin 的全部命令与退出码、`--uninstall` 卸载闭环、开机自启、`health.log` 留痕与轮转、端口表与冲突行为、写接口防护、故障排查，附「文档条目 → 代码位置」核对表 |
-| [RELEASING.md](RELEASING.md) | **发布流程**：版本号、构建、打包、`vendor` 刷新与断言、lockfile/包管理器约定、publish 与 2FA/OIDC、24 小时冷静期、引擎升级彩排、发布核对表、**§11 多通道发布**（dist-tag 由 `release/channels.json` 派生） |
+| [RELEASING.md](RELEASING.md) | **发布流程**：版本号、构建、打包、`vendor` 刷新与断言、lockfile/包管理器约定、publish 与 2FA/OIDC、24 小时冷静期、引擎升级彩排、发布核对表、**§11 多通道发布**（dist-tag 由 `release/channels.json` 派生）、**§12 门禁现代化**（Trusted Publisher 逐字配置 / attestation 校验 / `gate-check` / dependabot 分组） |
 | [版本与轨道.md](版本与轨道.md) | **多端发布口径**：三条通道（web / desktop / community）、版本号怎么升（宿主动了只动后缀）、各通道安装命令、semver 排序坑（`-desktop.N < -rc.N`）、为什么不用 GitHub Packages 当主发行面 |
 | [环境自适应与剥离.md](环境自适应与剥离.md) | **首启环境探测 + 自动剥离**：三层结构（探测落盘 / 能力表 / 模块登记与惰性装载）、剥离清单与行数、三条硬边界（文件级剥离 / 不 import / 不写别人的东西）、新增环境专属模块的做法 |
 | [宿主描述与桌面消歧.md](宿主描述与桌面消歧.md) | **T1 宿主描述**：`lib/host-descriptor.mjs` 的字段与判定优先级；**DeepSeek 官方 Electron 桌面版**与 **anywhere-labs「DSH Desktop」社区客户端**同名消歧；社区客户端只读识别（不接管、不写其 profile）；与首启画像/能力表的分工 |
@@ -22,6 +22,7 @@
 | [archive/README-v0.9.1-full.md](archive/README-v0.9.1-full.md) | **v0.9.1 时代的归档全文**（能力对比 / 兼容矩阵 / 权限与数据范围 / 故障排查 / 救砖速查），**不是当前手册**，仅作历史参考；当前中文入口见仓库根 [README.md](../README.md) |
 | [发布清单-rc2.md](发布清单-rc2.md) | **1.0.0 发布检查清单**（发 npm 前必跑项、dist-tag、回滚方案、发布后验证 URL、当日实测快照、一致性扫描结果；以 1.0.0-rc.2 名义起草，正式发行为 1.0.0）；口径仍以 RELEASING.md 为准 |
 | [releases/](releases/) | 每个版本的发布说明（当前版本以 `docs/releases/` 中最新文件为准；历史 `RELEASE_NOTES_*.md` 原样归档；`0.9.0-verify.md` 是干净环境装机验收报告）。预发布版由 `gen-changelog.mjs` 一并收录，段头带「（预发布）」标注 |
+| [bench/停机预算基线-2026-12-03.md](bench/停机预算基线-2026-12-03.md) | **停机预算基线（1.1.5）**：隔离引擎「停 → 起 → 就绪」3 轮实测（中位 11.7s / 9.5–11.7s；停止本身 98–197ms）、方法与局限（n=3 不给百分位、不是 SLA）、复跑命令 |
 | [review/](review/) | 审计与评审期的分析材料（`BUG_ANALYSIS_*.md`、`OPTIMIZATION_PLAN.md`、`PROBLEMS_README.md`、`IMPROVEMENTS_VERIFIED.md`）——历史快照，**不代表当前实现状态** |
 | [images/](images/) | README 与本 doc 集用的实拍图（0.9 界面截图；`README.md` 以绝对 URL 引用；**不进 npm 包**——`files` 白名单不含 `docs/`） |
 
@@ -49,6 +50,12 @@
   node test/test-evidence.mjs      # T4 evidence/matrix/badge schema 与 30 天过期
   node test/test-evidence-cli.mjs  # T4 verify / matrix / badge 三个 CLI
   node test/test-perf.mjs          # 1.1.4 性能收口：进程内状态与 CLI 对拍 + 预热 / 可关
+  node test/test-official-cache.mjs # 1.1.5 官方清单宿主缓存（TTL / 单飞 / 写后失效 / 降级）
+  node test/test-shadow-boot.mjs   # 1.1.5 自更新预演（端口与 ~/.dsh 守卫 / 超时 / 清理）
+  node tools/dev/gate-check.mjs    # 1.1.5 一键门禁（compat-scan / channels / schema / docs / pack 清单）
+  node tools/dev/workflow-check.mjs # 1.1.5 GitHub 工作流结构自检（负控会红）
+  node tools/dev/bench-downtime.mjs --cycles 3 # 1.1.5 停机预算基线（隔离引擎）
+  node tools/dev/renew-reviewed-hosts.mjs      # 1.1.5 复核表续期（dry-run；--write 需 --notes）
   node tools/dev/bench-pages.mjs   # 1.1.4 性能基准（A1/A3/A4，可 --json）
   node tools/dev/verify-isolated-engine.mjs --tgz <包> # 隔离引擎一条命令验收（15 断言，不碰 3080/3081）
   node tools/dev/gen-schema.mjs --check # schema/*.json 是否与 zod 定义逐字节一致

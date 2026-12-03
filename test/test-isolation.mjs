@@ -45,6 +45,9 @@ const HOST_ALLOWED_LOCAL = new Set([
 	"./bundles-official.mjs",
 	// 1.1.0：源级 semaphore / codeload SHA 拼接 / 批量更新分组 —— 纯函数，无 I/O、无网络、无进程。
 	"./sources.mjs",
+	// 1.1.5：官方内置清单的宿主侧缓存 —— 纯内存（Map + 单飞 promise），不写盘、不发网络、不起进程；
+	// 真实调用（pluginManager 服务）由 host 运行时通过 ctx.inject 注入，本模块只做缓存/失效判定。
+	"./official-cache.mjs",
 ]);
 
 /** 桌面专用（或进程专用）模块：绝不允许进入网页宿主运行时。 */

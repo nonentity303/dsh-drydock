@@ -1,0 +1,60 @@
+# Dependabot 配置（dsh-drydock）
+#
+# 为什么开 dependabot：本包是**脚手架 / 管理器工具**，用户装的是 npm 上的 tarball ——
+# 依赖漏洞与 GitHub Actions 版本漂移会被直接带到用户机器上，不能等出事再补。
+#
+# 为什么必须"分组 + 限量"：本仓库的依赖面很小（运行时只有 `yaml` / `zod`；开发期只有
+# `esbuild` / `jsdom` / `react` / `react-dom` / `@deepseek-ai/dsh-home-paths`），
+# 而且几乎每天都有发布准备在跑。如果让 dependabot 逐条开 PR，很快就会淹没真正的发布与修复 PR，
+# 最后结果一定是"没人看 dependabot 的 PR" —— 那比不开更糟。
+# 所以策略是：**weekly + 按 dev/运行时分组 + 适度的 open-pull-requests-limit**，
+# 目标是"每周最多看一眼、合并 1–2 个分组 PR"，把噪音压到可人工维护的量级。
+version: 2
+updates:
+  # ── npm 生态 ────────────────────────────────────────────────
+  # 锁文件唯一口径是 package-lock.json（见 docs/RELEASING.md §0）；dependabot 只改依赖与锁文件。
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      # 周一早上生成，避开周五傍晚（没人愿意在周末处理依赖升级）
+      day: monday
+      time: "08:00"
+      timezone: Asia/Shanghai
+    # 与下面两个分组配合：分组 PR 通常 1–2 个，其余（含大版本）单独成 PR，5 个上限足够
+    open-pull-requests-limit: 5
+    # 分组：同类依赖的 minor/patch 合到一个 PR，减少 PR 数量；**大版本故意不分组** ——
+    # 大版本要单独读 changelog、单独跑全量门禁（npm test + tools/dev/gate-check.mjs），逐个评审更安全。
+    groups:
+      runtime-dependencies:
+        dependency-type: production
+        update-types:
+          - minor
+          - patch
+      dev-dependencies:
+        dependency-type: development
+        update-types:
+          - minor
+          - patch
+    labels:
+      - dependencies
+      - npm
+    commit-message:
+      prefix: "chore(deps)"
+
+  # ── GitHub Actions 生态 ─────────────────────────────────────
+  # workflow 里钉的是 actions/checkout@v4 这类 tag：上游退役旧大版本时不会报错，只会**静默失效**
+  # （2024 年起 GitHub 多次强推大版本）；发布工作流一旦因此挂掉，卡的是发版。所以也每周扫一次。
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 3
+    labels:
+      - dependencies
+      - github-actions
+    commit-message:
+      prefix: "chore(ci)"

@@ -1,6 +1,6 @@
 {
 	"schema": "drydock-reviewed-hosts/1",
-	"updatedAt": "2026-11-30T00:00:00Z",
+	"updatedAt": "2026-12-03T00:00:00.000Z",
 	"defaultTtlDays": 30,
 	"hosts": [
 		{
@@ -8,9 +8,9 @@
 			"form": "web",
 			"kernelRange": ">=0.2.2-rc.5 <0.3.0-0",
 			"shellRange": null,
-			"reviewedAt": "2026-11-30T00:00:00Z",
-			"expiresAt": "2026-12-30T00:00:00Z",
-			"notes": "本机实测宿主：DSH 0.2.2-rc.5（web 形态，@deepseek-ai/dsh-app-boot 的 package.json 版本 = 宿主 evaluatePluginCompatibility 用的 runtimeVersion）。复核点是 0.2.2-rc.5，范围上界沿用宿主自己的兼容线 <0.3.0-0；30 天后必须重新实测并续期，不构成永久背书。桌面壳维度不适用（shellRange=null）。"
+			"reviewedAt": "2026-12-03T00:00:00.000Z",
+			"expiresAt": "2027-01-02T00:00:00.000Z",
+			"notes": "1.1.5 续期：2026-12-03 在 0.2.2-rc.5（web 形态）重跑隔离引擎验收 verify-isolated-engine 15 PASS/0 FAIL（真装 1.1.5 tgz + 起引擎 + 路由鉴权/404 断言）与 drydock-verify 5 项全过；范围上界沿用宿主自己的兼容线 <0.3.0-0；30 天后必须重新实测并续期，不构成永久背书。"
 		}
 	]
 }

@@ -22,11 +22,13 @@ import {
 	FORCE_ENV,
 	GATE_VERDICTS,
 	REVIEWED_HOSTS_SCHEMA,
+	REVIEW_WARNING_DAYS,
 	evaluateHostGate,
 	hostFromDescriptor,
 	loadReviewedHosts,
 	parseVersion,
 	recordGateAudit,
+	reviewExpiry,
 	satisfiesRange
 } from "../lib/compat.mjs";
 
@@ -491,6 +493,65 @@ group("幂等：同一输入两次结果一致，判定本身不写审计", () =
 	assertEq(appends, 0, "evaluateHostGate 不得写审计（审计由调用方显式 recordGateAudit）");
 	assertEq(third.allowed, true, "哨兵注入下表仍然可读（走 loadReviewedHosts）");
 	assertEq(recordGateAudit({ entry: third.audit.entry, file: join(tmpRoot("idem"), "a.jsonl"), now: NOW }).ok, true, "recordGateAudit 单次调用写一行");
+});
+
+// ---------------------------------------------------------------- 13. 复核有效期体检（1.1.5）
+// 背景：门禁 30 天过期即失效，过期后 install/update 对**所有宿主**默认拒绝。
+// reviewExpiry 是只读体检（不进 loadReviewedHosts().issues、不改任何门禁判定），
+// 用于 doctor 提前 REVIEW_WARNING_DAYS 天预警"该续期了"。
+
+group("reviewExpiry：ok / warning / expired / unknown 四态与边界", () => {
+	assertEq(REVIEW_WARNING_DAYS, 14, "预警阈值是 14 天（改动要同步 docs/兼容门禁-reviewed-hosts.md）");
+	const base = { id: "dsh-web-x", form: "web", kernelRange: ">=0.2.0 <0.3.0-0", shellRange: null };
+	const at = (expiresAt) => reviewExpiry({ ...base, reviewedAt: "2026-12-03T00:00:00Z", expiresAt }, new Date("2026-12-03T00:00:00Z"));
+
+	const ok = at("2027-01-02T00:00:00Z"); // 30 天后
+	assertEq(ok.state, "ok", "30 天后到期应是 ok");
+	assertEq(ok.daysLeft, 30, "daysLeft 应为 30");
+	assertEq(ok.expiresAt, "2027-01-02T00:00:00.000Z", "expiresAt 原样回读为 ISO");
+	assertCn(ok.message, "ok 文案");
+
+	const boundary = at("2026-12-17T00:00:00Z"); // 恰好 14 天后
+	assertEq(boundary.state, "ok", "恰好 14 天仍算 ok（阈值是「少于 14 天」才预警）");
+	const soon = at("2026-12-16T00:00:00Z"); // 13 天后
+	assertEq(soon.state, "warning", "13 天后应是 warning");
+	assertEq(soon.daysLeft, 13, "warning 的 daysLeft 应为 13");
+	assertCn(soon.message, "warning 文案");
+	assertIncludes(soon.message, "14", "warning 文案要写出续期窗口的可操作含义");
+
+	const expiredSameDay = at("2026-12-03T00:00:00Z"); // 到期时刻 = 现在
+	assertEq(expiredSameDay.state, "expired", "到期时刻即视为已过期（<= now）");
+	const expiredLong = reviewExpiry({ ...base, reviewedAt: "2026-11-01T00:00:00Z", expiresAt: "2026-11-15T00:00:00Z" }, new Date("2026-12-03T00:00:00Z"));
+	assertEq(expiredLong.state, "expired", "早已过期应是 expired");
+	assertEq(expiredLong.daysLeft, -18, "过期天数要如实为负");
+	assertCn(expiredLong.message, "expired 文案");
+
+	const unknown = reviewExpiry({ ...base, reviewedAt: "2026-12-03T00:00:00Z" }, new Date("2026-12-03T00:00:00Z"));
+	assertEq(unknown.state, "unknown", "缺 expiresAt 应是 unknown（不给假结论）");
+	assertEq(unknown.daysLeft, null, "unknown 的 daysLeft 必须是 null");
+	assertCn(unknown.message, "unknown 文案");
+
+	// 不改门禁判定：真实表里即使规则将到期，evaluateHostGate 仍按原语义给 pass
+	const webRule = {
+		id: "dsh-web-soon",
+		form: "web",
+		kernelRange: ">=0.2.2-rc.5 <0.3.0-0",
+		shellRange: null,
+		reviewedAt: new Date(NOW.getTime() - 20 * 86400000).toISOString(),
+		expiresAt: new Date(NOW.getTime() + 10 * 86400000).toISOString()
+	};
+	const table = { schema: REVIEWED_HOSTS_SCHEMA, updatedAt: NOW.toISOString(), defaultTtlDays: 30, hosts: [webRule] };
+	const gate = evaluateHostGate({
+		host: { form: "web", kernel: { version: "0.2.2-rc.5" }, shell: null },
+		mode: "install",
+		table,
+		now: NOW,
+		env: {}
+	});
+	assertEq(gate.allowed, true, "临近到期但未过期 → 仍然放行（预警不改门禁语义）");
+	// 这条用例没有 target 元数据，evaluateHostGate 会附带 target-metadata-unavailable(warn)，
+	// 所以这里只断言"不是 refuse"——重点是预警不改变拒绝/放行语义。
+	assert(gate.verdict !== "refuse", `临近到期不应被拒绝（实测 verdict=${gate.verdict}）`);
 });
 
 // ---------------------------------------------------------------- 汇总

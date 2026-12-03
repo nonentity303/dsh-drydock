@@ -32,7 +32,7 @@ import { collectDiagnostics, defaultResourcesDirs, renderReport, SCHEMA } from "
 import { hostProfilePath, readHostProfile, resolveHostForm } from "../lib/host-profile.mjs";
 import { auditModules } from "../lib/host-registry.mjs";
 import { describeHost, formatHostLine } from "../lib/host-descriptor.mjs";
-import { evaluateHostGate, hostFromDescriptor, loadReviewedHosts } from "../lib/compat.mjs";
+import { evaluateHostGate, hostFromDescriptor, loadReviewedHosts, reviewExpiry } from "../lib/compat.mjs";
 import { inventoryPatches } from "../lib/patch-inventory.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -317,7 +317,9 @@ function collectCompatGate({ descriptorSection }) {
 					kernelRange: rule.kernelRange,
 					shellRange: rule.shellRange,
 					expiresAt: rule.expiresAt,
-					expired: typeof rule.expiresAt === "string" ? Date.parse(rule.expiresAt) <= Date.now() : null
+					expired: typeof rule.expiresAt === "string" ? Date.parse(rule.expiresAt) <= Date.now() : null,
+					// 1.1.5：有效期体检（只读）—— 提前 14 天预警，避免"昨天能装、今天拒绝"的断崖
+					expiry: reviewExpiry(rule)
 				}))
 			: [];
 		const descriptor = descriptorSection?.ok === true ? descriptorSection.descriptor : null;
@@ -423,6 +425,9 @@ function renderCompatGate(section) {
 		for (const rule of table.rules) {
 			const expired = rule.expired === true ? "已过期" : rule.expired === false ? "有效" : "有效期未写";
 			lines.push(`  · ${rule.id}（${rule.form}）：内核 ${rule.kernelRange}${rule.shellRange === null ? "" : `，壳 ${rule.shellRange}`} → ${rule.expiresAt ?? "无到期时间"}（${expired}）`);
+			if (rule.expiry?.state === "warning") lines.push(`    ⚠ ${rule.expiry.message}`);
+			if (rule.expiry?.state === "expired") lines.push(`    ✖ ${rule.expiry.message}`);
+			if (rule.expiry?.state === "unknown") lines.push(`    ⚠ ${rule.expiry.message}`);
 		}
 	} else {
 		lines.push(`- 复核表：${section.file ?? "未知"}（不可用）`);

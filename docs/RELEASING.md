@@ -586,3 +586,175 @@ CI 路径不变：`git tag v<version>` + push → `release.yml` 自己派生 dis
     不存在 → 报错退出（1），除非同样设置了 `DRYDOCK_ALLOW_UNATTESTED=1`；
     网络核验不了 → 只警告，不据此判失败（避免把可用发布误判成失败）。
 - 应急发布后必须在 `docs/releases/<version>.md` 写明「本次无 attestation，原因：…」；下次正式版自动恢复由 CI 发布。
+
+## 12. 门禁现代化（2026-12-03）
+
+> 背景（2026-12-02 事故）：npm 网站上**没配置 Trusted Publisher**，CI 的 OIDC 发布直接 404，
+> 只能退回本机 Windows Hello 手工 `publish:webauth` —— 包发出去了，但 registry 上**没有 attestation**
+> （无法证明"该 tarball 由本仓库 release.yml 构建"）。这一节把三条护栏一次写死：
+> ① npm 网站的 Trusted Publisher 逐字配置；② 本地一键门禁 `tools/dev/gate-check.mjs`；
+> ③ 发布后对 provenance/attestation 的硬校验（`release.yml` 已加，缺了就红）。
+
+### 12.1 一次性前置：npm 网站配置 Trusted Publisher（逐字照抄）
+
+**位置**：登录 npmjs.com → 打开包的 Access 页
+<https://www.npmjs.com/package/dsh-drydock/access>（或包详情页 → `Settings`）→ 找到
+`Trusted Publisher` 区块 → 点 `GitHub Actions` → 填下表 → `Save`。
+
+| 字段（npm 页面原文） | 必须填的值 |
+|---|---|
+| Organization or user | `nonentity303` |
+| Repository | `dsh-drydock` |
+| Workflow filename | `release.yml` |
+| Environment | **留空**（不要填任何值） |
+
+**为什么必须逐字匹配**：npm 会把这三元组（org/user、repo、workflow filename）写进 OIDC 主体校验。
+任何一项对不上，`npm publish --provenance` 在 OIDC 交换阶段就会被 registry 以 **404/401** 拒绝 ——
+而 GitHub Actions 日志里只会看到一句 `npm ERR! ... 404 Not Found`，看不出是配置问题。
+
+**最常见的四种错配**（都实际发生过）：
+
+1. `Workflow filename` 写成路径 `.github/workflows/release.yml` —— 这里**只要文件名** `release.yml`；
+2. `Repository` 写成 `dsh-drydock.git` —— 不要带 `.git`；
+3. `Environment` 填了值，但 `.github/workflows/release.yml` 的 job 里没有声明 `environment: <值>`
+   —— 本仓库 release job **没有** `environment`，所以这里必须留空；
+4. 改了仓库名 / 转移了组织，但没回来改 Trusted Publisher —— 旧主体直接失效，表现为 401。
+
+**验证时机**：配置保存后**没有**离线验证手段，只能等下一次真实发布（tag push 或 `workflow_dispatch`）
+在 CI 里跑通，然后按 §12.3 看 `dist.attestations` 是否出现。**不要**为了"验证配置"而手工发一个版本 ——
+手工发布不会产生 attestation，也验证不了 OIDC。
+
+### 12.2 本地一键门禁：`tools/dev/gate-check.mjs`
+
+CI（`test.yml` 的 full 腿）与本地复核跑**同一条命令**：
+
+```sh
+node tools/dev/gate-check.mjs             # 人类可读：每步输出 + 汇总表
+node tools/dev/gate-check.mjs --json      # 机读 JSON（复核包 / CI 收集用）
+node tools/dev/gate-check.mjs --only pack # 只跑指定步骤（逗号分隔）
+node tools/dev/gate-check.mjs --bogus     # 未知参数 → usage + exit 2（不静默忽略）
+```
+
+固定顺序（前一步失败**不跳过**后续，一次暴露全部问题）：
+
+| # | 步骤 id | 做什么 | 失败含义 |
+|---|---|---|---|
+| 1 | `compat-scan` | `tools/dev/compat-scan.mjs --root .` | 源码用了 engines 下限不支持的 Node API（exit 2 = blocker） |
+| 2 | `channels` | `tools/dev/channels.mjs --check` | 通道 / dist-tag 配置自相矛盾 |
+| 3 | `gen-schema` | `tools/dev/gen-schema.mjs --check` | `schema/*.json` 与 zod 定义不一致（手改或忘生成） |
+| 4 | `check-vendor` | `tools/check-vendor.mjs` | 迁移包 vendor 版本或**内容**陈旧（不在本机时 SKIP） |
+| 5 | `test-docs` | `test/test-docs.mjs` | README / docs 口径漂移 |
+| 6 | `pack` | `npm pack` 后断言文件清单 ⊆ `package.json.files` | 包内容越界 / 红线文件进包（test、tools、docs、.github、node_modules、*.map、.env） |
+
+**退出码**：`0` = 全过（SKIP 不算失败）；`1` = 有 FAIL；`2` = 用法错误（含 `--only` 写了不存在的步骤）。
+
+**npm pack 不可用时**（本机沙箱实测：npm 写 `%LOCALAPPDATA%\npm-cache` 会 EPERM）：
+脚本自动退回「`node build.mjs` + 直接读 `package.json.files` + fs 递归算文件清单」的**等价检查**，
+输出里会明确写「npm pack 不可用，已用本地文件清单等价检查」。**退回不放宽任何断言**：
+白名单外的文件、`test/`、`tools/`、`docs/`、`.github/`、`node_modules`、`*.map`、`.env` 一律 FAIL。
+CI 上 npm cache 可写，走的是**真实 tarball** 断言。
+
+**workflow 结构自检**（另一个独立脚本，CI 每条腿都跑）：
+
+```sh
+node tools/dev/workflow-check.mjs                 # 检查 .github/workflows/*.yml
+node tools/dev/workflow-check.mjs --file <path>   # 只查一个文件（负控验证用）
+node tools/dev/workflow-check.mjs --json          # 机读 JSON
+```
+
+它断言：YAML 可解析、顶层 `name` / `on` / `jobs` 齐全、无 TAB 缩进、`permissions` 存在且不是 `write-all`、
+每个 `run:` 非空、`release.yml` 有 `id-token: write` + `npm publish --provenance`、
+`test.yml` 有 node 24 腿 + `gate-check` 步骤。退出码同上（0 / 1 / 2）。
+
+### 12.3 发布后 provenance / attestation 校验（期望输出）
+
+`release.yml` 在 `npm publish --provenance` 之后有**两步硬核对**（任一缺失就 throw，不再只是打印）：
+
+1. **registry 元数据**：packument / dist-tag / integrity / tarball 双渠道同字节；
+2. **attestation**：`npm view <name>@<ver> --json` 的 `dist.attestations` 必须存在，且能读到
+   `url` 与 `provenance.predicateType`；再打一次 registry 端点
+   `https://registry.npmjs.org/-/npm/v1/attestations/<name>@<ver>` 确认真有记录（防 packument 缓存骗人）。
+
+**字段形状（以实际输出为准）**：带 provenance 的包的 packument 里是这样的（已用公开包核对）：
+
+```json
+"dist": {
+  "attestations": {
+    "url": "https://registry.npmjs.org/-/npm/v1/attestations/<pkg>@<ver>",
+    "provenance": { "predicateType": "https://slsa.dev/provenance/v1" }
+  }
+}
+```
+
+（实际核对样例：`@biomejs/biome@2.1.2` 与 `@slidev/cli@52.0.0` 的 packument 都是这个形状，
+对应 `/-/npm/v1/attestations/...` 端点返回 `attestations` 数组。）
+
+**反例（事故证据）**：2026-12-02 手工发布的 `dsh-drydock@1.1.4`，packument 里**没有** `dist.attestations`
+字段（`https://registry.npmjs.org/dsh-drydock/1.1.4` 可直接查；同时
+`/-/npm/v1/attestations/dsh-drydock@1.1.4` 返回 `404 {"error":"Not found"}`）。
+这正是"手工 webauth 发布 = 无 attestation"的机器证据。
+
+**CI 日志里期望看到**（全部 ✅，缺一即红）：
+
+```
+✅ packument 已确认：dsh-drydock@<ver>（预期 dist-tag: <tag>）
+✅ dist-tag 正确：<tag> -> <ver>
+✅ integrity 一致：sha512-…
+✅ tarball 已就绪：https://registry.npmjs.org/dsh-drydock/-/dsh-drydock-<ver>.tgz
+✅ 双渠道同字节（Release 附件请用 registry 下载的同一份）
+✅ attestation 存在：https://registry.npmjs.org/-/npm/v1/attestations/dsh-drydock@<ver>
+✅ provenance predicateType：https://slsa.dev/provenance/v1
+✅ registry attestations 端点确认：N 条 attestation 记录（…）
+```
+
+**如果 attestation 那步红了**：
+
+- 先看日志里打印的 `packument JSON（前 1200 字符）` 与 `dist.attestations` 是否真的缺；
+- 检查 §12.1 的四个字段是否逐字匹配（尤其 `Workflow filename`）；
+- **不要**为了变绿删掉这段断言；也**不要**立刻重发同一版本（npm 不允许重发同版本号）。
+  按 §12.5 走应急流程并记录。
+
+> 待 CI 首跑验证：本机 npm cache EPERM，无法在本地完整复现这两步 PowerShell；attestation 断言的
+> 期望输出以上表格式为准，首次 CI 发布后请把真实日志贴进 `docs/releases/<版本>.md` 的「验证」段。
+
+### 12.4 dependabot 分组策略与人工合并纪律
+
+`.github/dependabot.yml` 的现状（2026-12-03 起）：
+
+| 生态 | 频率 | 分组 | open-pull-requests-limit |
+|---|---|---|---|
+| npm | weekly（周一 08:00 Asia/Shanghai） | `runtime-dependencies`（production，minor/patch）、`dev-dependencies`（development，minor/patch） | 5 |
+| github-actions | weekly（同一时间） | 不分组（actions 大版本常带行为变更，逐个看） | 3 |
+
+**为什么这么设**：本仓库依赖少、又是脚手架工具 —— 逐条开 PR 会淹没真正的发布 / 修复 PR，最后没人看。
+分组只收 **minor/patch**；**大版本故意不分组**，让它单独成 PR、单独评审。
+
+**人工合并纪律（按顺序）**：
+
+1. **CI 必须全绿再看**：Windows 三条腿（node 20 / 22 / 24）+ ubuntu 实验腿；`workflow-check` 与
+   `gate-check` 步骤都必须 PASS。**禁止**为了让 dependabot PR 过而放松任何门禁。
+2. **分组 PR 合并前本地复核**：`node tools/dev/gate-check.mjs`；若动了 `esbuild` / `react*` / `jsdom`
+   这类构建 / 渲染依赖，再跑 `npm test`。
+3. **大版本 PR 单独评审**：读上游 changelog → 核对 peer / engines 兼容性（本包 `engines.node >= 22.12`）→
+   必要时在隔离 profile 里装一次验证（见 §9 / `upgrade-rehearsal/`）。
+4. **github-actions 的 PR**：升级后必须让 `workflow-check` 绿，并用一次 `workflow_dispatch`（或 PR 上的
+   workflow）干跑通过 —— actions 升级最容易坏的是 `cache` / `setup-node` 的输入项。
+5. 依赖变更如果影响发布口径（例如 zod 主版本、yaml 行为变更），按 §2 本地验证，并写进
+   `docs/releases/<版本>.md` 与 `CHANGELOG.md`。
+6. **不要**手工编辑 dependabot 生成的锁文件 PR 后直接合：要么让 dependabot rebase，要么本地重新
+   `npm install` 生成锁文件再提交（锁文件唯一口径见 §0）。
+
+### 12.5 手工 webauth 发布 = 应急通道（无 attestation，事后必须标注）
+
+- **定位**：只在 CI OIDC 不可用（registry 故障 / Trusted Publisher 配置未生效 / 需要当天救急）时使用，
+  且**必须**先拿到用户明确同意（发布纪律见根 `AGENTS.md` 第 3 条）。
+- **命令**：`node tools/dev/publish-webauth.mjs`。脚本启动即要求 `DRYDOCK_ALLOW_UNATTESTED=1`，
+  否则 exit 2 —— 这是刻意设置的"确认你知道自己在绕过 attestation"的闸门。
+- **后果**：手工发布**不会**产生 `dist.attestations`；发布后 §12.3 的校验会红。这是**预期行为**，
+  不是让你去修 `release.yml` 的理由。
+- **事后必须做**：
+  1. `docs/releases/<version>.md` 写明「本次为手工 webauth 应急发布，**无 attestation**；原因：…；
+     恢复计划：下一次由 CI OIDC 发布」；
+  2. 核对 `npm view dsh-drydock dist-tags`（手工路径不会自动判定通道，预发布必须自己加 `--tag next`）；
+  3. 把 CI OIDC 恢复情况记在下次发布说明里；**不允许**用"删掉 attestation 断言"的方式让流水线变绿。
+- **恢复正式链**：下一次 tag 发布走 `release.yml`，按 §12.3 看到全部 ✅ 即视为收敛。

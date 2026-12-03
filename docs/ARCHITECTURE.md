@@ -202,6 +202,8 @@
 | `bin/drydock-update.mjs` / `bin/drydock-upgrade.mjs` / `bin/drydock-verify.mjs` / `bin/drydock-matrix.mjs` / `bin/drydock-badge.mjs` | 1.1.x 新增 CLI：自更新 / 补丁清点重放 / 证据与矩阵生成 |
 | `lib/watchdog.mjs` | **引擎"外灾"看门狗（纯函数）**：连续 N 次不健康才拉起、`intent=stop/restart` 让路、退避与每小时上限、两条身份判据（占 3081 的是不是自己 / 端口主人能不能收养）；由 `bin/open-boot.mjs --supervise` 执行，`test-watchdog.mjs` 用假时钟覆盖 |
 | `lib/bundles-official.mjs` | 官方 bundle 目录（保护集 / 隐藏集 / 模板）：纯函数 + 静态回落副本，host 侧唯一允许新增的静态依赖 |
+| `lib/official-cache.mjs` | **官方内置清单缓存（1.1.5）**：内存 Map + 单飞 + stale-while-revalidate（TTL 60s）+ 写操作后失效；不写盘、不发网络。宿主 `ctx.inject(["pluginManager"])` 注入引擎服务，四条快 RPC（`officialBundles` / `officialBundlesRefresh` / `officialSetBundleEnabled` / `officialSetVersionExemption`）把 UI 与引擎 `listBundles()` 的 ~650ms 隔开 |
+| `lib/shadow-boot.mjs` | **自更新预演（1.1.5）**：隔离 `DSH_HOME` + 临时端口建 profile → 装目标版本 → 起引擎 → 就绪判据 → 停进程树 → 清理；端口守卫（拒绝 3080/3081/33080）与 `~/.dsh` 守卫、`keep` 保留现场、日志脱敏；`drydock-update --test` 与「管理器自身」卡片的「测试」按钮共用 |
 | `lib/diagnostics.mjs` | 离线只读诊断报告（不写盘、不碰锁、不启停进程） |
 | `lib/rescue-profile.mjs` | 走官方通道重建救援 profile + 官方恢复后的自愈（**桌面形态整体剥离**，见 [环境自适应与剥离.md](环境自适应与剥离.md)） |
 | `bin/drydock-doctor.mjs` / `bin/drydock-modules.mjs` | 诊断报告 CLI；环境剥离审计 CLI（`--audit` / `--json` / `--refresh` / `--load`） |

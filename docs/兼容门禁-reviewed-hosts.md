@@ -121,6 +121,27 @@ drydock 是**插件变更的事务执行器 + 实测证据生产者**，不是�
    不要用「某个包能装」代替「宿主实测」；不要自动生成这张表。
 6. 每次改表都要跑 `node test/test-compat.mjs`（它会校验真实表的结构、日期顺序与 notes 非空）。
 
+### 7.1 续期工具与到期预警（1.1.5 起）
+
+手工抄日期容易漏字段；现在有工具：
+
+```sh
+# 1) 探测本机宿主 + 打印候选条目（dry-run，不写盘）
+node tools/dev/renew-reviewed-hosts.mjs
+
+# 2) 确认实测做过之后，才带凭据写入（会先把旧表备份成 reviewed-hosts.json.bak-<时间戳>）
+node tools/dev/renew-reviewed-hosts.mjs --write --notes "1.1.5 续期：2026-12-03 在 0.2.2-rc.5 上重跑隔离引擎验收 15 PASS + drydock-verify"
+```
+
+- 工具只改 `reviewedAt` / `expiresAt` / `updatedAt` / `notes`，**不动 `kernelRange`**（范围由人判断）；
+  有效期默认 30 天，上限 90 天——"过期即失效"是设计，不是参数。
+- `--write` 必须带 `--notes`（≥10 字）：`notes` 是"凭什么说复核过"的唯一凭据，`test-compat` 会断言非空。
+- **到期预警**：`lib/compat.mjs` 的 `reviewExpiry(rule, now)` 给四态（`ok` / `warning` / `expired` / `unknown`），
+  预警阈值 `REVIEW_WARNING_DAYS = 14` 天。`node bin/drydock-doctor.mjs` 的「兼容门禁」段会打印
+  `⚠ … 将在 N 天后到期`；它**只做体检、不改变门禁判定**（临近到期仍按 `pass` 放行，只有真的过期才 `review-expired` 拒绝）。
+- 维护日历：每次续期后把"下次续期日"写进 `dev-docs/drydock-后续路线图与决策记录.md` 的体检日历；
+  当前这条规则 `dsh-web-0.2.2-rc.5` 到期日为 **2027-01-02**。
+
 ## 8. 代码接口（`lib/compat.mjs`）
 
 | 导出 | 说明 |
@@ -134,6 +155,8 @@ drydock 是**插件变更的事务执行器 + 实测证据生产者**，不是�
 | `evaluateHostGate(options)` | → `{ verdict, allowed, forceRequired, forced, code, ruleId, reasons, host, target, evaluatedAt, audit }` |
 | `recordGateAudit({ entry, file, dshHome, fsx, now })` | 追加 JSONL，失败不抛 |
 | `hostFromDescriptor(descriptor)` | T1 宿主描述 → `{ form, kernel:{version}, shell:{version}\|null }`；`readOnly`/社区客户端一律 `unknown` |
+| `REVIEW_WARNING_DAYS` | `14`：复核表"即将到期"预警阈值（天） |
+| `reviewExpiry(rule, now)` | → `{ state:"ok"\|"warning"\|"expired"\|"unknown", daysLeft, reviewedAt, expiresAt, message }`；只读体检，不进 `loadReviewedHosts().issues`、不改门禁判定 |
 
 `reasons[].code` 取值：`gate-pass`、`rule-matched`、`unreviewed-host`、`host-version-unavailable`、
 `review-expired`、`requirements-unmet`、`peer-missing`、`target-metadata-unavailable`、`force-applied`。

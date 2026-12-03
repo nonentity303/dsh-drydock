@@ -615,6 +615,114 @@ try {
 	process.exitCode = 1;
 }
 
+// ---- 10b. 官方内置页：宿主缓存优先（1.1.5：引擎 listBundles 每次 ~650ms，UI 改走宿主快 RPC）----
+const rootOfficialHost = document.createElement("div");
+document.body.appendChild(rootOfficialHost);
+const rootOfficialHostInstance = createRoot(rootOfficialHost);
+let officialHostError = null;
+try {
+	const { OfficialPluginsPanel } = exportsObj;
+	let officialCalls = 0;
+	const officialApi = {
+		listBundles: async () => {
+			officialCalls += 1;
+			throw new Error("宿主缓存可用时不应调用官方 remote");
+		},
+		listVersionExemptions: async () => ({ exemptions: {} }),
+		setBundleEnabled: async () => ({ ok: true })
+	};
+	const hostCalls = { read: 0, refresh: 0, setEnabled: [] };
+	const bundle = { name: "@deepseek-ai/dsh-experimental-voice-input-bundle", version: "0.1.7-rc.2", description: "voice", enabled: false, installed: true, optional: true };
+	const hostApi = {
+		officialBundles: async () => {
+			hostCalls.read += 1;
+			return { ok: true, available: true, bundles: [bundle], exemptions: {}, cachedAt: "2026-12-03T12:00:00.000Z", ageMs: 12, stale: false, fromCache: true, degraded: false, reason: null, ms: 0.2, calls: 1, refreshing: false };
+		},
+		officialBundlesRefresh: async () => {
+			hostCalls.refresh += 1;
+			return { ok: true, available: true, bundles: [{ ...bundle, enabled: true }], exemptions: {}, cachedAt: "2026-12-03T12:01:00.000Z", ageMs: 0, stale: false, fromCache: false, degraded: false, reason: null, ms: 650, calls: 2, refreshing: false };
+		},
+		officialSetBundleEnabled: async (name, enabled) => {
+			hostCalls.setEnabled.push([name, enabled]);
+			return { ok: true, message: "ok" };
+		}
+	};
+	// 注意：useSyncExternalStore 的 getSnapshot 必须返回稳定引用，否则每次渲染都会判"变了"→ 无限重渲染
+	const EMPTY_ITEMS = [];
+	const emptyItems = { getSnapshot: () => EMPTY_ITEMS, subscribe: () => () => {} };
+	await act(async () => {
+		rootOfficialHostInstance.render(React.createElement(OfficialPluginsPanel, { officialApi, hostApi, itemsSource: emptyItems, t }));
+	});
+	await settle(60);
+	const text9 = () => rootOfficialHost.textContent;
+	if (officialCalls !== 0) throw new Error(`宿主缓存可用时不应回落到官方 remote（实际调用 ${officialCalls} 次）`);
+	if (!text9().includes("officialCacheHint")) throw new Error("缓存来源提示缺失（应显示 officialCacheHint）: " + text9().slice(0, 300));
+	if (!text9().includes("语音输入")) throw new Error("宿主缓存的 bundle 未渲染: " + text9().slice(0, 300));
+	// 手动刷新 → 走宿主强制刷新，且用返回的新数据重渲染
+	const refreshBtn = Array.from(rootOfficialHost.querySelectorAll("button")).find((b) => b.textContent.trim() === "officialRefresh");
+	if (!refreshBtn) throw new Error("刷新按钮缺失（有宿主缓存时必须给手动刷新出口）");
+	await act(async () => {
+		refreshBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(60);
+	if (hostCalls.refresh !== 1) throw new Error(`点刷新应调用一次宿主强制刷新（实际 ${hostCalls.refresh}）`);
+	if (officialCalls !== 0) throw new Error("刷新不应回落到官方 remote");
+	// 启用/停用 → 走宿主写代理（写成功后宿主自己失效缓存）
+	const enableBtn = Array.from(rootOfficialHost.querySelectorAll("button")).find((b) => b.textContent.trim() === "officialDisable");
+	if (!enableBtn) throw new Error("刷新后应显示「停用」（新数据 enabled:true）");
+	await act(async () => {
+		enableBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(60);
+	if (hostCalls.setEnabled.length !== 1 || hostCalls.setEnabled[0][1] !== false) {
+		throw new Error("写操作应走宿主代理并传 enabled=false，实际 " + JSON.stringify(hostCalls.setEnabled));
+	}
+	console.log("RESULT: PASS - official panel uses host cache first, manual refresh + writes go through host proxy");
+} catch (error) {
+	officialHostError = error;
+	console.error("OFFICIAL HOST-CACHE ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
+// ---- 10c. 官方内置页：宿主不可用 / RPC 抛错时回落到官方 remote（与 1.1.4 行为一致）----
+const rootOfficialFallback = document.createElement("div");
+document.body.appendChild(rootOfficialFallback);
+const rootOfficialFallbackInstance = createRoot(rootOfficialFallback);
+let officialFallbackError = null;
+try {
+	const { OfficialPluginsPanel } = exportsObj;
+	let directCalls = 0;
+	const officialApi = {
+		listBundles: async () => {
+			directCalls += 1;
+			return [{ name: "dsh-free-search", version: "0.4.39", description: "search", enabled: true, installed: true, optional: true }];
+		},
+		listVersionExemptions: async () => ({ exemptions: {} }),
+		setBundleEnabled: async () => ({ ok: true })
+	};
+	const failingHost = {
+		officialBundles: async () => {
+			throw new Error("rpc unavailable");
+		}
+	};
+	// 注意：useSyncExternalStore 的 getSnapshot 必须返回稳定引用，否则每次渲染都会判"变了"→ 无限重渲染
+	const EMPTY_ITEMS = [];
+	const emptyItems = { getSnapshot: () => EMPTY_ITEMS, subscribe: () => () => {} };
+	await act(async () => {
+		rootOfficialFallbackInstance.render(React.createElement(OfficialPluginsPanel, { officialApi, hostApi: failingHost, itemsSource: emptyItems, t }));
+	});
+	await settle(60);
+	if (directCalls !== 1) throw new Error(`宿主 RPC 抛错时必须回落到官方 remote（实际 ${directCalls} 次）`);
+	if (!rootOfficialFallback.textContent.includes("免费搜索") && !rootOfficialFallback.textContent.includes("dsh-free-search")) {
+		throw new Error("回落数据未渲染: " + rootOfficialFallback.textContent.slice(0, 300));
+	}
+	console.log("RESULT: PASS - official panel falls back to the engine remote when the host RPC fails");
+} catch (error) {
+	officialFallbackError = error;
+	console.error("OFFICIAL FALLBACK ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
 // ---- 11. 行内卸载按钮：用户安装行有「卸载」，架构自带行没有 ----
 // root5 只展开了 user 分区 => 可见用户行 e3/e4/e5/e6（4 行，v5 分区重构后 e4 按 origin=user 归入 user 区）
 const uninstallBtnCount = (root5.textContent.match(/rescueUninstall/g) || []).length;
@@ -971,6 +1079,90 @@ try {
 } catch (error) {
 	selfUpdateError = error;
 	console.error("SELF-UPDATE BANNER ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
+// ---- 1.1.5：自更新预演「测试」按钮（隔离装一遍 + 起一遍，只作建议）----
+let selfUpdateTestError = null;
+try {
+	const upToDate = { ok: true, message: "", currentVersion: "1.1.5", channel: "latest", form: "web", canApply: true, prompt: "", pending: null };
+	const passed = {
+		state: "pass",
+		ok: true,
+		phase: "done",
+		ms: 9300,
+		port: 33095,
+		profile: "shadow-20261203",
+		spec: "dsh-drydock@1.1.5",
+		reason: null,
+		logTail: "dsh web: http://127.0.0.1:33095/?token=***",
+		startedAt: "2026-12-03T12:00:00.000Z",
+		finishedAt: "2026-12-03T12:00:09.300Z",
+		steps: [
+			{ phase: "prepare", ok: true, ms: 20, detail: "" },
+			{ phase: "install", ok: true, ms: 1600, detail: "" },
+			{ phase: "start", ok: true, ms: 7200, detail: "" }
+		]
+	};
+	const failed = { ...passed, state: "fail", ok: false, phase: "start", reason: "启动超时：180s 内没有可登录入口" };
+	let calls = 0;
+	const root18 = document.createElement("div");
+	document.body.appendChild(root18);
+	const root18Instance = createRoot(root18);
+	await act(async () => {
+		root18Instance.render(React.createElement(PluginManagerTab, {
+			...api,
+			t,
+			selfUpdateStatus: async () => upToDate,
+			selfUpdateTest: async () => {
+				calls += 1;
+				return passed;
+			},
+			selfUpdateTestStatus: async () => passed
+		}));
+	});
+	await settle(30);
+	const testBtn = Array.from(root18.querySelectorAll("button")).find((b) => b.textContent.includes("selfUpdateTest"));
+	if (!testBtn) throw new Error("自更新栏缺「测试（隔离预演）」按钮： " + root18.textContent.slice(0, 400));
+	await act(async () => {
+		testBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(60);
+	if (calls !== 1) throw new Error(`点「测试」应调用一次 selfUpdateTest（实际 ${calls}）`);
+	const result18 = root18.querySelector("[data-self-update-test-result]");
+	if (result18 === null) throw new Error("预演结果块缺失（通过时必须渲染）");
+	if (!result18.textContent.includes("selfUpdateTestPassed")) throw new Error("通过时缺「预演通过」标签");
+	if (!result18.textContent.includes("dsh-drydock@1.1.5")) throw new Error("结果里应显示被测版本 spec");
+	if (!result18.textContent.includes("9s")) throw new Error("结果里应显示耗时（9.3s 取整）");
+	if (!result18.textContent.includes("selfUpdateTestNote")) throw new Error("结果里应有「只作建议」的边界说明");
+	// 失败路径：reason 必须显示出来
+	const root19 = document.createElement("div");
+	document.body.appendChild(root19);
+	const root19Instance = createRoot(root19);
+	await act(async () => {
+		root19Instance.render(React.createElement(PluginManagerTab, {
+			...api,
+			t,
+			selfUpdateStatus: async () => upToDate,
+			selfUpdateTest: async () => failed,
+			selfUpdateTestStatus: async () => failed
+		}));
+	});
+	await settle(30);
+	const failBtn = Array.from(root19.querySelectorAll("button")).find((b) => b.textContent.includes("selfUpdateTest"));
+	await act(async () => {
+		failBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(60);
+	const result19 = root19.querySelector("[data-self-update-test-result]");
+	if (result19 === null) throw new Error("失败时预演结果块缺失");
+	if (!result19.textContent.includes("selfUpdateTestFailed") || !result19.textContent.includes("启动超时")) {
+		throw new Error("失败结果应同时显示标签与真实原因：" + result19.textContent.slice(0, 300));
+	}
+	console.log("RESULT: PASS - self-update dry-run button（通过/失败两态 + spec/耗时/原因）");
+} catch (error) {
+	selfUpdateTestError = error;
+	console.error("SELF-UPDATE TEST BUTTON ERROR:", error && error.stack ? error.stack : error);
 	process.exitCode = 1;
 }
 

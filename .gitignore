@@ -33,3 +33,6 @@ lib/client.js.map
 .main-engine.*.log
 .v08-engine.*.log
 .v08-e2e.json
+
+# 复核表续期的本地备份（1.1.5：不能放进 compat/，否则会被 npm 包打进去）
+.drydock-backups/

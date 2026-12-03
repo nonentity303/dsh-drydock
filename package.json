@@ -1,6 +1,6 @@
 {
   "name": "dsh-drydock",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "DSH 引擎船坞（drydock，原名 dsh-plugin-manager-pro）：引擎外灾备与坞修——引擎起不来时仍能独立救援（3081 兜底页 / 3082 守护 / 官方 dsh rescue profile 通道）、离线只读诊断报告、官方恢复后自愈、启动前自检；装完之后的事——本地插件管理器：分类折叠（核心组件/引擎内置组件/用户插件，跟随官方 PROTECTED_PLUGINS 与 HIDDEN_BUNDLES）、更新源一键更新（npm/GitHub/自定义镜像）、浏览器下载优先、下载目录自动安装、插件市场（ADP 精选目录）、README 简介提取；事务化卸载（备份→删除→校验→回滚）、操作历史一键撤销、场景方案、来源人工修正、依赖关系感知；独立救援工具链（3082 rescue-daemon / open-boot 浏览器触发自启 / dsh-boot 启动序列）；1.1.0 起支持 DSH 桌面版（按 profile 能力门控 + 首启环境探测自动剥离非本环境模块：只做官方覆盖不到的引擎外灾备，不抢宿主生命周期）；跨平台（Windows/macOS/Linux）",
   "author": "nonentity303",
   "repository": {
@@ -74,7 +74,7 @@
   "scripts": {
     "build": "node build.mjs",
     "prepack": "node build.mjs",
-    "test": "node build.mjs && node test/test-bundle.mjs && node test/test-admission.mjs && node test/test-daemon-security.mjs && node test/test-render.mjs && node test/test-integration.mjs && node test/test-launcher.mjs && node test/test-ux.mjs && node test/test-downloader.mjs && node test/test-security-provenance.mjs && node test/test-capabilities.mjs && node test/test-origin.mjs && node test/test-cors.mjs && node test/test-diagnostics.mjs && node test/test-rescue-profile.mjs && node test/test-host-strip.mjs && node test/test-self-update.mjs && node test/test-mod-list.mjs && node test/test-boot-diff.mjs && node test/test-watchdog.mjs && node test/test-sources.mjs && node test/test-isolation.mjs && node test/test-channels.mjs && node test/test-host-descriptor.mjs && node test/test-compat.mjs && node test/test-patch-inventory.mjs && node test/test-evidence.mjs && node test/test-evidence-cli.mjs && node test/test-perf.mjs && node test/test-docs.mjs",
+    "test": "node build.mjs && node test/test-bundle.mjs && node test/test-admission.mjs && node test/test-daemon-security.mjs && node test/test-render.mjs && node test/test-integration.mjs && node test/test-launcher.mjs && node test/test-ux.mjs && node test/test-downloader.mjs && node test/test-security-provenance.mjs && node test/test-capabilities.mjs && node test/test-origin.mjs && node test/test-cors.mjs && node test/test-diagnostics.mjs && node test/test-rescue-profile.mjs && node test/test-host-strip.mjs && node test/test-self-update.mjs && node test/test-mod-list.mjs && node test/test-boot-diff.mjs && node test/test-watchdog.mjs && node test/test-sources.mjs && node test/test-isolation.mjs && node test/test-channels.mjs && node test/test-host-descriptor.mjs && node test/test-compat.mjs && node test/test-patch-inventory.mjs && node test/test-evidence.mjs && node test/test-evidence-cli.mjs && node test/test-perf.mjs && node test/test-official-cache.mjs && node test/test-shadow-boot.mjs && node test/test-docs.mjs",
     "test:host-descriptor": "node test/test-host-descriptor.mjs",
     "test:compat": "node test/test-compat.mjs",
     "test:patch-inventory": "node test/test-patch-inventory.mjs",
@@ -114,7 +114,15 @@
     "verify:triple": "node tools/dev/verify-triple.mjs",
     "test:daemon": "node test/test-daemon-security.mjs",
     "test:perf": "node test/test-perf.mjs",
-    "bench": "node tools/dev/bench-pages.mjs"
+    "bench": "node tools/dev/bench-pages.mjs",
+    "test:official-cache": "node test/test-official-cache.mjs",
+    "gate:check": "node tools/dev/gate-check.mjs",
+    "workflow:check": "node tools/dev/workflow-check.mjs",
+    "renew:hosts": "node tools/dev/renew-reviewed-hosts.mjs",
+    "bench:downtime": "node tools/dev/bench-downtime.mjs",
+    "gate": "node tools/dev/gate-check.mjs",
+    "gate:json": "node tools/dev/gate-check.mjs --json",
+    "test:shadow-boot": "node test/test-shadow-boot.mjs"
   },
   "dependencies": {
     "yaml": "^2.9.0",
