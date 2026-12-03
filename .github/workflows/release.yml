@@ -56,7 +56,7 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 集成测试的「事务化卸载 / 撤销」断言依赖 pnpm 的真实解析行为（见 test-integration.mjs 顶部说明），
       # 而 Windows runner 不自带 pnpm —— 必须显式安装，否则套件会以环境错误退出（exit 2）
