@@ -206,7 +206,7 @@ function ShowMoreSentinel({ onReveal }) {
 	return <li ref={sentinelRef} aria-hidden="true" style={{ height: 1, margin: 0, padding: 0, listStyle: "none" }} />;
 }
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketCatalog, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketCatalog, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces }) {
 	const [request, setRequest] = useState(0);
 	const [onlyUpdatableSelf, setOnlyUpdatableSelf] = useState(false);
 	const [query, setQuery] = useState("");
@@ -234,6 +234,12 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const [selfUpdate, setSelfUpdate] = useState({ status: "idle", data: null, busy: null, message: null });
 	// 1.1.5：自更新弹窗（预演通过才给安装按钮）。关闭即卸载，下次打开重新预演。
 	const [selfUpdateDialog, setSelfUpdateDialog] = useState(false);
+	// 1.1.6（item 2）：更新进度快照 —— 跑批期间 1.5s 轮询，给用户看得见的推进。
+	const [progress, setProgress] = useState(null);
+	// 1.1.6（item 1）：隔离预演状态（key = 包名；"__combined__" = 组合预演），行内小字实时显示。
+	const [shadowStates, setShadowStates] = useState({});
+	// 1.1.6（新需求 7）：360 式批量勾选 —— 勾选可更新行 → 工具条一键更新 / 组合预演。
+	const [selected, setSelected] = useState(() => new Set());
 
 	// 第三方配置槽位的**已注册键**（响应式：槽位 ledger 变化即重渲染）。
 	// renderSlot 由声明了 plugins.* children 的那条 main 注册（框架契约）提供；
@@ -367,13 +373,50 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			restoreScroll(scrollY);
 			return result;
 		} catch (error) {
-			setFeedback({ severity: "error", message: friendlyError(error instanceof Error ? error.message : String(error)) });
+			const raw = error instanceof Error ? error.message : String(error);
+			// 1.1.6（item 4）：更新类 RPC 超时 ≠ 失败 —— 宿主多半还在跑，转「后台进行中」并持续轮进度，结果自动浮出来。
+			if (key.startsWith("update:") && raw.includes("超时")) {
+				setFeedback({ severity: "warning", message: `${friendlyError(raw)}。宿主可能仍在后台执行更新，进度在下方持续显示；完成或失败时会自动提示。` });
+				watchProgressInBackground();
+			} else {
+				setFeedback({ severity: "error", message: friendlyError(raw) });
+			}
 			restoreScroll(scrollY);
 			return null;
 		} finally {
 			setBusy(null);
 		}
 	};
+
+	// 1.1.6（item 2）：更新跑批期间每 1.5s 轮询进度快照（busy 是 update:* 时才轮）。
+	useEffect(() => {
+		const updating = busy !== null && (busy === "update:all" || busy.startsWith("update:"));
+		if (!updating || typeof updateProgress !== "function") return undefined;
+		let alive = true;
+		const tick = async () => {
+			try {
+				const snapshot = await updateProgress();
+				if (alive && snapshot) setProgress(snapshot);
+			} catch { /* 单次轮询失败不打断 */ }
+		};
+		tick();
+		const timer = setInterval(tick, 1500);
+		return () => { alive = false; clearInterval(timer); };
+	}, [busy, updateProgress]);
+	// busy 结束后再拉一拍收尾快照（done/failed 各展示 8s），随后清空。
+	useEffect(() => {
+		if (busy !== null || typeof updateProgress !== "function") return undefined;
+		let alive = true;
+		const tick = async () => {
+			try {
+				const snapshot = await updateProgress();
+				if (alive && snapshot && snapshot.state !== "idle") setProgress(snapshot);
+			} catch { /* 忽略 */ }
+		};
+		tick();
+		const timer = setTimeout(() => { if (alive) setProgress(null); }, 8000);
+		return () => { alive = false; clearTimeout(timer); };
+	}, [busy, updateProgress]);
 
 	/**
 	 * 检查更新：宿主侧有总预算（默认 90s，见 lib/index.js REFRESH_BUDGET_DEFAULT_MS），
@@ -464,7 +507,11 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			const result = await pollDownloads();
 			if (result !== null) {
 				setFeedback({ severity: "success", message: `${item.packageName}: ${t("dlInstalled")} ${result.installed.join(", ")}。重启 profile 后生效。` });
+				return;
 			}
+			// 1.1.6（item 4）：120s 没等到落盘 ≠ 失败 —— 转 10 分钟后台监视，装好自动提示 + 刷新。
+			setFeedback({ severity: "warning", message: `${item.packageName}: 下载尚未完成，将在后台继续监视（最长 10 分钟）；安装完成后自动提示，也可在救援面板「检查下载目录」手动查看。` });
+			watchBackgroundDownload(item.packageName);
 			return;
 		}
 		if (item.status === "up-to-date") setFeedback({ severity: "success", message: `${item.packageName}: ${t("upToDate")}` });
@@ -486,11 +533,13 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		else if (item.status === "up-to-date") setFeedback({ severity: "success", message: `${item.packageName}: ${t("upToDate")}` });
 	});
 
-	const updateAll = () => {
-		if (updatable.length === 0) return;
-		const names = updatable.map((entry) => entry.packageName);
+	// 支持名单覆盖：批量工具条（新需求 7）传勾选的包名；不传 = 全部可更新行（原行为）。
+	const updateAll = (namesOverride) => {
+		const names = Array.isArray(namesOverride) && namesOverride.length > 0 ? namesOverride : updatable.map((entry) => entry.packageName);
+		if (names.length === 0) return;
 		run("update:all", () => update(names)).then((receipt) => {
 			if (!receipt) return;
+			setSelected(new Set());
 			const updated = receipt.items.filter((item) => item.status === "updated").length;
 			const failed = receipt.items.filter((item) => item.status === "failed").map((item) => `${item.packageName}: ${item.message}`).join(" ");
 			const skipped = receipt.items.filter((item) => item.status !== "updated" && item.message).map((item) => `${item.packageName}: ${item.message}`).join("；");
@@ -500,6 +549,103 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			if (failed) setFeedback({ severity: "error", message: parts.join("；") });
 			else setFeedback({ severity: "success", message: parts.join("；") });
 		});
+	};
+
+	/** 1.1.6（item 4）：更新 RPC 超时后的后台监视 —— 每 3s 轮进度，done/failed 即补报 + 刷新（上限 10 分钟）。 */
+	const watchProgressInBackground = () => {
+		if (typeof updateProgress !== "function") return;
+		const started = Date.now();
+		const timer = setInterval(async () => {
+			try {
+				const snapshot = await updateProgress();
+				if (snapshot) setProgress(snapshot);
+				if (snapshot?.state === "done") {
+					clearInterval(timer);
+					setFeedback({ severity: "success", message: snapshot.summary ?? "后台更新已完成。" });
+					setRequest((value) => value + 1);
+					return;
+				}
+				if (snapshot?.state === "failed") {
+					clearInterval(timer);
+					setFeedback({ severity: "error", message: snapshot.reason ?? "后台更新失败，详见日志。" });
+					setRequest((value) => value + 1);
+					return;
+				}
+			} catch { /* 网络抖动继续轮 */ }
+			if (Date.now() - started > 600000) clearInterval(timer);
+		}, 3000);
+	};
+
+	/** 1.1.6（item 4）：浏览器下载落盘的后台监视（15s×40 = 10 分钟），装好后自动提示 + 刷新。 */
+	const watchBackgroundDownload = (label) => {
+		if (typeof checkDownloads !== "function") return;
+		const started = Date.now();
+		const timer = setInterval(async () => {
+			try {
+				const result = await checkDownloads();
+				if ((result.installed ?? []).length > 0) {
+					clearInterval(timer);
+					setFeedback({ severity: "success", message: `${label}: ${t("dlInstalled")} ${result.installed.join(", ")}。重启 profile 后生效。` });
+					setRequest((value) => value + 1);
+					return;
+				}
+			} catch { /* 忽略 */ }
+			if (Date.now() - started > 600000) clearInterval(timer);
+		}, 15000);
+	};
+
+	/** 1.1.6（新需求 7）：一键更新所选（批量工具条入口；复用 updateAll 的跑批与汇报）。 */
+	const updateSelected = () => {
+		if (selected.size === 0) return;
+		updateAll([...selected]);
+	};
+	/** 全选/取消全选可更新行；单行勾选。 */
+	const toggleSelectAll = () => setSelected((current) => (current.size === updatable.length ? new Set() : new Set(updatable.map((entry) => entry.packageName))));
+	const toggleSelectRow = (packageName) => setSelected((current) => {
+		const next = new Set(current);
+		if (next.has(packageName)) next.delete(packageName);
+		else next.add(packageName);
+		return next;
+	});
+
+	/**
+	 * 1.1.6（item 1 / 新需求 8）：隔离预演。
+	 * - 传包名：单独预演该包（隔离环境装一遍 + 起一遍，不动正在跑的插件）。
+	 * - 传数组：组合预演 —— 同一隔离环境把所选包一起装完再起一遍（批量工具条发起）。
+	 * 启动即返回；结果 1.5s 轮询（上限 6 分钟），行内小字实时显示阶段。
+	 */
+	const startShadowTest = (targets) => {
+		if (typeof modShadowTest !== "function" || typeof modShadowTestStatus !== "function") return;
+		const combined = Array.isArray(targets);
+		const key = combined ? "__combined__" : targets;
+		const label = combined ? `${t("batchCombinedTest")}（${targets.length}）` : `${key} · ${t("shadowTest")}`;
+		(async () => {
+			setBusy(`shadow:${key}`);
+			setFeedback({ severity: "warning", message: `${label}：已启动，隔离环境安装 + 启动中（不影响正在运行的插件）…` });
+			try {
+				const started = await modShadowTest(targets);
+				setShadowStates((current) => ({ ...current, [key]: started ?? null }));
+				const startedAt = Date.now();
+				let final = null;
+				while (Date.now() - startedAt < 360000) {
+					await new Promise((resolve) => setTimeout(resolve, 1500));
+					const status = await modShadowTestStatus(key);
+					setShadowStates((current) => ({ ...current, [key]: status ?? null }));
+					if (status?.state === "pass" || status?.state === "fail") { final = status; break; }
+				}
+				if (final === null) {
+					setFeedback({ severity: "warning", message: `${label}：仍在后台进行中（超过 6 分钟），可稍后重试或看隔离日志。` });
+					return;
+				}
+				setFeedback(final.state === "pass"
+					? { severity: "success", message: `${label}：${t("shadowPass")}（${Math.round((final.ms ?? 0) / 1000)}s，端口 ${final.port ?? "?"}）。` }
+					: { severity: "error", message: `${label}：${t("shadowFail")} —— ${final.reason ?? "详见隔离日志。"}` });
+			} catch (error) {
+				setFeedback({ severity: "error", message: `${label}：${friendlyError(error instanceof Error ? error.message : String(error))}` });
+			} finally {
+				setBusy(null);
+			}
+		})();
 	};
 
 	/** 一键还原：清空管理器写入的所有开关行（界面崩坏后的自救入口）。 */
@@ -676,6 +822,13 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 							{t("updateAll")} ({updatable.length})
 						</button>
 					) : null}
+					{/* 1.1.6（新需求 7）：360 式批量 —— 全选/取消全选可更新行（勾选后出批量工具条） */}
+					{updatable.length > 0 ? (
+						<button type="button" onClick={toggleSelectAll} disabled={busy !== null}
+							style={{ ...buttonStyle, fontWeight: selected.size === updatable.length && selected.size > 0 ? 600 : 400 }}>
+							{selected.size === updatable.length && selected.size > 0 ? t("deselectAll") : t("selectAllUpdatable")}
+						</button>
+					) : null}
 					{embedded ? (
 						updatable.length > 0 ? (
 							<button type="button" onClick={() => setOnlyUpdatableSelf((v) => !v)}
@@ -811,6 +964,47 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 				</p>
 			) : null}
 
+			{/* 1.1.6（item 2）：更新进度块 —— 跑批期间 1.5s 轮询，逐包状态一目了然 */}
+			{progress !== null && progress.state !== "idle" ? (
+				<div style={{ margin: "6px 0", padding: "8px 10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-2)" }}>
+					<p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: progress.state === "failed" ? "var(--dsw-alias-state-error-primary)" : progress.state === "done" ? "var(--dsw-alias-state-success-primary, #22c55e)" : "var(--dsw-alias-label-primary)" }}>
+						{progress.state === "running"
+							? `⏳ ${t("progressRunning")} ${progress.done ?? 0}/${progress.total ?? 0}${progress.current ? ` · ${progress.current}` : ""}`
+							: progress.state === "done"
+								? `✅ ${progress.summary ?? t("progressDone")}`
+								: `❌ ${progress.reason ?? t("progressFailed")}`}
+					</p>
+					{(progress.items ?? []).length > 0 ? (
+						<ul style={{ margin: "6px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2, maxHeight: 132, overflowY: "auto" }}>
+							{progress.items.map((item) => (
+								<li key={item.packageName} style={{ fontSize: 11.5, color: "var(--dsw-alias-label-secondary)" }}>
+									{item.packageName} — {item.status ?? "?"}{item.message ? `：${item.message}` : ""}
+								</li>
+							))}
+						</ul>
+					) : null}
+				</div>
+			) : null}
+
+			{/* 1.1.6（新需求 7）：360 式批量工具条 —— 勾选后一键更新 / 组合预演所选 */}
+			{selected.size > 0 ? (
+				<div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", margin: "6px 0", padding: "7px 10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-2)" }}>
+					<span style={{ fontSize: 12, fontWeight: 600 }}>{t("batchSelected")} {selected.size}</span>
+					<button type="button" onClick={updateSelected} disabled={busy !== null}
+						style={{ ...buttonStyle, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", color: "#fff", fontWeight: 600 }}>
+						{t("batchUpdateSelected")}
+					</button>
+					<button type="button" onClick={() => startShadowTest([...selected])} disabled={busy !== null}
+						title={t("batchCombinedHint")}
+						style={{ ...buttonStyle, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", fontWeight: 600 }}>
+						{t("batchCombinedTest")}
+					</button>
+					<button type="button" onClick={() => setSelected(new Set())} style={{ ...buttonStyle, fontSize: 11 }}>
+						{t("batchCancel")}
+					</button>
+				</div>
+			) : null}
+
 			{/* 折叠分组（按必要程度） */}
 			{sections.length > 1 ? (
 				<div style={{ display: "flex", gap: 6, justifyContent: "flex-end", fontSize: 12 }}>
@@ -878,6 +1072,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 										const running = busy === `entry:${entry.entryId}` || busy === `update:${entry.packageName}`;
 										const updating = busy === `update:${entry.packageName}` || busy === "update:all";
 										const canUpdate = entry.needsUpdate === true && entry.managed && !updating;
+										// 1.1.6（item 1）：该行的隔离预演状态（「预演」按钮启动，行内小字实时显示）
+										const rowShadow = shadowStates[entry.packageName];
 										// 第三方配置出口：只有**已注册**的键才产生按钮/出口（未注册 = 无按钮、不调用 renderSlot）
 										const entrySurfaces = canRenderSurfaces ? surfacesFor.get(entry.entryId) : undefined;
 										const rowSurface = entrySurfaces?.rows?.[0];
@@ -895,6 +1091,18 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 												minWidth: 0
 											}}>
 											<div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+												{/* 1.1.6（新需求 7）：360 式批量勾选 —— 只给可更新行出勾选框 */}
+												{entry.managed && entry.needsUpdate === true ? (
+													<input
+														type="checkbox"
+														checked={selected.has(entry.packageName)}
+														disabled={busy !== null}
+														aria-label={`${entry.configId}: 勾选以批量更新/组合预演`}
+														title="勾选后可用上方批量工具条一键更新或组合预演"
+														onChange={() => toggleSelectRow(entry.packageName)}
+														style={{ flex: "none", width: 14, height: 14, accentColor: "var(--dsw-alias-state-business-primary, #4f8cff)", cursor: "pointer" }}
+													/>
+												) : null}
 												<span title={entry.error ?? undefined} style={{ display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 86, fontSize: 12, color: statusMeta.color }}>
 													<i style={{ width: 9, height: 9, borderRadius: "50%", background: statusMeta.color, display: "inline-block", flex: "none" }} />
 													{t(statusMeta.key)}
@@ -1057,6 +1265,12 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 																	style={{ ...buttonStyle, flex: "none", fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>
 																	{t("updateInternal")}
 																</button>
+																{/* 1.1.6（item 1）：行内隔离预演 —— 装+起都在隔离环境，不动正在跑的插件 */}
+																<button type="button" onClick={() => startShadowTest(entry.packageName)} disabled={busy !== null}
+																	title={t("shadowTestHint")}
+																	style={{ ...buttonStyle, flex: "none", fontSize: 11, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", whiteSpace: "nowrap" }}>
+																	{t("shadowTest")}
+																</button>
 															</>
 														) : null}
 														{entry.protected ? (
@@ -1098,6 +1312,15 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 													) : null}
 												</div>
 											</div>
+											{rowShadow ? (
+												<p style={{ margin: "6px 0 0", fontSize: 11.5, color: rowShadow.state === "pass" ? "var(--dsw-alias-state-success-primary, #22c55e)" : rowShadow.state === "fail" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-tertiary)" }}>
+													🧪 {t("shadowTestTag")}：{rowShadow.state === "running"
+														? `进行中（阶段 ${rowShadow.phase ?? "…"}${rowShadow.spec ? ` · ${rowShadow.spec}` : ""}）`
+														: rowShadow.state === "pass"
+															? `通过 —— 隔离环境装得起、起得来（${Math.round((rowShadow.ms ?? 0) / 1000)}s，端口 ${rowShadow.port ?? "?"}）`
+															: `失败 —— ${rowShadow.reason ?? "详见隔离日志。"}`}
+												</p>
+											) : null}
 											{panelOpen ? (
 												<div data-plugin-config-entry={openConfig} style={{
 													marginTop: 8,
@@ -3135,6 +3358,22 @@ const zh = {
 	updateInternal: "内置",
 	updateInternalHint: "使用管理器内置下载器（HTTP/P2P/aria2），不走浏览器下载",
 	updateAll: "检查更新",
+	// 1.1.6：隔离预演（item 1）/ 批量更新（新需求 7）/ 进度（item 2）
+	shadowTest: "预演",
+	shadowTestHint: "在隔离环境把这个版本完整装一遍、起一遍（不动正在运行的插件；结果在行内实时显示）",
+	shadowTestTag: "隔离预演",
+	shadowPass: "预演通过 —— 隔离环境装得起、起得来",
+	shadowFail: "预演失败",
+	selectAllUpdatable: "全选可更新",
+	deselectAll: "取消全选",
+	batchSelected: "已选",
+	batchUpdateSelected: "一键更新所选",
+	batchCombinedTest: "组合预演所选",
+	batchCombinedHint: "把所选包放进同一个隔离环境一起装一遍、起一遍（单独预演请用每行的「预演」按钮）",
+	batchCancel: "取消选择",
+	progressRunning: "更新进行中",
+	progressDone: "更新完成",
+	progressFailed: "更新失败",
 	upToDate: "已是最新版本",
 	notManaged: "随安装更新",
 	updateAvailable: "可更新",
@@ -3286,7 +3525,7 @@ const zh = {
 	// —— 操作历史 ——
 	history: "历史",
 	historyTitle: "操作历史",
-	historyHint: "最近 20 次操作（卸载/开关/场景/重置），可一键撤销",
+	historyHint: "最近 20 次操作（卸载/更新/开关/场景/重置），可一键撤销",
 	historyEmpty: "暂无操作记录。",
 	historyUndo: "撤销",
 	historyUndone: "已撤销",
@@ -3441,6 +3680,22 @@ const en = {
 	updateInternal: "Built-in",
 	updateInternalHint: "Use the manager's built-in downloader (HTTP/P2P/aria2) instead of the browser",
 	updateAll: "Check updates",
+	// 1.1.6: isolated dry run (item 1) / batch update (new 7) / progress (item 2)
+	shadowTest: "Dry run",
+	shadowTestHint: "Installs and boots this version in an isolated environment (running plugins untouched); progress shows inline",
+	shadowTestTag: "Isolated dry run",
+	shadowPass: "Dry run passed — installs and boots in isolation",
+	shadowFail: "Dry run failed",
+	selectAllUpdatable: "Select updatable",
+	deselectAll: "Deselect all",
+	batchSelected: "Selected",
+	batchUpdateSelected: "Update selected",
+	batchCombinedTest: "Combined dry run",
+	batchCombinedHint: "Install all selected packages together in one isolated environment (use each row's Dry run for a single one)",
+	batchCancel: "Clear selection",
+	progressRunning: "Updating",
+	progressDone: "Update finished",
+	progressFailed: "Update failed",
 	upToDate: "Already up to date",
 	notManaged: "ships with install",
 	updateAvailable: "updates",
@@ -3592,7 +3847,7 @@ const en = {
 	// —— Operation history ——
 	history: "History",
 	historyTitle: "Operation history",
-	historyHint: "Last 20 operations (uninstall/toggle/scenario/reset), one-click undo",
+	historyHint: "Last 20 operations (uninstall/update/toggle/scenario/reset), one-click undo",
 	historyEmpty: "No operations yet.",
 	historyUndo: "Undo",
 	historyUndone: "undone",
@@ -3685,7 +3940,8 @@ async function apply(ctx) {
 			// 全量刷新 = 165 包 × 所有源，放宽到 4 分钟（网络正常约 20-30s）
 			refresh: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.refresh(), "检查更新", 120000)),
 			setEnabled: async (entryId, enabled) => unwrap(await withTimeout(scope.remote.pluginManagerPro.setEnabled(entryId, enabled), "切换插件状态")),
-			update: async (packageNames) => unwrap(await withTimeout(scope.remote.pluginManagerPro.update(packageNames), "更新插件")),
+			// 1.1.6（item 4）：更新超时放宽到 5 分钟（真超时了客户端还会转后台监视）
+			update: async (packageNames) => unwrap(await withTimeout(scope.remote.pluginManagerPro.update(packageNames), "更新插件", 300000)),
 			setSources: async (sources, options) => unwrap(await withTimeout(scope.remote.pluginManagerPro.setSources(sources, options ?? null), "保存更新源")),
 			resetToggles: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.resetToggles(), "重置开关")),
 			diagnose: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.diagnose(), "诊断")),
@@ -3725,7 +3981,11 @@ async function apply(ctx) {
 			officialSetVersionExemption: async (packageVersion, runtimeVersion) => unwrap(await withTimeout(scope.remote.pluginManagerPro.officialSetVersionExemption(packageVersion, runtimeVersion), "撤销版本豁免", 120000)),
 			// 1.1.5：自更新预演（启动很快，真正的结果靠轮询 selfUpdateTestStatus）
 			selfUpdateTest: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateTest(), "启动预演", 30000)),
-			selfUpdateTestStatus: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateTestStatus(), "读取预演状态", 20000))
+			selfUpdateTestStatus: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateTestStatus(), "读取预演状态", 20000)),
+			// —— 1.1.6：更新进度轮询（item 2）+ 用户 mod 隔离预演（item 1；packageName 数组 = 组合预演）——
+			updateProgress: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.updateProgress(), "读取更新进度", 20000)),
+			modShadowTest: async (packageName) => unwrap(await withTimeout(scope.remote.pluginManagerPro.modShadowTest(packageName), "启动插件预演", 30000)),
+			modShadowTestStatus: async (packageName) => unwrap(await withTimeout(scope.remote.pluginManagerPro.modShadowTestStatus(packageName), "读取预演状态", 20000))
 		};
 		// C3：旧的 `settings.plugin.item`（旧设置页插件配置卡片）在 0.1.7 已无声明者 —— 整段读取与渲染均已删除，
 		// 第三方配置改由下面两个 0.1.7 现役槽位承担（键规则见 configSurfacesFor）。
@@ -3840,7 +4100,9 @@ async function apply(ctx) {
 		scope.slots.inject("settings.plugins.tab", () => scope.slots.register({
 			name: "settings.plugins.tab",
 			id: "pluginManagerPro",
-			order: 60,
+			// 1.1.6（item 3）：order 从 60 提到 5 —— 官方清单 tab（order 10）不再是设置首屏，
+			// 本 tab 排到它前面，点开「插件管理」即达主面板，架空官方「内置插件」慢入口。
+			order: 5,
 			label: () => t("settingsEntryLabel"),
 			locale: NS,
 			inject: () => ({

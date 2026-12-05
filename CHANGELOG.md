@@ -12,9 +12,42 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.1.6] - 2026-12-05
+
+> 定位：累积体验更新 —— 修 6 个真实使用中的痛点 + 2 个新能力（批量一键更新 / 组合隔离预演）。 六个痛点都来自装机实测：①隔离测试只覆盖自更新、不覆盖用户 mod；②更新过程无可见反馈； ③设置页里「内置插件」弹窗嵌套入口太慢；④弱网下更新 RPC 超时后静默、要手动刷新才发现装好了； ⑤操作回滚对「更新插件」无效；⑥更新缺少 engines/peer 版本范围等关键校验。 本地待发的文案修正 c955b9d 仍在本版内。
+
+### Added · 新增
+
+- **用户 mod 隔离预演（item 1 + 新需求 8）**
+- 自更新预演链路（1.1.5 的 `lib/shadow-boot.mjs`）推广到任意用户插件：行内「预演」按钮—— 在隔离 `DSH_HOME` + 临时端口（33090 起）把目标版本完整装一遍、起一遍，跑完即清理，**不碰正在运行的插件**。
+- **组合预演**：勾选多个包（≤20）后「组合预演所选」——同一隔离环境逐个装完再起一遍； `link:`/`workspace:` 本地依赖自动跳过（全跳过则明确报错）。`shadow-boot` 新增 `specs` 数组路径（`normalizeSpecsOption`）。
+- 状态轮询：客户端 1.5s 轮 `modShadowTestStatus`（上限 6 分钟），行内小字实时显示阶段；结果按行缓存在会话内。
+- key 约定：组合预演用 `"__combined__"`，单包用包名；logTag 分别为 `modShadowTestCombined` / `modShadowTest`。
+- **360 式批量更新（新需求 7）**
+- 可更新行出勾选框；工具栏「全选可更新/取消全选」；勾选后出批量工具条：**一键更新所选 / 组合预演所选 / 取消选择**。
+- `updateAll` 支持名单覆盖（批量条传勾选名单，不传 = 原全量行为）；跑批完成自动清空勾选。
+- **更新进度可见反馈（item 2）**
+- 新增 `lib/update-progress.mjs`：进程内进度状态机（`createUpdateProgress`，running/done/failed + 逐包 items）。
+- 客户端跑批期间 1.5s 轮询 `updateProgress` 渲染进度块（总体 X/Y + 当前包 + 逐包状态，maxHeight 132 可滚动）； busy 结束后补拉一拍收尾快照，8s 后清空。
+
+### Changed · 变更
+
+- RPC 面：新增 `updateProgress` / `modShadowTest(packageName | packageName[])` / `modShadowTestStatus(packageName)` 三条（`lib/remote.js`）；`modShadowTest` 参数 schema 为 `string | string[≤20]` union。
+- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 三个 UI 特性的功能增长，实测 366,453 B / 99,016 B；提额理由写在 `test-bundle.mjs` 注释里）。
+- `lib/index.js` 静态依赖面不变（update-gate / update-progress 均动态 import，不进 host 白名单）。
+
+### Fixed · 修复
+
+- **弱网更新超时静默（item 4）**：client 端 `update` RPC 超时从 30s 放宽到 **300s**；仍超时的转「后台进行中」—— `watchProgressInBackground` 每 3s 轮进度（上限 10 分钟），done/failed 自动补报 + 刷新快照，不再要求用户手动刷新。 need-download 120s 没等到落盘同理：转 10 分钟后台监视（15s 轮 `checkDownloads`），装好自动提示。
+- **更新不可回滚（item 5）**：`updateOne`/`update` 成功后按包写 `recordHistory`（`restore-version` 形态，记录更新前版本），历史面板对「更新插件」也能一键撤销（`pnpm add name@旧版`）。历史提示文案同步补上「更新」。
+- **更新缺少版本范围等校验（item 6）**：新增 `lib/update-gate.mjs`（参考 dshmarket 校验口径）：缩略 packument 之外**全量拉取目标版本 manifest**，校验 `engines`、`peerDependencies` 范围（`classifyPeerRange` 九态分类）、显式/隐式上界、host 内核版本要求；**硬拦**降级 / below-min / 显式 above-max / requirements-unmet / peer 范围冲突，**软告警**隐式上界 / peer 缺失 / peer 范围未知；registry 不可达时 fail-open（不因校验器自身故障挡更新）。 `assessUpdateTargets` 把校验结果并进每包的 needsUpdate 判定。
+- **「内置插件」慢入口（item 3）**：drydock tab 的 `settings.plugins.tab` slot order 从 60 提到 **5**—— 官方清单 tab（order 10）不再是设置首屏，点开「插件管理」即达主面板，架空弹窗嵌套的慢路径。
+
+> 完整发布说明：[`docs/releases/1.1.6.md`](docs/releases/1.1.6.md)
+
 ## [1.1.5] - 2026-12-03
 
-> 定位：官方内置页提速 + 自更新预演 + 门禁现代化。 1.1.4 留下的唯一大慢点（「官方内置」页每次切过去 ~0.7s，真机经常破 1s）在本版从数据路径上解决： 清单改由宿主侧缓存提供，UI 不再每次付引擎 `listBundles()` 的 ~650ms。 同时给自更新加了「测试（隔离预演）」按钮：先在隔离 `DSH_HOME` + 临时端口把目标版本完整装一遍、起一遍， 跑完即清理，不碰正在运行的引擎。 门禁侧做了一轮现代化：依赖更新（dependabot 分组）、CI 增加 Node 24 腿、一…
+> 发布记录：2026-12-03 经 CI / OIDC Trusted Publishing 发布（release run 47129754975 = success）： npm `latest=1.1.5`、attestation 2 条（补上了 1.1.4 手工 webauth 缺失的 provenance）、 registry tarball sha256 `4647c3a9…` 与本地/GitHub Release 资产三方一致；3080 已装 registry 版并复测。 定位：官方内置页提速 +…
 
 ### Changed · 变更
 
