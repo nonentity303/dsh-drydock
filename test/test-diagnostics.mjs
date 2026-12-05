@@ -84,6 +84,31 @@ function putJson(file, value) {
 	put(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+/**
+ * 造一个**真实** asar 归档（归档头 + 单条目），用于断言"按 asar 头只读解析"。
+ * 格式与 electron asar 一致：`[4][headerSize][headerSize-4][jsonSize][json...padding][data]`，
+ * 文件数据起点 = 8 + headerSize。
+ */
+function writeAsar(resources, entryName, payload) {
+	const payloadBytes = Buffer.from(payload, "utf8");
+	const manifest =
+		entryName === "desktop-runtime.json"
+			? { files: { "desktop-runtime.json": { size: payloadBytes.length, offset: "0" } } }
+			: { files: { dsh: { files: { "desktop-runtime.json": { size: payloadBytes.length, offset: "0" } } } } };
+	const json = Buffer.from(JSON.stringify(manifest), "utf8");
+	const padded = Buffer.alloc(Math.ceil(json.length / 4) * 4);
+	json.copy(padded);
+	const headerSize = 8 + padded.length;
+	const header = Buffer.alloc(16 + padded.length);
+	header.writeUInt32LE(4, 0);
+	header.writeUInt32LE(headerSize, 4);
+	header.writeUInt32LE(headerSize - 4, 8);
+	header.writeUInt32LE(json.length, 12);
+	padded.copy(header, 16);
+	mkdirSync(resources, { recursive: true });
+	writeFileSync(join(resources, "app.asar"), Buffer.concat([header, payloadBytes]));
+}
+
 const WEB_PATCH = [
 	"# fixture patch（前 400 字符内必须能看到假 token，供脱敏断言用）",
 	"- id: demo-plugin",
@@ -740,17 +765,72 @@ await check("C-28 桌面宿主找不到安装目录：unavailable + 中文原因
 	return "unavailable";
 });
 
-await check("C-29 打包态 app.asar（单个归档文件）：读不到内部路径时降级 warning + 说明", async () => {
+await check("C-29 非归档 / 坏归档的 app.asar：降级 warning + 中文说明，不崩", async () => {
 	const focused = await collect({ resourcesDirs: [archiveResources] });
 	const section = sectionOf(focused, "desktop-host");
 	eq(section.status, "warning", `打包态应为 warning，实际 ${section.status}`);
 	eq(focused.desktopHost.found, true, "有 app.asar / versions.json 时应算找到安装目录");
-	eq(focused.desktopHost.release, null, "打包态读不到 release");
+	eq(focused.desktopHost.release, null, "坏归档读不到 release");
 	const runtimeItem = section.items.find((item) => item.k === "desktop-runtime.json");
 	ok(runtimeItem, "缺 desktop-runtime.json 项");
-	ok(/app\.asar 是打包归档/.test(runtimeItem.note ?? ""), `应提示 app.asar 是归档、普通 Node 读不到内部路径：${runtimeItem.note ?? "（无 note）"}`);
+	ok(/app\.asar 是打包归档/.test(runtimeItem.note ?? ""), `应提示 app.asar 是归档：${runtimeItem.note ?? "（无 note）"}`);
+	ok(/[\u4e00-\u9fff]/.test(String(runtimeItem.v)), `失败原因必须是中文：${runtimeItem.v}`);
 	ok(focused.desktopHost.asarBytes > 0, "应报出 app.asar 文件大小（只读事实）");
-	return "warning + 归档说明";
+	return "warning + 中文归档说明";
+});
+
+await check("C-38 真 app.asar（归档根，社区改造版布局）：读出 release + dshVersion，且只读前部", async () => {
+	const resources = join(tmpRoot, "next-resources");
+	const release = { version: "2.0.24-next", dshVersion: "0.2.2-rc.5", hostProtocolVersion: 4, nodeVersion: "22.20.0", pnpmVersion: "11.28.5" };
+	const big = {
+		schemaVersion: 1,
+		release,
+		platform: "win32",
+		archs: ["x64"],
+		sharedPackages: [],
+		files: Array.from({ length: 4000 }, (_, index) => ({ path: `dsh/entry-${index}.js`, bytes: 1000 + index, sha256: "0".repeat(64) }))
+	};
+	writeAsar(resources, "desktop-runtime.json", JSON.stringify(big));
+	const focused = await collect({ resourcesDirs: [resources] });
+	const section = sectionOf(focused, "desktop-host");
+	eq(section.status, "ok", `归档根布局应 ok：${section.reason ?? ""}`);
+	eq(focused.desktopHost.release.version, "2.0.24-next", "归档根布局的 release.version 不对");
+	eq(focused.desktopHost.release.dshVersion, "0.2.2-rc.5", "dshVersion 必须读出来");
+	ok(focused.desktopHost.read.fileBytes > 0, "应报出描述符大小");
+	ok(focused.desktopHost.read.readBytes <= focused.desktopHost.read.fileBytes, "读的字节不能超过文件大小");
+	ok(focused.desktopHost.read.readBytes <= 128 * 1024, `只读前 128 KiB：实际 ${focused.desktopHost.read.readBytes}`);
+	ok(section.items.some((item) => item.k === "release.dshVersion" && item.v === "0.2.2-rc.5"), "报告段必须单列 release.dshVersion");
+	return `2.0.24-next / dsh ${focused.desktopHost.release.dshVersion} / 读 ${focused.desktopHost.read.readBytes} B`;
+});
+
+await check("C-39 真 app.asar（dsh/ 子目录，官方 0.2.2-rc.5 布局）：同样按归档头读取", async () => {
+	const resources = join(tmpRoot, "official-resources");
+	writeAsar(resources, "dsh/desktop-runtime.json", JSON.stringify({ schemaVersion: 1, release: HOST_RELEASE, platform: "win32", arch: "x64", sharedPackages: [], files: [] }));
+	const focused = await collect({ resourcesDirs: [resources] });
+	const section = sectionOf(focused, "desktop-host");
+	eq(section.status, "ok", `官方 dsh/ 布局应 ok：${section.reason ?? ""}`);
+	eq(focused.desktopHost.release.version, HOST_RELEASE.version, "官方布局 release.version 不对");
+	eq(focused.desktopHost.release.dshVersion, null, "官方 release 没有 dshVersion，不许编");
+	ok(!section.items.some((item) => item.k === "release.dshVersion"), "没有 dshVersion 时不显示该行");
+	return `official ${focused.desktopHost.release.version}`;
+});
+
+await check("C-40 doctor：桌面宿主段 / 宿主描述段 / 内核三处一致（同一份安装目录候选）", async () => {
+	const resources = join(tmpRoot, "next-cli-resources");
+	writeAsar(
+		resources,
+		"desktop-runtime.json",
+		JSON.stringify({ schemaVersion: 1, release: { version: "2.0.24-next", dshVersion: "0.2.2-rc.5", hostProtocolVersion: 4 }, platform: "win32", archs: ["x64"], sharedPackages: [], files: [] })
+	);
+	const result = runCli(["--json", "--home", fixtureHome, "--profile", "desktop"], {
+		env: { ...fixtureEnv, DSH_DESKTOP_RESOURCES_DIR: resources }
+	});
+	eq(result.code, 0, result.stderr);
+	const report = JSON.parse(result.stdout);
+	eq(report.desktopHost.release.version, "2.0.24-next", "报告段的 release 不对");
+	eq(report.hostDescriptor.descriptor.shell?.version, "2.0.24-next", "宿主描述段 shell 不对");
+	eq(report.hostDescriptor.descriptor.kernel?.version, "0.2.2-rc.5", "宿主描述段内核应取 release.dshVersion");
+	return "shell 2.0.24-next / kernel 0.2.2-rc.5";
 });
 
 await check("C-30 系统 dsh（npm 全局）与桌面自带运行时分开报，不混为一个", async () => {

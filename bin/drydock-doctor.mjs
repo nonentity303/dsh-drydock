@@ -28,7 +28,7 @@ import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { collectDiagnostics, defaultResourcesDirs, renderReport, SCHEMA } from "../lib/diagnostics.mjs";
+import { collectDiagnostics, defaultResourcesDirs, discoverDesktopInstalls, renderReport, SCHEMA } from "../lib/diagnostics.mjs";
 import { hostProfilePath, readHostProfile, resolveHostForm } from "../lib/host-profile.mjs";
 import { auditModules } from "../lib/host-registry.mjs";
 import { describeHost, formatHostLine } from "../lib/host-descriptor.mjs";
@@ -268,13 +268,14 @@ function sanitizeDescriptor(descriptor) {
  * 宿主描述段（T1，只读）：`describeHost()` 是纯查询视图，不写首启画像、不改能力表、不接管社区客户端。
  * `--home` 已给时把 `DSH_HOME` 注入探测（与报告其它段落同一个 home 口径），绝不写任何文件。
  */
-function collectHostDescriptor({ dshHome, resolveBase = null }) {
+function collectHostDescriptor({ dshHome, resolveBase = null, resourcesDirs = [] }) {
 	const home = typeof dshHome === "string" && dshHome !== "" ? dshHome : null;
 	const env = home === null ? process.env : { ...process.env, DSH_HOME: home };
 	try {
 		// resolveBase 显式给 profile 目录：内核版本的同源兜底只从「这个 profile」的依赖树解析，
 		// 不用 process.cwd()（否则从别的 DSH 检出目录启动时可能读到另一份 app-boot）。
-		const options = typeof resolveBase === "string" && resolveBase !== "" ? { env, resolveBase } : { env };
+		const options = { env, resourcesDirs };
+		if (typeof resolveBase === "string" && resolveBase !== "") options.resolveBase = resolveBase;
 		const descriptor = describeHost(options);
 		return { ok: true, line: formatHostLine(descriptor), descriptor: sanitizeDescriptor(descriptor), message: null };
 	} catch (error) {
@@ -489,16 +490,20 @@ async function main() {
 		}
 	}
 
+	// 安装目录候选：默认（DSH_DESKTOP_RESOURCES_DIR / resourcesPath / execPath 反推）+ 自定义安装根扫描。
+	// 「桌面宿主」段与「宿主描述」段必须吃同一份候选 —— 否则同一台机器上会出现一段有版本、一段 shell=null。
+	const resourcesDirs = [...new Set([...defaultResourcesDirs({}), ...discoverDesktopInstalls({ env: process.env })])];
 	const diagnostics = await collectDiagnostics({
 		dshHome: args.home,
 		profile: args.profile,
-		includeLogs: args.includeLogs
+		includeLogs: args.includeLogs,
+		resourcesDirs
 	});
 	// 注意：diagnostics 里的路径已被脱敏（`~`），不能拿去读盘；这三段用真实 home 重新解析。
 	const realHome = resolveRealHome({ requested: args.home });
 	const profileDirForSections = pickInventoryProfileDir({ dshHome: realHome, requested: args.profile });
 	const hostStrip = collectHostStrip({ dshHome: realHome });
-	const hostDescriptor = collectHostDescriptor({ dshHome: realHome, resolveBase: profileDirForSections });
+	const hostDescriptor = collectHostDescriptor({ dshHome: realHome, resolveBase: profileDirForSections, resourcesDirs });
 	const compatGate = collectCompatGate({ descriptorSection: hostDescriptor });
 	const patchInventory = collectPatchInventory({ dshHome: realHome, requested: args.profile });
 	const text = args.json

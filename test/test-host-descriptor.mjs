@@ -482,7 +482,36 @@ group("⑪ 内核同源兜底：probeHostVersion 读不到时从 @deepseek-ai/ds
 	assertEq(dNone.kernel.version, null, "没有同源包时内核仍为 null（第 ⑥ 组既有断言不变）");
 });
 
-// ---------------------------------------------------------------- 汇总
+// ---------------------------------------------------------------- ⑫ 安装目录资源优先
+
+group("⑫ 安装目录 resources 优先：归档根/解包副本可读，release.dshVersion 作为内核证据（社区改造版）", () => {
+	// ① 只有安装目录里的描述符（社区改造版形态：release 对象 + dshVersion），profile 里没有
+	const fx = makeFixture("resources-root", { official: true, runtime: null });
+	const resources = join(fx.base, "resources");
+	mkdirSync(resources, { recursive: true });
+	writeFileSync(
+		join(resources, "desktop-runtime.json"),
+		JSON.stringify({ schemaVersion: 1, release: { version: "2.0.24-next", dshVersion: "0.2.2-rc.5", hostProtocolVersion: 4 }, platform: "win32", archs: ["x64"], sharedPackages: [], files: [] }),
+		"utf8"
+	);
+	const d = describeOn(fx, { resourcesDirs: [resources] });
+	assertEq(d.form, "desktop", "form");
+	assertEq(d.shell.version, "2.0.24-next", "shell 版本来自安装目录里的 desktop-runtime.json");
+	assertEq(d.kernel.version, "0.2.2-rc.5", "有 release.dshVersion 时内核取它，不用本机依赖树兜底");
+	assertEq(d.kernel.source, "desktop-runtime.json", "kernel.source 指向桌面运行时元数据");
+	assert(d.evidence.some((e) => e.signal === "hostVersion" && e.matched === true), "必须记一条命中的 hostVersion 证据");
+	assert(!d.warnings.some((w) => w.code === "shell-version-unavailable"), "拿到壳版本时不许报 shell-version-unavailable");
+	assertEq(desktopRuntimeInfo({ dshHome: fx.home, homeDir: fx.base, env: fx.env, resourcesDirs: [resources] })?.release, "2.0.24-next", "desktopRuntimeInfo 也要走安装目录");
+
+	// ② 安装目录与 profile 同时有：安装目录优先（profile 的旧值不得覆盖真实壳版本）
+	const fx2 = makeFixture("resources-vs-profile", { official: true, runtime: { release: "0.2.2-rc.5" } });
+	const resources2 = join(fx2.base, "resources");
+	mkdirSync(resources2, { recursive: true });
+	writeFileSync(join(resources2, "desktop-runtime.json"), JSON.stringify({ release: "2.0.24-next" }), "utf8");
+	const d2 = describeOn(fx2, { resourcesDirs: [resources2] });
+	assertEq(d2.shell.version, "2.0.24-next", "安装目录优先于 profile 旧格式");
+});
+
 
 try {
 	for (const dir of tmpRoots) rmSync(dir, { recursive: true, force: true });

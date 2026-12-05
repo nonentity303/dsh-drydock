@@ -763,6 +763,33 @@
 
 > 完整发布说明：[`docs/releases/RELEASE_NOTES_0.7.3.md`](docs/releases/RELEASE_NOTES_0.7.3.md)
 
+## [1.1.7-desktop.1]（预发布·桌面通道）
+
+> 通道：desktop（`npm dist-tag desktop`）。预发布形态，不会覆盖 `latest`（`latest` 仍是 1.1.7）。 安装：`dsh plugin --profile desktop add dsh-drydock@desktop`（或显式 `@1.1.7-desktop.1`）。 版本口径见 [`../版本与轨道.md`](../版本与轨道.md)：核心版本 `1.1.7` + 桌面通道后缀 `.1`。
+
+### Added · 新增
+
+- `lib/desktop-runtime.mjs`：`readResourcesRuntime()` / `normalizeRelease()` / 读取上限常量（纯只读，无写盘、无 spawn）。
+- `test/test-diagnostics.mjs`：C-38 归档根布局、C-39 `dsh/` 官方布局（真 asar 头，断言有界读取与 `dshVersion`）、 C-40 doctor JSON 三处版本一致；C-29 改为「非归档/坏归档 → 中文降级说明」。
+- `test/test-host-descriptor.mjs` ⑫：安装目录优先、`dshVersion` 作为内核证据（社区改造版形态）。
+
+### Fixed · 修复
+
+- **桌面宿主：按 asar 归档头只读解析 `desktop-runtime.json`（新增 `lib/desktop-runtime.mjs`）**
+- 普通 Node 进程读不到 `app.asar` 归档内部路径，之前只能报 `warning`；现在自己解析归档头，按条目读内容前 128 KiB。
+- 位置同时支持 **归档根**（社区改造版，如 anywhere-labs 的 DSH NEXT）与 **`dsh/` 子目录**（官方 0.2.2-rc.5， `main.js` 里 `resources.dsh = join(app.getAppPath(), "dsh")`），以及 `app.asar.unpacked` / 已解包副本。
+- `release` 同时支持**字符串**（旧格式）与**对象**（`version` / `hostProtocolVersion` / `nodeVersion` / `pnpmVersion`），对象里若带 `dshVersion`（社区改造版的「内置 dsh 版本」）一并读出并在报告里单列。
+- 有界读取：归档头 ≤ 16 MiB、描述符内容 ≤ 128 KiB，绝不整读 4.7 MB 的 `files` 清单。
+- 坏归档 / 找不到条目一律给中文原因（`warning` + `error`），不崩、不静默。
+- **doctor 两段用同一份安装目录候选（issue #18 的直接症状）**
+- `discoverDesktopInstalls()` 的结果之前只喂给 `collectDiagnostics()`，没喂给 `describeHost()`；现在两段共用 `defaultResourcesDirs() + discoverDesktopInstalls()` 的去重集合 → 「桌面宿主」段与「宿主描述」段版本一致。
+- **内核版本以宿主自带运行时为第一证据**
+- `release.dshVersion` 存在时直接作为 `kernel.version`（来源 `desktop-runtime.json`）；只有它缺失才回落原口径（profile 依赖树 / `@deepseek-ai/dsh-app-boot`），不再拿本机 web profile 的版本顶替桌面宿主。
+- **安装目录优先于 profile 旧格式**
+- 壳版本读取顺序：安装目录资源 → profile 内 `desktop-runtime.json`（旧字符串 / `appVersion` 仍兼容）；两者都有时以安装目录为准。
+
+> 完整发布说明：[`docs/releases/1.1.7-desktop.1.md`](docs/releases/1.1.7-desktop.1.md)
+
 ## [1.1.0-desktop.3]（预发布·桌面通道）
 
 > 发布日期：待发布（真机验收结论回填后再发） 通道：desktop（`npm dist-tag desktop`）；本版本不会动 `latest`。 版本口径见 [`../版本与轨道.md`](../版本与轨道.md)：桌面适配/迭代走预发布后缀，不顶动核心版本号。 相对 `1.1.0-desktop.2` 的增量：3080/3081 mod 列表一致性修复 ＋ 启动配置差异感知（DESIGN_1.0.5 方案 A/B/C/D）。
