@@ -1767,6 +1767,177 @@ try {
 	process.exitCode = 1;
 }
 
-if (!renderError && !failError && !marketError && !marketError2 && !marketFallbackShapeError && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketAltError && !marketFallbackError && !shadowUpdateError) {
+// ---- 1.1.7：更新前预演策略（逐个独立 / 组合 / 全环境）+ 批量「预演并更新全部」不再直更
+let policyError = null;
+try {
+	const entriesPolicy = [...entries, {
+		entryId: "e7", configId: "second-mod", moduleName: "second-mod", packageName: "second-mod",
+		description: "第二个待更插件", necessity: "optional", enabled: true, phase: "active", error: null,
+		protected: false, protectionReason: null, archived: false, origin: "user",
+		installedVersion: "2.0.0", latestVersion: "2.1.0", updateSource: "官方源 (npm)", needsUpdate: true, managed: true
+	}];
+	const policyPassSteps = [
+		{ phase: "prepare", ok: true, ms: 100 }, { phase: "install", ok: true, ms: 800 },
+		{ phase: "start", ok: true, ms: 1200 }, { phase: "ready", ok: true, ms: 900 },
+		{ phase: "stop", ok: true, ms: 200 }, { phase: "cleanup", ok: true, ms: 60 }
+	];
+	const passResult = (key) => ({ state: "pass", packageName: key, ms: 3800, port: 33091, reason: null, logTail: "", steps: policyPassSteps, phase: "cleanup" });
+	const makePolicyApi = (rehearsal, overrides = {}) => {
+		const policyCalls = { set: [], test: [], status: [], update: [], browser: [] };
+		const apiPolicy = {
+			...api,
+			list: async () => makeSnapshot(entriesPolicy),
+			refresh: async () => makeSnapshot(entriesPolicy),
+			getUpdateConfig: async () => ({ rehearsal }),
+			setUpdateConfig: async (config) => { policyCalls.set.push(config); return config; },
+			updateProgress: async () => ({ state: "idle" }),
+			modShadowTest: async (...callArgs) => {
+				// 宿主 remote 描述符要求 2 个参数（与 typert 的 arity 校验同口径）：
+				// 少传一个在真机上会得到 "expected 2 argument(s), got 1" —— 这里用同样严格的桩守住。
+				if (callArgs.length < 2) throw new Error("client api: pluginManagerPro/modShadowTest expected 2 argument(s), got 1");
+				const [targets, options] = callArgs;
+				policyCalls.test.push({ targets, options: options ?? null });
+				return { state: "running", packageName: Array.isArray(targets) ? targets.join(" + ") : targets, ms: null, port: null, phase: "prepare", reason: null, logTail: "", steps: [] };
+			},
+			modShadowTestStatus: async (key) => {
+				policyCalls.status.push(key);
+				return overrides.status ? overrides.status(key) : passResult(key);
+			},
+			updateBrowser: async (names) => {
+				policyCalls.browser.push(names);
+				return { items: names.map((n) => ({ packageName: n, status: "up-to-date", message: null, installedVersion: "2.1.0", latestVersion: "2.1.0" })), snapshot: makeSnapshot(entriesPolicy) };
+			},
+			update: async (names) => {
+				policyCalls.update.push(names);
+				return { items: names.map((n) => ({ packageName: n, status: "updated", message: "ok", installedVersion: "2.1.0", latestVersion: "2.1.0" })), snapshot: makeSnapshot(entriesPolicy) };
+			}
+		};
+		return { apiPolicy, policyCalls };
+	};
+	const openPolicyRoot = async (apiPolicy) => {
+		const root = document.createElement("div");
+		document.body.appendChild(root);
+		const instance = createRoot(root);
+		await act(async () => { instance.render(React.createElement(PluginManagerTab, { ...apiPolicy, t })); });
+		await settle();
+		return { root, instance };
+	};
+	const closeDialog = async (root) => {
+		const dialog = root.querySelector("[data-shadow-update-dialog]");
+		if (!dialog) return;
+		const closeBtn = Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent.trim() === "selfUpdateClose");
+		if (closeBtn) {
+			await act(async () => { closeBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+			await settle(60);
+		}
+	};
+	const pickPolicy = async (root, value) => {
+		const select = root.querySelector("[data-rehearsal-policy] select");
+		if (!select) throw new Error("policy: rehearsal select missing");
+		select.value = value;
+		await act(async () => { select.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
+		await settle(80);
+	};
+
+	// A. 默认 combined：批量按钮先预演（绝不直更），通过后才更新
+	const { apiPolicy: apiCombined, policyCalls: callsCombined } = makePolicyApi("combined");
+	const { root: rootP1, instance: instanceP1 } = await openPolicyRoot(apiCombined);
+	const selectP1 = rootP1.querySelector("[data-rehearsal-policy] select");
+	if (!selectP1) throw new Error("policy: rehearsal select missing");
+	if (selectP1.value !== "combined") throw new Error("policy: expected combined default, got " + selectP1.value);
+	const batchP1 = rootP1.querySelector("[data-batch-rehearse]");
+	if (!batchP1) throw new Error("policy: batch rehearse button missing");
+	if (!batchP1.textContent.includes("batchUpdateAll")) throw new Error("policy: batch button should be labeled 预演并更新全部, got: " + batchP1.textContent);
+	await act(async () => { batchP1.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	const dlgP1 = rootP1.querySelector("[data-shadow-update-dialog]");
+	if (!dlgP1) throw new Error("policy: dialog did not open");
+	if (dlgP1.getAttribute("data-shadow-update-mode") !== "combined") throw new Error("policy: combined mode not propagated");
+	if (!dlgP1.textContent.includes("shadowUpdateModeCombined")) throw new Error("policy: combined mode label missing");
+	if (callsCombined.test.length !== 1) throw new Error("policy: rehearsal should start once, got " + callsCombined.test.length);
+	if (callsCombined.update.length !== 0 || callsCombined.browser.length !== 0) throw new Error("policy: batch must NOT update before the rehearsal passes");
+	const firstTest = callsCombined.test[0];
+	if (!Array.isArray(firstTest.targets) || firstTest.targets.join("+") !== "community-mod+second-mod") throw new Error("policy: combined rehearsal should get both names, got " + JSON.stringify(firstTest.targets));
+	await settle(1700);
+	const nowP1 = dlgP1.querySelector("[data-shadow-update-now]");
+	if (!nowP1) throw new Error("policy: update button missing after pass");
+	await act(async () => { nowP1.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(120);
+	if (callsCombined.update.length !== 1 || JSON.stringify(callsCombined.update[0]) !== JSON.stringify(["community-mod", "second-mod"])) {
+		throw new Error("policy: update should run once with both names, got " + JSON.stringify(callsCombined.update));
+	}
+	await closeDialog(rootP1);
+	// 切换策略 → 持久化到宿主
+	await pickPolicy(rootP1, "full");
+	if (callsCombined.set.length !== 1 || callsCombined.set[0].rehearsal !== "full") throw new Error("policy: setUpdateConfig should persist full, got " + JSON.stringify(callsCombined.set));
+	// B. full：整份依赖集一起预演（options.mode=full，轮询 __full__）
+	await act(async () => { rootP1.querySelector("[data-batch-rehearse]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	const dlgP2 = rootP1.querySelector("[data-shadow-update-dialog]");
+	if (!dlgP2) throw new Error("policy: full dialog did not open");
+	if (dlgP2.getAttribute("data-shadow-update-mode") !== "full") throw new Error("policy: full mode not propagated");
+	const fullTest = callsCombined.test[callsCombined.test.length - 1];
+	if (fullTest.options === null || fullTest.options.mode !== "full") throw new Error("policy: full rehearsal should pass {mode:'full'}, got " + JSON.stringify(fullTest.options));
+	await settle(1700);
+	if (!callsCombined.status.includes("__full__")) throw new Error("policy: full rehearsal should poll __full__, got " + JSON.stringify(callsCombined.status));
+	const nowP2 = dlgP2.querySelector("[data-shadow-update-now]");
+	if (!nowP2) throw new Error("policy: full update button missing after pass");
+	await act(async () => { nowP2.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(120);
+	if (callsCombined.update.length !== 2) throw new Error("policy: full update should run once more, got " + callsCombined.update.length);
+	await act(async () => { instanceP1.unmount(); });
+
+	// C. single：逐包独立预演（每个包一次请求 + 轮询各自 key），通过后一起更新
+	const { apiPolicy: apiSingle, policyCalls: callsSingle } = makePolicyApi("single");
+	const { root: rootP3, instance: instanceP3 } = await openPolicyRoot(apiSingle);
+	await act(async () => { rootP3.querySelector("[data-batch-rehearse]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	const dlgP3 = rootP3.querySelector("[data-shadow-update-dialog]");
+	if (!dlgP3) throw new Error("policy: single dialog did not open");
+	if (dlgP3.getAttribute("data-shadow-update-mode") !== "single") throw new Error("policy: single mode not propagated");
+	await settle(3600);
+	if (callsSingle.test.length !== 2) throw new Error("policy: single mode should rehearse each package once, got " + callsSingle.test.length);
+	if (!callsSingle.test.every((item) => typeof item.targets === "string")) throw new Error("policy: single mode must send one package name per request, got " + JSON.stringify(callsSingle.test));
+	if (!callsSingle.status.includes("community-mod") || !callsSingle.status.includes("second-mod")) throw new Error("policy: single mode should poll each package key, got " + JSON.stringify(callsSingle.status));
+	const nowP3 = dlgP3.querySelector("[data-shadow-update-now]");
+	if (!nowP3) throw new Error("policy: single mode update button missing after both passed");
+	await act(async () => { nowP3.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(120);
+	if (callsSingle.update.length !== 1 || JSON.stringify(callsSingle.update[0]) !== JSON.stringify(["community-mod", "second-mod"])) {
+		throw new Error("policy: single mode should update both passed packages, got " + JSON.stringify(callsSingle.update));
+	}
+	await act(async () => { instanceP3.unmount(); });
+
+	// D. single 部分失败：只更新通过的包，失败项进「部分预演失败」态
+	const { apiPolicy: apiPartial, policyCalls: callsPartial } = makePolicyApi("single", {
+		status: (key) => key === "second-mod"
+			? { state: "fail", packageName: key, ms: 900, port: 33091, reason: "peer mismatch", logTail: "", steps: [{ phase: "install", ok: false, ms: 500, detail: "peer mismatch" }], phase: "install" }
+			: passResult(key)
+	});
+	const { root: rootP4, instance: instanceP4 } = await openPolicyRoot(apiPartial);
+	await act(async () => { rootP4.querySelector("[data-batch-rehearse]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(3600);
+	const dlgP4 = rootP4.querySelector("[data-shadow-update-dialog]");
+	if (!dlgP4) throw new Error("policy: partial dialog missing");
+	const partialBtn = dlgP4.querySelector("[data-shadow-update-partial]");
+	if (!partialBtn) throw new Error("policy: partial state should offer updating the passed packages");
+	if (!dlgP4.textContent.includes("peer mismatch")) throw new Error("policy: partial state should show the failed package reason");
+	await act(async () => { partialBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(120);
+	// 单包走 updateOne → updateBrowser；关键：失败包（second-mod）不能进更新列表
+	if (callsPartial.browser.length !== 1 || JSON.stringify(callsPartial.browser[0]) !== JSON.stringify(["community-mod"])) {
+		throw new Error("policy: partial update must only update the passed package, got browser=" + JSON.stringify(callsPartial.browser) + " update=" + JSON.stringify(callsPartial.update));
+	}
+	if (callsPartial.update.length !== 0) throw new Error("policy: partial single-target update must not go through batch update, got " + JSON.stringify(callsPartial.update));
+	if (!rootP4.textContent.includes("shadowUpdateDone")) throw new Error("policy: partial update should finish");
+	await act(async () => { instanceP4.unmount(); });
+	console.log("RESULT: PASS - 1.1.7 rehearsal policy: batch rehearse-first (no direct update), combined/full/single modes + partial pass updates only passed packages");
+} catch (error) {
+	policyError = error;
+	console.error("POLICY ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
+if (!renderError && !failError && !marketError && !marketError2 && !marketFallbackShapeError && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketAltError && !marketFallbackError && !shadowUpdateError && !policyError) {
 	console.log("ALL RENDER TESTS PASSED");
 }

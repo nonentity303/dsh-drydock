@@ -11,7 +11,7 @@
 
 > Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, which is deprecated on npm but not deleted) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows / macOS / Linux).
 >
-> **Current version: 1.1.6** (tracks `master`). **Trust the badges**, not this line: they are the live `latest` / `desktop` / `next` versions. Snapshots (npm page, ADP catalog) may lag — take versions and install commands from the badges, `npm view dsh-drydock dist-tags`, or <https://github.com/nonentity303/dsh-drydock/blob/master/status.json>.
+> **Current version: 1.1.7** (tracks `master`). **Trust the badges**, not this line: they are the live `latest` / `desktop` / `next` versions. Snapshots (npm page, ADP catalog) may lag — take versions and install commands from the badges, `npm view dsh-drydock dist-tags`, or <https://github.com/nonentity303/dsh-drydock/blob/master/status.json>.
 > ⚠️ A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly. Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
 
 ## Five signature features

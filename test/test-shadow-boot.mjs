@@ -343,6 +343,82 @@ await check("CLI 帮助不再声称隔离目录在工作区里", async () => {
 	assert(resolve(tmpdir()).toLowerCase().slice(0, 3).length === 3, "tmpdir 可解析");
 });
 
+// ---------------------------------------------------------------- ⑪ 1.1.7 隔离 pnpm store（真机 bug 回归）
+// 事故：自更新「预演当前版本」装同名同版本包时，pnpm 全局 store 的**共享硬链接 inode** 被 link/unlink，
+// 真实 profile 里 `lib/client.js` 的 ctime 改变 → DSH 客户端 HMR 按 mtime+ctime+size 算 rev → 重载
+// dsh-drydock 客户端 → 布局 retainMainPanels 把 activePanelId 清空 → 界面莫名切回会话。
+// 修法：预演的所有 `dsh plugin add/install` 都带 `--config.store-dir=<dshHome>/pnpm-store`，
+// 不让隔离 profile 的硬链接指向真实 store 的 inode；并补 `--config.minimumReleaseAge=0`（模板 profile 没这条）。
+
+await check("隔离 pnpm store：所有 plugin add 都带隔离 store-dir 与 minimumReleaseAge=0", async () => {
+	const { options, fake } = scenario();
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok");
+	const expectedStore = join(SHADOW_HOME, "pnpm-store");
+	const addCalls = fake.calls.filter((call) => call.args.includes("plugin"));
+	assert(addCalls.length > 0, "应有 plugin add 调用");
+	for (const call of addCalls) {
+		assert(call.args.includes("--config.store-dir=" + expectedStore), "缺少隔离 store 参数：" + call.args.join(" "));
+		assert(call.args.includes("--config.minimumReleaseAge=0"), "缺少 minimumReleaseAge=0：" + call.args.join(" "));
+	}
+	eq(result.storeDir, expectedStore, "result.storeDir");
+});
+
+await check("组合预演：每一个 add 也带隔离 store 参数", async () => {
+	const { options, fake } = scenario();
+	const result = await runShadowBoot({ ...options, specs: ["a@1.0.0", "b@2.0.0"] });
+	eq(result.ok, true, "ok");
+	const adds = fake.calls.filter((call) => call.args.includes("plugin"));
+	eq(adds.length, 2, "组合预演应逐个装 2 次");
+	for (const call of adds) assert(call.args.includes("--config.store-dir=" + join(SHADOW_HOME, "pnpm-store")), "组合预演缺隔离 store");
+});
+
+// ---------------------------------------------------------------- ⑫ 1.1.7 全环境预演（整份 profile 依赖集）
+
+await check("全环境预演：一条 add 装完整份依赖集 + spec 标 full-env + 结果带 store", async () => {
+	const fullDeps = { "dsh-drydock": "1.1.7", "some-plugin": "2.0.0", "@scope/other": "3.1.4" };
+	const { options, fake } = scenario({ extra: { fullDeps } });
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok：" + String(result.reason ?? ""));
+	eq(result.spec, "full-env:3", "spec");
+	const addCalls = fake.calls.filter((call) => call.args.includes("plugin"));
+	eq(addCalls.length, 1, "全环境应一次装完（一条 plugin add）");
+	const args = addCalls[0].args;
+	for (const spec of ["dsh-drydock@1.1.7", "some-plugin@2.0.0", "@scope/other@3.1.4"]) {
+		assert(args.includes(spec), "缺少依赖 " + spec + "：" + args.join(" "));
+	}
+	assert(/全环境预演已装入 3 个包/.test(JSON.stringify(result.steps)), "install 步骤应说明全环境：" + JSON.stringify(result.steps));
+	eq(result.storeDir, join(SHADOW_HOME, "pnpm-store"), "storeDir");
+});
+
+await check("全环境预演：依赖超过 60 个时分批装，不撞命令行长度", async () => {
+	const fullDeps = {};
+	for (let i = 0; i < 70; i += 1) fullDeps["pkg-" + i] = "1.0.0";
+	const { options, fake } = scenario({ extra: { fullDeps } });
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok");
+	const addCalls = fake.calls.filter((call) => call.args.includes("plugin"));
+	eq(addCalls.length, 2, "70 个依赖应分 2 批（60 + 10）");
+	eq(result.spec, "full-env:70", "spec");
+});
+
+await check("全环境预演：安装失败 → phase=install 且原因写明全环境", async () => {
+	const { options } = scenario({ addCode: 1, addStderr: "ERR_PNPM_PEER_DEP_ISSUES peer boom", extra: { fullDeps: { a: "1.0.0" } } });
+	const result = await runShadowBoot(options);
+	eq(result.ok, false, "ok");
+	eq(result.phase, "install", "phase");
+	assert(/全环境预演安装失败/.test(result.reason ?? ""), "原因应写明全环境：" + result.reason);
+});
+
+await check("fullDeps 为空/非法 → 不当作全环境，回落单包 spec 路径", async () => {
+	const { options, fake } = scenario({ extra: { fullDeps: {} } });
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok");
+	eq(result.spec, "dsh-drydock@1.1.5", "空 fullDeps 应回落单包 spec");
+	const addCalls = fake.calls.filter((call) => call.args.includes("plugin"));
+	assert(addCalls.some((call) => call.args.includes("dsh-drydock@1.1.5")), "应走单包路径");
+});
+
 // ---------------------------------------------------------------- 汇总
 
 let passed = 0;

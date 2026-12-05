@@ -328,6 +328,43 @@ ok(sidecar.overrides.source["dsh-v08-demo"] === undefined, "sidecar override res
 const del = await svc.scenarioDelete(sid);
 ok(del.scenarios.length === 0, "scenarioDelete");
 
+// ---- 10b. 1.1.7 更新预演策略（侧车持久化 + 全环境依赖集构建）----
+const updateCfg0 = svc.getUpdateConfig();
+ok(updateCfg0.rehearsal === "combined", "1.1.7: 默认预演策略 combined（绝不默认跳过预演）");
+const savedUpdateCfg = await svc.setUpdateConfig({ rehearsal: "full" });
+ok(savedUpdateCfg.rehearsal === "full", "1.1.7: setUpdateConfig full");
+const sidecarUpdate = JSON.parse(readFileSync(join(profileDir, "plugin-manager.json"), "utf8"));
+ok(sidecarUpdate.update?.rehearsal === "full", "1.1.7: 预演策略已持久化到侧车 update.rehearsal");
+let badModeRejected = false;
+try { await svc.setUpdateConfig({ rehearsal: "off" }); } catch { badModeRejected = true; }
+ok(badModeRejected, "1.1.7: 非法预演策略明确拒绝（不是静默改成默认值）");
+// 全环境依赖集：只收 registry 依赖；link:/file:/git 一律跳过并报出
+const savedDepsForFull = svc.profileDeps;
+svc.profileDeps = { "reg-pkg": "^1.2.3", "link-dep": "link:../x", "file-dep": "file:../y", "git-dep": "github:a/b" };
+const fullDepsBuilt = svc.buildFullEnvDeps([]);
+svc.profileDeps = savedDepsForFull;
+ok(fullDepsBuilt.deps["reg-pkg"] === "^1.2.3", "1.1.7: 全环境依赖集保留 registry 依赖（解析不到已装版本时回落声明 spec）");
+ok(fullDepsBuilt.deps["link-dep"] === undefined && fullDepsBuilt.deps["file-dep"] === undefined && fullDepsBuilt.deps["git-dep"] === undefined, "1.1.7: 全环境依赖集排除本地/文件/git 依赖");
+ok(fullDepsBuilt.skipped.includes("link-dep") && fullDepsBuilt.skipped.includes("file-dep") && fullDepsBuilt.skipped.includes("git-dep"), "1.1.7: 被跳过的依赖会写进 skipped");
+// 已装版本优先（不让范围升级混进全环境预演）
+mkdirSync(join(profileDir, "node_modules", "dsh-fake-full-env"), { recursive: true });
+writeFileSync(join(profileDir, "node_modules", "dsh-fake-full-env", "package.json"), JSON.stringify({ name: "dsh-fake-full-env", version: "9.9.9" }), "utf8");
+const savedDepsForFull2 = svc.profileDeps;
+svc.profileDeps = { "dsh-fake-full-env": "^9.0.0" };
+const fullDepsInstalled = svc.buildFullEnvDeps([]);
+svc.profileDeps = savedDepsForFull2;
+ok(fullDepsInstalled.deps["dsh-fake-full-env"] === "9.9.9", "1.1.7: 未更新的插件按已装精确版本进全环境（不让 ^ 范围悄悄升级）");
+// 全环境槽：状态投影可读 + 依赖集为空时明确失败（不启动隔离安装、不白等）
+const fullIdle = await svc.modShadowTestStatus("__full__");
+ok(fullIdle.packageName === "全环境" && fullIdle.state === "idle", "1.1.7: modShadowTestStatus 支持 __full__（全环境槽）");
+const savedDepsForEmpty = svc.profileDeps;
+svc.profileDeps = {};
+const fullEmpty = await svc.modShadowTest(["not-managed"], { mode: "full" });
+svc.profileDeps = savedDepsForEmpty;
+ok(fullEmpty.state === "fail" && /没有可安装的 profile 依赖/.test(fullEmpty.reason ?? ""), "1.1.7: 全环境预演在依赖集为空时明确失败（不启动隔离安装）");
+// 清理夹具包，避免影响后续只读/体检断言
+rmSync(join(profileDir, "node_modules", "dsh-fake-full-env"), { recursive: true, force: true });
+
 // ---- 11. 卸载回滚路径：让备份丢失后卸载失败场景（模拟 pnpm 失败难；改验证 manifest 不存在时不崩）----
 const previewMissing = await svc.uninstallPreview(["not-a-pkg"]);
 ok(previewMissing.packages[0].canUninstall === false && previewMissing.packages[0].spec === null, "preview unknown pkg => not-managed");

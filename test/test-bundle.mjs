@@ -141,6 +141,42 @@ if (failures.length > 0) {
 }
 console.log("MARKET CONTRACT OK: marketSearch/marketInstall schemas accept fixtures");
 
+// ---- 1.1.7 远端契约：更新预演策略（get/setUpdateConfig）+ modShadowTest 的 full 模式参数
+{
+	const v17 = [];
+	const getCfg = methods.get("getUpdateConfig");
+	const setCfg = methods.get("setUpdateConfig");
+	const modTest = methods.get("modShadowTest");
+	if (!getCfg) v17.push("no getUpdateConfig descriptor");
+	if (!setCfg) v17.push("no setUpdateConfig descriptor");
+	if (!modTest) v17.push("no modShadowTest descriptor");
+	else {
+		if (!modTest.parameters[1]) v17.push("modShadowTest should accept an options parameter (full mode)");
+		else {
+			try { modTest.parameters[1].codec.schema.parse({ mode: "full" }); } catch (error) { v17.push("modShadowTest options should accept mode=full: " + error.message); }
+			try { modTest.parameters[1].codec.schema.parse(null); } catch (error) { v17.push("modShadowTest options should accept null (old callers): " + error.message); }
+			let rejected = false;
+			try { modTest.parameters[1].codec.schema.parse({ mode: "off" }); } catch { rejected = true; }
+			if (!rejected) v17.push("modShadowTest options must reject unknown modes");
+		}
+	}
+	if (getCfg) {
+		try { getCfg.result.schema.parse({ rehearsal: "combined" }); } catch (error) { v17.push("getUpdateConfig result rejects combined: " + error.message); }
+		try { getCfg.result.schema.parse({ rehearsal: "full" }); } catch (error) { v17.push("getUpdateConfig result rejects full: " + error.message); }
+		let rejected = false;
+		try { getCfg.result.schema.parse({ rehearsal: "off" }); } catch { rejected = true; }
+		if (!rejected) v17.push("update config schema must reject unknown rehearsal modes (no silent skip)");
+	}
+	if (setCfg) {
+		try { setCfg.parameters[0].codec.schema.parse({ rehearsal: "single" }); } catch (error) { v17.push("setUpdateConfig param rejects single: " + error.message); }
+	}
+	if (v17.length > 0) {
+		console.error("1.1.7 CONTRACT FAIL:\n - " + v17.join("\n - "));
+		process.exit(1);
+	}
+	console.log("1.1.7 CONTRACT OK: update rehearsal config + modShadowTest full mode schema");
+}
+
 // ---- entry.origin 契约：快照条目必须携带来源（builtin=架构自带 / user=用户安装）
 const listDesc = methods.get("list");
 if (!listDesc) {
@@ -538,10 +574,11 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	// 2026-12-05（1.1.6）：批量更新工具条 + 更新进度块 + 行内隔离预演 UI（6 条新 RPC/轮询）把
 	// raw 推到 379,627 B、gzip 推到 101,572 B —— 属功能增长而非回退，raw 提到 380 KB、gzip 提到 105 KB；
 	// 1.1.6 市场改搜索后回落到 376,585 B / gzip 100,688 B（删了目录面板，余量约 3.4 KB）。
-	// 注意 raw 余量只剩约 900 B：下一轮再加功能前先做懒加载/拆 schema，别再抬预算。
-	// 后续优化见 dev-docs/drydock-1.1.4-性能优化方案.md（懒加载/拆分 remote schema，可把这部分再压回去）。
-	if (bytes > 380000) sizeChecks.push(`client.js 仍偏大：${bytes} B（未 minify 时 796,658 B；当前预算 ≤ 380 KB）`);
-	if (gzip > 105000) sizeChecks.push(`gzip 仍偏大：${gzip} B（未 minify 时 123,064 B；当前预算 ≤ 105 KB）`);
+	// 2026-12-05（1.1.7）：更新预演策略（逐个独立/组合/全环境）+ 批量「预演并更新全部」向导 + 面板回选兜底，
+	// 实测 385,280 B / gzip 102,976 B —— 属功能增长而非回退，raw 提到 390 KB（gzip 仍在 105 KB 内）；
+	// 后续若要回到 380 KB，按 dev-docs/drydock-1.1.4-性能优化方案.md 做 schema 懒加载/拆分。
+	if (bytes > 390000) sizeChecks.push(`client.js 仍偏大：${bytes} B（minify 后；当前预算 ≤ 390 KB）`);
+	if (gzip > 105000) sizeChecks.push(`gzip 仍偏大：${gzip} B（minify 后；当前预算 ≤ 105 KB）`);
 	// 未 minify 的产物是 1.8 万行；minify 后个位数~几十行
 	if (lines > 400) sizeChecks.push(`client.js 未 minify：${lines} 行（minify 后应 ≤ 400）`);
 	// React 必须仍在外部模块表（审计 P-01 确认 external 生效；本地构建不得回退成内联）

@@ -206,7 +206,7 @@ function ShowMoreSentinel({ onReveal }) {
 	return <li ref={sentinelRef} aria-hidden="true" style={{ height: 1, margin: 0, padding: 0, listStyle: "none" }} />;
 }
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
 	const [request, setRequest] = useState(0);
 	const [onlyUpdatableSelf, setOnlyUpdatableSelf] = useState(false);
 	const [query, setQuery] = useState("");
@@ -243,6 +243,9 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const [shadowUpdateTarget, setShadowUpdateTarget] = useState(null); // 1.1.6 预演并更新向导：{ targets: [entry, ...] }，null=关闭
 	// 1.1.6（新需求 7）：360 式批量勾选 —— 勾选可更新行 → 工具条一键更新 / 组合预演。
 	const [selected, setSelected] = useState(() => new Set());
+	// 1.1.7：更新前预演策略（single=逐个独立 / combined=本批组合 / full=全环境）。
+	// 读不到宿主设置（旧宿主/RPC 失败）时保持 combined —— **绝不静默跳过预演**。
+	const [rehearsal, setRehearsal] = useState("combined");
 
 	// 第三方配置槽位的**已注册键**（响应式：槽位 ledger 变化即重渲染）。
 	// renderSlot 由声明了 plugins.* children 的那条 main 注册（框架契约）提供；
@@ -676,8 +679,47 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			updateAll(targets.map((entry) => entry.packageName));
 			return;
 		}
-		setShadowUpdateTarget({ targets });
+		// 1.1.7：按用户设置的预演策略打开向导（所选子集同样遵循策略）
+		setShadowUpdateTarget({ targets, mode: rehearsal });
 	};
+	/** 1.1.7：批量「预演并更新全部」—— 不再有跳过预演的直更快路径（用户明确要求：先预演后更新）。 */
+	const openBatchRehearsal = () => {
+		const targets = updatable;
+		if (targets.length === 0) return;
+		if (!shadowAvailable) {
+			// 旧宿主没有预演 RPC：明确告知“已跳过预演”，不假装跑过
+			setFeedback({ severity: "warning", message: shadowRpc?.reason ?? t("shadowUpdateUnavailable") });
+			updateAll(targets.map((entry) => entry.packageName));
+			return;
+		}
+		setShadowUpdateTarget({ targets, mode: rehearsal });
+	};
+	/** 1.1.7：切换并持久化预演策略；保存失败回滚选择并如实报错。 */
+	const changeRehearsal = (mode) => {
+		if (mode === rehearsal) return;
+		const previous = rehearsal;
+		setRehearsal(mode);
+		if (typeof setUpdateConfig !== "function") return;
+		setUpdateConfig({ rehearsal: mode }).then(
+			() => setFeedback({ severity: "success", message: t("updateRehearsalSaved") }),
+			(error) => {
+				setRehearsal(previous);
+				setFeedback({ severity: "error", message: `${t("updateRehearsalSaveFailed")}（${String(error?.message ?? error)}）` });
+			}
+		);
+	};
+	useEffect(() => {
+		let alive = true;
+		if (typeof getUpdateConfig !== "function") return undefined;
+		getUpdateConfig().then(
+			(config) => {
+				const next = config?.rehearsal;
+				if (alive && (next === "single" || next === "combined" || next === "full")) setRehearsal(next);
+			},
+			() => { /* 读不到就保持 combined：预演绝不跳过 */ }
+		);
+		return () => { alive = false; };
+	}, [getUpdateConfig]);
 	/** 全选/取消全选可更新行；单行勾选。 */
 	const toggleSelectAll = () => setSelected((current) => (current.size === updatable.length ? new Set() : new Set(updatable.map((entry) => entry.packageName))));
 	const toggleSelectRow = (packageName) => setSelected((current) => {
@@ -694,7 +736,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			updateOne(entry);
 			return;
 		}
-		setShadowUpdateTarget({ targets: [entry] });
+		setShadowUpdateTarget({ targets: [entry], mode: "single" });
 	};
 
 	/** 一键还原：清空管理器写入的所有开关行（界面崩坏后的自救入口）。 */
@@ -866,10 +908,25 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 						/>
 					</label>
 					{updatable.length > 0 ? (
-						<button type="button" onClick={updateAll} disabled={busy !== null}
-							style={{ ...buttonStyle, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", color: "#fff", fontWeight: 600 }}>
-							{t("updateAll")} ({updatable.length})
-						</button>
+						<>
+							{/* 1.1.7：批量更新必须“先预演后更新”（用户明确要求）——不再有直更快路径 */}
+							<button type="button" data-batch-rehearse onClick={openBatchRehearsal} disabled={busy !== null}
+								title={t("batchUpdateAllHint")}
+								style={{ ...buttonStyle, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", color: "#fff", fontWeight: 600 }}>
+								{t("batchUpdateAll")} ({updatable.length})
+							</button>
+							{/* 1.1.7：更新前预演策略（宿主侧车持久化；旧宿主读不到时保持 combined） */}
+							<label data-rehearsal-policy title={t("updateRehearsalHint")} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap" }}>
+								{t("updateRehearsalLabel")}
+								<select value={rehearsal} onChange={(event) => changeRehearsal(event.currentTarget.value)} disabled={busy !== null}
+									aria-label={t("updateRehearsalLabel")}
+									style={{ fontSize: 11.5, borderRadius: 6, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", color: "var(--dsw-alias-label-primary)", padding: "3px 4px", cursor: "pointer" }}>
+									<option value="single">{t("updateRehearsalSingle")}</option>
+									<option value="combined">{t("updateRehearsalCombined")}</option>
+									<option value="full">{t("updateRehearsalFull")}</option>
+								</select>
+							</label>
+						</>
 					) : null}
 					{/* 1.1.6（新需求 7）：360 式批量 —— 全选/取消全选可更新行（勾选后出批量工具条） */}
 					{updatable.length > 0 ? (
@@ -1415,11 +1472,16 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 				<ShadowUpdateDialog
 					t={t}
 					targets={shadowUpdateTarget.targets}
+					mode={shadowUpdateTarget.mode ?? "combined"}
 					modShadowTest={typeof modShadowTest === "function" ? modShadowTest : null}
 					modShadowTestStatus={typeof modShadowTestStatus === "function" ? modShadowTestStatus : null}
-					runUpdate={shadowUpdateTarget.targets.length === 1
-						? () => updateOne(shadowUpdateTarget.targets[0])
-						: () => updateAll(shadowUpdateTarget.targets.map((entry) => entry.packageName))}
+					runUpdate={(names) => {
+						const wanted = Array.isArray(names) && names.length > 0
+							? shadowUpdateTarget.targets.filter((entry) => names.includes(entry.packageName))
+							: shadowUpdateTarget.targets;
+						if (wanted.length === 1) return updateOne(wanted[0]);
+						return updateAll(wanted.map((entry) => entry.packageName));
+					}}
 					onClose={() => setShadowUpdateTarget(null)}
 				/>
 			) : null}
@@ -3012,12 +3074,20 @@ function SettingsEntryPanel({ t, openSidebar }) {
  * 阶段步骤条（prepare→…→cleanup）实时推进；预演**通过后才出现「立即更新」**，
  * 点击后执行真正的更新（单包 updateOne / 批量 updateAll），进度与逐包结果走列表上方的进度块。
  * targets：[{ packageName, version?, latestVersion? }]（单包 1 项 / 批量 ≤20 项）。
+ *
+ * 1.1.7：按用户设置的策略选择预演方式（`mode`）：
+ *   · `single`：逐个独立预演 —— 每次隔离环境只装该包的目标版本，逐包记结果；只更新通过的包；
+ *   · `combined`：本批待更新包放进同一个隔离环境组合预演（原 1.1.6 行为）；
+ *   · `full`：全环境预演 —— 宿主把整份 profile 依赖集 + 本批目标版本一起装、一起起（键 `__full__`）。
+ * 通过才出现「立即更新」；部分通过（single）时只更新通过项，失败项列出原因可重试。
  */
-function ShadowUpdateDialog({ t, targets, modShadowTest, modShadowTestStatus, runUpdate, onClose }) {
-	const [phase, setPhase] = useState("shadow"); // shadow | pass | fail | updating | done | error
+function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modShadowTestStatus, runUpdate, onClose }) {
+	const [phase, setPhase] = useState("shadow"); // shadow | pass | partial | fail | updating | done | error
 	const [test, setTest] = useState(null);
 	const [message, setMessage] = useState(null);
 	const [elapsed, setElapsed] = useState(0);
+	// single 模式：逐包结果（[{ packageName, ok, reason }]）
+	const [results, setResults] = useState([]);
 	const alive = useRef(true);
 	const startedAt = useRef(Date.now());
 	useEffect(() => () => {
@@ -3040,18 +3110,71 @@ function ShadowUpdateDialog({ t, targets, modShadowTest, modShadowTestStatus, ru
 		};
 	}, [phase]);
 
-	const shadowKey = targets.length === 1 ? targets[0].packageName : "__combined__";
+	const isSingle = mode === "single";
+	const isFull = mode === "full";
+	const names = targets.map((entry) => entry.packageName);
+	/** 一次请求/轮询用的槽位键（宿主侧：单包=包名 / 组合=__combined__ / 全环境=__full__）。 */
+	const shadowKey = isFull ? "__full__" : targets.length === 1 ? targets[0].packageName : "__combined__";
 
 	/**
 	 * 1.1.6（复核修复 H1）：宿主对组合预演只保留一个 `__combined__` 槽。
 	 * 如果上一批组合预演还在跑（用户取消弹窗后宿主不中断），这一批拿到的可能是**上一批**的
 	 * running/pass —— 于是从没预演过的包也能拿到「通过」并直接更新（击穿「绝不盲更」）。
 	 * 这里拿到 pass 后先核对宿主张贴的 spec 是否覆盖本批每个目标；覆盖不了就判失败，让用户重试。
+	 * （全环境预演的 spec 是整份依赖集汇总，不做逐包覆盖核对——宿主侧按目标组做单飞保护。）
 	 */
-	const specCoversTargets = (test) => {
-		const spec = typeof test?.spec === "string" ? test.spec : "";
+	const specCoversTargets = (current, wanted = targets) => {
+		if (isFull) return true;
+		const spec = typeof current?.spec === "string" ? current.spec : "";
 		if (spec === "") return true; // 宿主没贴 spec（老版本）——不阻断，交给宿主的单飞保护
-		return targets.every((entry) => spec.includes(`${entry.packageName}@`));
+		return wanted.every((entry) => spec.includes(`${entry.packageName}@`));
+	};
+
+	/** 轮询一个已启动的预演直到离开 running（或超时）。 */
+	const waitShadow = async (key, initial, budgetMs) => {
+		let current = initial;
+		const deadline = Date.now() + budgetMs;
+		while (current?.state === "running" && Date.now() < deadline) {
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+			if (!alive.current) return current;
+			current = await modShadowTestStatus(key);
+			if (alive.current) setTest(current);
+		}
+		return current;
+	};
+
+	/** single 模式：逐个包独立预演（每包一个隔离环境），逐包记录通过/失败。 */
+	const runSingleTargets = async () => {
+		const collected = [];
+		for (let i = 0; i < targets.length; i += 1) {
+			if (!alive.current) return;
+			const entry = targets[i];
+			setMessage(t("shadowUpdateSingleProgress").replace("{i}", String(i + 1)).replace("{n}", String(targets.length)).replace("{pkg}", entry.packageName));
+			let current;
+			try {
+				// 恒传第二个参数（null）：宿主 remote 描述符要求 2 个参数，少传会被 arity 校验拒掉
+				current = await modShadowTest(entry.packageName, null);
+			} catch (error) {
+				current = { state: "fail", reason: String(error?.message ?? error) };
+			}
+			if (!alive.current) return;
+			setTest(current);
+			current = await waitShadow(entry.packageName, current, 240000);
+			if (!alive.current) return;
+			// 同样的 H1 保护：pass 必须覆盖本包目标版本，否则是上一场的过期结果
+			const stale = current?.state === "pass" && !specCoversTargets(current, [entry]);
+			const ok = current?.state === "pass" && !stale;
+			const reason = ok ? null
+				: stale ? t("shadowUpdateStaleSpec")
+					: current?.state === "running" ? t("shadowTestTimeout") : (current?.reason ?? t("selfUpdateTestFailed"));
+			collected.push({ packageName: entry.packageName, ok, reason });
+			setResults(collected.slice());
+			if (stale) setTest({ ...current, reason: t("shadowUpdateStaleSpec") });
+		}
+		if (!alive.current) return;
+		setMessage(null);
+		const passed = collected.filter((item) => item.ok).length;
+		setPhase(passed === collected.length ? "pass" : passed > 0 ? "partial" : "fail");
 	};
 
 	const runShadow = async () => {
@@ -3064,18 +3187,20 @@ function ShadowUpdateDialog({ t, targets, modShadowTest, modShadowTestStatus, ru
 		setElapsed(0);
 		setPhase("shadow");
 		setMessage(null);
+		setTest(null);
+		setResults([]);
 		try {
-			const request = targets.length === 1 ? targets[0].packageName : targets.map((entry) => entry.packageName);
-			let current = await modShadowTest(request);
+			if (isSingle) {
+				await runSingleTargets();
+				return;
+			}
+			const request = targets.length === 1 && !isFull ? names[0] : names;
+			const options = isFull ? { mode: "full" } : null;
+			let current = await modShadowTest(request, options);
 			if (!alive.current) return;
 			setTest(current);
-			const deadline = Date.now() + 360000;
-			while (current?.state === "running" && Date.now() < deadline) {
-				await new Promise((resolve) => setTimeout(resolve, 1500));
-				if (!alive.current) return;
-				current = await modShadowTestStatus(shadowKey);
-				if (alive.current) setTest(current);
-			}
+			// 全环境首次装整份依赖集可能要几分钟 → 预算放宽到 7 分钟（宿主侧默认 6 分钟）
+			current = await waitShadow(shadowKey, current, isFull ? 420000 : 360000);
 			if (!alive.current) return;
 			if (current?.state === "running") {
 				setPhase("fail");
@@ -3101,12 +3226,17 @@ function ShadowUpdateDialog({ t, targets, modShadowTest, modShadowTestStatus, ru
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
-	const confirmUpdate = async () => {
+	/** 本次允许更新的包：single 模式只含通过的包；其余模式整批。 */
+	const passedNames = () => (isSingle ? results.filter((item) => item.ok).map((item) => item.packageName) : names);
+
+	const confirmUpdate = async (namesOverride) => {
 		if (phase === "updating") return; // 防御性重入守卫（按钮会随 phase 卸载，这里再兜一层）
+		const wanted = Array.isArray(namesOverride) && namesOverride.length > 0 ? namesOverride : passedNames();
+		if (wanted.length === 0) return;
 		setPhase("updating");
 		setMessage(t("shadowUpdateUpdating"));
 		try {
-			const outcome = await runUpdate();
+			const outcome = await runUpdate(wanted);
 			if (!alive.current) return;
 			// 1.1.6（复核修复 M2）：更新本身失败要说出来 —— 之前无论成败都显示「已更新」。
 			if (outcome && outcome.ok === false) {
@@ -3135,36 +3265,54 @@ function ShadowUpdateDialog({ t, targets, modShadowTest, modShadowTestStatus, ru
 	const phaseOf = (id) => steps.find((step) => step.phase === id) ?? null;
 	const currentPhase = typeof test?.phase === "string" ? test.phase : "prepare";
 	const pass = phase === "pass";
+	const partial = phase === "partial";
 	const busyTesting = phase === "shadow";
 	const closed = phase === "done" || phase === "error";
 
-	const stateColor = pass ? "var(--dsw-alias-state-success-primary, #22c55e)" : phase === "fail" || phase === "error" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-state-business-primary, #4f8cff)";
+	const stateColor = pass || partial ? "var(--dsw-alias-state-success-primary, #22c55e)" : phase === "fail" || phase === "error" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-state-business-primary, #4f8cff)";
+	const modeLabel = isSingle
+		? t("shadowUpdateModeSingle").replace("{n}", String(targets.length))
+		: isFull
+			? t("shadowUpdateModeFull").replace("{n}", String(targets.length))
+			: t("shadowUpdateModeCombined").replace("{n}", String(targets.length));
 
 	return (
-		<div data-shadow-update-dialog style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+		<div data-shadow-update-dialog data-shadow-update-mode={mode} style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
 			<div role="dialog" aria-modal="true" aria-label={t("shadowUpdateDialogTitle")} style={{ width: "min(680px, 96vw)", maxHeight: "86vh", overflow: "auto", borderRadius: 12, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-0, var(--dsw-alias-bg-layer-1))", color: "var(--dsw-alias-label-primary)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12, boxShadow: "0 18px 60px rgba(0,0,0,0.45)" }}>
 				<div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
 					<h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{t("shadowUpdateDialogTitle")}</h3>
 					<span data-shadow-update-targets style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
-						{targets.length === 1
-							? <>
+						<span data-shadow-update-mode-label>{modeLabel}</span>
+						{targets.length === 1 ? (
+							<>
+								{" · "}
 								<code style={{ fontFamily: "var(--ds-font-family-code)" }}>{targets[0].packageName}</code>
 								{" "}{targets[0].installedVersion ?? "?"} → {targets[0].latestVersion ?? "?"}
 							</>
-							: t("shadowUpdateCombinedCount").replace("{n}", String(targets.length))}
+						) : isFull ? null : (
+							<>
+								{" · "}
+								{t("shadowUpdateCombinedCount").replace("{n}", String(targets.length))}
+							</>
+						)}
 					</span>
 					<span data-shadow-update-dialog-state style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, color: stateColor }}>
-						{busyTesting ? `${t("selfUpdateTesting")} ${elapsed}s` : pass ? t("selfUpdateTestPassed") : phase === "fail" ? t("selfUpdateTestFailed") : phase === "updating" ? t("shadowUpdateUpdating") : phase === "done" ? t("shadowUpdateDone") : t("selfUpdateErrorShort")}
+						{busyTesting ? `${t("selfUpdateTesting")} ${elapsed}s` : pass ? t("selfUpdateTestPassed") : partial ? t("shadowUpdatePartial") : phase === "fail" ? t("selfUpdateTestFailed") : phase === "updating" ? t("shadowUpdateUpdating") : phase === "done" ? t("shadowUpdateDone") : t("selfUpdateErrorShort")}
 					</span>
 				</div>
 
 				{targets.length > 1 ? (
 					<ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2, maxHeight: 132, overflowY: "auto" }}>
-						{targets.map((entry) => (
-							<li key={entry.packageName} style={{ fontSize: 11.5, color: "var(--dsw-alias-label-secondary)" }}>
-								<code style={{ fontFamily: "var(--ds-font-family-code)" }}>{entry.packageName}</code> {entry.installedVersion ?? "?"} → {entry.latestVersion ?? "?"}
-							</li>
-						))}
+						{targets.map((entry) => {
+							const result = results.find((item) => item.packageName === entry.packageName);
+							return (
+								<li key={entry.packageName} style={{ fontSize: 11.5, color: result !== undefined && !result.ok ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }}>
+									{isSingle && result !== undefined ? <span aria-hidden="true" style={{ marginRight: 4 }}>{result.ok ? "✓" : "✕"}</span> : null}
+									<code style={{ fontFamily: "var(--ds-font-family-code)" }}>{entry.packageName}</code> {entry.installedVersion ?? "?"} → {entry.latestVersion ?? "?"}
+									{result !== undefined && !result.ok && result.reason ? <span style={{ marginLeft: 4, color: "var(--dsw-alias-state-error-primary)" }}>（{result.reason}）</span> : null}
+								</li>
+							);
+						})}
 					</ul>
 				) : null}
 
@@ -3202,10 +3350,16 @@ function ShadowUpdateDialog({ t, targets, modShadowTest, modShadowTestStatus, ru
 							style={{ ...buttonStyle, fontWeight: 700, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "transparent", color: "#fff" }}>
 							{t("shadowUpdateNow")}
 						</button>
+					) : partial ? (
+						<button type="button" data-shadow-update-partial onClick={() => void confirmUpdate(results.filter((item) => item.ok).map((item) => item.packageName))} disabled={phase === "updating"}
+							style={{ ...buttonStyle, fontWeight: 700, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "transparent", color: "#fff" }}>
+							{t("shadowUpdatePartialNow").replace("{n}", String(results.filter((item) => item.ok).length))}
+						</button>
 					) : phase === "fail" || phase === "error" ? (
 						<button type="button" data-shadow-update-retry onClick={() => void runShadow()} style={buttonStyle}>{t("selfUpdateRetry")}</button>
 					) : null}
 					{pass ? <span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("shadowUpdatePassHint")}</span> : null}
+					{partial ? <span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("shadowUpdatePartialHint")}</span> : null}
 					{/* 1.1.6（复核修复 M7）：更新中也能关 —— 之前 updating 时禁用且遮罩不可关，单包最长要卡 150s；
 					    关闭只是收掉弹窗，更新/下载监视在后台继续（进度块与反馈条仍在页面上）。 */}
 					<button type="button" onClick={onClose} style={{ ...buttonStyle, marginLeft: "auto" }}
@@ -3639,7 +3793,7 @@ const zh = {
 	updateWithShadow: "预演并更新",
 	updateWithShadowHint: "先在隔离环境把这个版本完整装一遍、起一遍（不动正在运行的插件），通过后再更新；失败可一键回滚",
 	updateInternal: "内置",
-	updateInternalHint: "使用管理器内置下载器（HTTP/P2P/aria2），不走浏览器下载",
+	updateInternalHint: "跳过预演，直接用管理器内置下载器（HTTP/P2P/aria2）更新，仅作排障兜底",
 	updateAll: "检查更新",
 	// 1.1.6：预演并更新向导（行内单包 / 批量所选共用，UI 与自更新弹窗同形）
 	shadowUpdateDialogTitle: "预演并更新",
@@ -3663,6 +3817,23 @@ const zh = {
 	batchShadowUpdateLimit: "组合预演最多 {n} 个包，请减少勾选。",
 	batchShadowStaleSelect: "所选包已无待更新项，勾选已清空。",
 	batchCancel: "取消选择",
+	// 1.1.7：批量更新统一改成「先预演后更新」+ 用户可设预演策略
+	batchUpdateAll: "预演并更新全部",
+	batchUpdateAllHint: "按右侧预演策略先隔离预演，通过后才真正更新（不再跳过预演直接更新）",
+	updateRehearsalLabel: "预演策略",
+	updateRehearsalSingle: "逐个独立",
+	updateRehearsalCombined: "组合（本批）",
+	updateRehearsalFull: "全环境（全部插件）",
+	updateRehearsalHint: "更新前先预演：逐个独立 = 每个插件各自一个隔离环境预演；组合（本批）= 本批待更新插件放进同一个隔离环境一起预演；全环境（全部插件）= 整份插件环境（含未更新插件）一起预演，最接近真实更新",
+	updateRehearsalSaved: "预演策略已保存。",
+	updateRehearsalSaveFailed: "预演策略保存失败，已恢复原设置",
+	shadowUpdateModeSingle: "逐个独立预演（{n} 个包）",
+	shadowUpdateModeCombined: "组合预演（{n} 个包）",
+	shadowUpdateModeFull: "全环境预演（整份插件环境 + {n} 个更新）",
+	shadowUpdateSingleProgress: "独立预演 {i}/{n}：{pkg}",
+	shadowUpdatePartial: "部分预演失败",
+	shadowUpdatePartialNow: "更新通过的 {n} 个",
+	shadowUpdatePartialHint: "失败项不会被更新；原因见列表，可稍后单独重试",
 	progressRunning: "更新进行中",
 	progressDone: "更新完成",
 	progressFailed: "更新失败",
@@ -3968,7 +4139,7 @@ const en = {
 	updateWithShadow: "Dry-run & update",
 	updateWithShadowHint: "First installs and boots this version in an isolated environment (running plugins untouched), then updates; one-click rollback if it fails",
 	updateInternal: "Built-in",
-	updateInternalHint: "Use the manager's built-in downloader (HTTP/P2P/aria2) instead of the browser",
+	updateInternalHint: "Skips the rehearsal and updates with the built-in downloader (HTTP/P2P/aria2); troubleshooting fallback only",
 	updateAll: "Check updates",
 	// 1.1.6: dry-run-then-update wizard (row / batch selected share it, same UI as the self-update dialog)
 	shadowUpdateDialogTitle: "Dry-run & update",
@@ -3992,6 +4163,23 @@ const en = {
 	batchShadowUpdateLimit: "At most {n} packages per combined dry run; reduce the selection.",
 	batchShadowStaleSelect: "Nothing left to update in this selection; cleared.",
 	batchCancel: "Clear selection",
+	// 1.1.7: batch updates always rehearse first; policy is user-selectable
+	batchUpdateAll: "Rehearse & update all",
+	batchUpdateAllHint: "Runs the rehearsal policy first; only passing targets are updated (no more direct updates).",
+	updateRehearsalLabel: "Rehearsal",
+	updateRehearsalSingle: "Each alone",
+	updateRehearsalCombined: "Combined (this batch)",
+	updateRehearsalFull: "Whole env (all plugins)",
+	updateRehearsalHint: "Before updating: Each alone = one isolated rehearsal per plugin; Combined = all updates in one isolated environment; Whole env = the entire plugin environment (including non-updating plugins) rehearsed together",
+	updateRehearsalSaved: "Rehearsal policy saved.",
+	updateRehearsalSaveFailed: "Could not save the rehearsal policy; reverted",
+	shadowUpdateModeSingle: "Isolated rehearsal per plugin ({n} packages)",
+	shadowUpdateModeCombined: "Combined rehearsal ({n} packages)",
+	shadowUpdateModeFull: "Whole-environment rehearsal (entire plugin set + {n} updates)",
+	shadowUpdateSingleProgress: "Isolated rehearsal {i}/{n}: {pkg}",
+	shadowUpdatePartial: "Some rehearsals failed",
+	shadowUpdatePartialNow: "Update the {n} that passed",
+	shadowUpdatePartialHint: "Failed items are not updated; see the list for reasons and retry them separately",
 	progressRunning: "Updating",
 	progressDone: "Update finished",
 	progressFailed: "Update failed",
@@ -4220,6 +4408,50 @@ async function apply(ctx) {
 	const TYPERT_REMOTE = (await import("../lib/remote.js")).TYPERT_REMOTE;
 	const disposeRemote = await ctx.remote.$mount(TYPERT_REMOTE);
 	const disposeLocale = ctx.locale.register(NS, { zh, en });
+	/**
+	 * 1.1.7：HMR 换代码时“别把用户弹回会话”的兜底。
+	 *
+	 * 背景（真机 bug）：DSH 客户端 HMR 重建 bundle 时会先拆掉本插件的 fiber（`main/plugins` 注册随之消失），
+	 * 布局的 `retainMainPanels` 发现当前选中的面板不在了 → `activePanelId = null` → 界面回到会话页。
+	 * 自更新「预演当前版本」曾因预演安装共享 pnpm store 的 inode、把真实 profile 里 `lib/client.js` 的 ctime
+	 * 改掉而触发这条链路（已由 shadow-boot 的隔离 store 修掉根因）；这里再加一层防御：
+	 * 拆除时记下当时的面板，新代码 apply 后把它选回来（用户自己切走则不抢）。
+	 */
+	let layoutForReload = null;
+	const PANEL_RESTORE_FLAG = "__dshDrydockPanelRestore";
+	const restorePanelAfterReload = () => {
+		if (typeof window === "undefined") return;
+		const saved = window[PANEL_RESTORE_FLAG];
+		if (saved === null || saved === undefined || typeof saved.panel !== "string") return;
+		if (!Number.isFinite(saved.at) || Date.now() - saved.at > 15000) {
+			try { delete window[PANEL_RESTORE_FLAG]; } catch { /* 忽略 */ }
+			return;
+		}
+		const attempt = (left) => {
+			if (left <= 0) {
+				try { delete window[PANEL_RESTORE_FLAG]; } catch { /* 忽略 */ }
+				return;
+			}
+			const layout = layoutForReload;
+			if (layout === null || layout === undefined || typeof layout.selectPanel !== "function") {
+				setTimeout(() => attempt(left - 1), 100);
+				return;
+			}
+			try {
+				// 用户已经自己切到别的面板/会话 → 不抢
+				const active = layout.panelInfo?.getSnapshot?.()?.activePanelId ?? null;
+				if (active !== null && active !== saved.panel) {
+					delete window[PANEL_RESTORE_FLAG];
+					return;
+				}
+				layout.selectPanel(saved.panel);
+				delete window[PANEL_RESTORE_FLAG];
+			} catch {
+				setTimeout(() => attempt(left - 1), 100);
+			}
+		};
+		setTimeout(() => attempt(20), 50);
+	};
 	const feature = ctx.inject(["remote.pluginManagerPro"], (scope) => {
 		const t = scope.locale.bind(NS);
 		const unwrap = (result) => {
@@ -4280,10 +4512,17 @@ async function apply(ctx) {
 			selfUpdateTestStatus: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateTestStatus(), "读取预演状态", 20000)),
 			// —— 1.1.6：更新进度轮询（item 2）+ 用户 mod 隔离预演（item 1；packageName 数组 = 组合预演）——
 			updateProgress: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.updateProgress(), "读取更新进度", 20000)),
-			modShadowTest: async (packageName) => {
+			// 1.1.7：更新前预演策略（single / combined / full；宿主侧车持久化）
+			getUpdateConfig: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.getUpdateConfig(), "读取更新预演设置", 20000)),
+			setUpdateConfig: async (config) => unwrap(await withTimeout(scope.remote.pluginManagerPro.setUpdateConfig(config), "保存更新预演设置", 20000)),
+			modShadowTest: async (packageName, options) => {
 				// 1.1.6（复核修复 M5）：旧宿主没有这条 RPC 时给一句人话，而不是 `not a function`
 				if (typeof scope.remote?.pluginManagerPro?.modShadowTest !== "function") throw new Error("当前宿主没有预演 RPC（modShadowTest）");
-				return unwrap(await withTimeout(scope.remote.pluginManagerPro.modShadowTest(packageName), "启动插件预演", 30000));
+				// 1.1.7：options.mode="full" = 全环境预演。**必须恒传两个参数**（模式传 null）：
+				// 宿主 remote 描述符把 options 声明成必填参数，typert 客户端会按 arity 校验
+				// （少传一个 → "expected 2 argument(s), got 1"）。客户端 bundle 与本包宿主同版本发布，
+				// 不存在“新客户端连旧宿主”的混搭，所以恒传 null 是安全的。
+				return unwrap(await withTimeout(scope.remote.pluginManagerPro.modShadowTest(packageName, options ?? null), "启动插件预演", 30000));
 			},
 			modShadowTestStatus: async (packageName) => {
 				if (typeof scope.remote?.pluginManagerPro?.modShadowTestStatus !== "function") throw new Error("当前宿主没有预演状态 RPC（modShadowTestStatus）");
@@ -4452,6 +4691,8 @@ async function apply(ctx) {
 		ctx.inject(["layout"], (layoutScope) => {
 			const layout = typeof layoutScope.get === "function" ? layoutScope.get("layout") : layoutScope.layout;
 			if (layout === undefined || typeof layout.selectPanel !== "function") return;
+			// 1.1.7：留给 apply 的拆解器/HMR 兜底（拆除时读当前面板、新代码 apply 后选回来）
+			layoutForReload = layout;
 			// 设置页入口卡片上的「在侧边栏打开」也复用同一条跳转。
 			openSidebarPanel = () => {
 				try {
@@ -4466,6 +4707,8 @@ async function apply(ctx) {
 				}
 			}));
 		});
+		// 1.1.7：若本插件刚被 HMR 拆过（见 restorePanelAfterReload 的说明），main 注册就绪后把页面选回来
+		restorePanelAfterReload();
 	});
 	// 浮动救援球：设置页/其他 UI 插件损坏时仍可进入 /rescue 救援页。
 	// 支持指针拖动换位（localStorage 记忆）+ 双击打开；拖动超过阈值松手后不算点击，原地点击仍直接打开。
@@ -4539,6 +4782,15 @@ async function apply(ctx) {
 		document.body.appendChild(rescueBall);
 	}
 	return async () => {
+		// 1.1.7：拆除前先记住“用户此刻正停在插件管理页”——HMR 换代码会把 main/plugins 注册摘掉，
+		// 布局随即把 activePanelId 清成 null（界面弹回会话）；新代码 apply 时 restorePanelAfterReload() 会选回来。
+		try {
+			if (layoutForReload !== null && typeof window !== "undefined") {
+				const active = layoutForReload.panelInfo?.getSnapshot?.()?.activePanelId ?? null;
+				if (active === "plugins") window[PANEL_RESTORE_FLAG] = { panel: active, at: Date.now() };
+				else delete window[PANEL_RESTORE_FLAG];
+			}
+		} catch { /* 布局已不可用时不必恢复 */ }
 		if (rescueBall !== null && rescueBall.parentNode !== null) rescueBall.parentNode.removeChild(rescueBall);
 		await feature.dispose();
 		disposeLocale();
