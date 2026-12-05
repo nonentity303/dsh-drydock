@@ -206,7 +206,7 @@ function ShowMoreSentinel({ onReveal }) {
 	return <li ref={sentinelRef} aria-hidden="true" style={{ height: 1, margin: 0, padding: 0, listStyle: "none" }} />;
 }
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketCatalog, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketCatalog, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
 	const [request, setRequest] = useState(0);
 	const [onlyUpdatableSelf, setOnlyUpdatableSelf] = useState(false);
 	const [query, setQuery] = useState("");
@@ -440,6 +440,12 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const openMarketFor = async (entry) => {
 		const seed = String(entry.packageName ?? entry.moduleName ?? entry.configId ?? "").split("/").pop() ?? "";
 		try { if (typeof marketCatalog === "function") await marketCatalog(); } catch { /* 打开后面板自会展示加载错误 */ }
+		// 1.1.6 修复：设置页签壳（embedded）下跳到外层「插件市场」页签——原来只改本组件局部 showMarket，
+		// 用户看到「点了没反应、也没跳到市场页签」；onOpenMarket 由 PluginManagerProPage 提供。
+		if (typeof onOpenMarket === "function") {
+			onOpenMarket(seed);
+			return;
+		}
 		setMarketSeed((prev) => ({ q: seed, n: prev.n + 1 }));
 		setShowMarket(true);
 	};
@@ -2061,6 +2067,8 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 let marketCatalogCache = null;
 
 const MARKET_PAGE_SIZE = 20;
+/** 合法 npm 包名（与宿主 marketInstall 的 npm 校验同款语法）；市场空态直装兜底用。 */
+const marketNpmNameRe = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 
 /** 面板语言（zh / en，用于本地化描述与分类名）。 */
 function marketLang() {
@@ -2167,6 +2175,30 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 		setCatalog(null);
 		setLoadError(null);
 		setReloadTick((v) => v + 1);
+	};
+
+	// 1.1.6 修复：精选目录搜不到的 npm 包（如 dsh-wallpaper）给「npm 直装」兜底——
+	// marketInstall 本就接受任意合法 npm 名，装后仍过 dsh 清单校验（非插件自动移除）。
+	const installDirectNpm = async () => {
+		const name = query.trim();
+		setInstalling(name);
+		setFeedback(null);
+		try {
+			const result = await marketInstall({ name, npm: name, url: "" }, false);
+			const severity = result.status === "installed" ? "success" : result.status === "already-installed" ? "warning" : "error";
+			setFeedback({ severity, message: result.message ?? result.status });
+			if (result.status === "installed") {
+				setJustInstalled((prev) => {
+					const next = new Set(prev);
+					next.add(result.packageName ?? name);
+					return next;
+				});
+			}
+		} catch (error) {
+			setFeedback({ severity: "error", message: error instanceof Error ? error.message : String(error) });
+		} finally {
+			setInstalling(null);
+		}
 	};
 
 	const install = async (item) => {
@@ -2280,7 +2312,22 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 					<button type="button" onClick={refreshCatalog} style={{ ...buttonStyle, marginLeft: 8 }}>{t("marketRetry")}</button>
 				</p>
 			) : null}
-			{catalog !== null && visible.length === 0 && !loadError ? <p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketEmpty")}</p> : null}
+			{catalog !== null && visible.length === 0 && !loadError ? (
+				<div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+					<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketEmpty")}</p>
+					{marketNpmNameRe.test(query.trim()) ? (
+						<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+							<span style={{ fontSize: 12, color: "var(--dsw-alias-label-secondary, var(--dsw-alias-label-primary))" }}>
+								{t("marketDirectNpmHint")} <code style={{ font: "inherit" }}>{query.trim()}</code>
+							</span>
+							<button type="button" onClick={installDirectNpm} disabled={busy || installing !== null}
+								style={{ ...buttonStyle, fontWeight: 600 }}>
+								{installing === query.trim() ? "…" : t("marketDirectNpm")}
+							</button>
+						</div>
+					) : null}
+				</div>
+			) : null}
 			{shown.length > 0 ? (
 				<div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 420, overflow: "auto" }}>
 					{shown.map((item) => {
@@ -3127,6 +3174,8 @@ function PluginManagerProPage(props) {
 	const [maintTab, setMaintTab] = useState("sources");
 	const [snapshot, setSnapshot] = useState(null);
 	const [busy, setBusy] = useState(null);
+	// 1.1.6 修复：行内「市场详情」跳页签的种子——q=预置搜索词，n 递增让 MarketPanel 用 key 重挂载接收
+	const [marketSeed, setMarketSeed] = useState({ q: "", n: 0 });
 
 	// 市场/更新源/救援需要 profile 快照：原先由内嵌列表各自持有，现在外壳统一拉取
 	useEffect(() => {
@@ -3216,11 +3265,11 @@ function PluginManagerProPage(props) {
 				</TabBoundary>
 			) : null}
 
-			{tab === "list" ? <TabBoundary><PluginManagerTab {...props} embedded /></TabBoundary> : null}
+			{tab === "list" ? <TabBoundary><PluginManagerTab {...props} embedded onOpenMarket={(seedQuery) => { setMarketSeed((prev) => ({ q: seedQuery, n: prev.n + 1 })); setTab("market"); }} /></TabBoundary> : null}
 
 			{tab === "market" ? (
 				<TabBoundary>
-					<MarketPanel marketCatalog={props.marketCatalog} marketInstall={props.marketInstall} busy={busy !== null} t={t} entries={entries} />
+					<MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketCatalog={props.marketCatalog} marketInstall={props.marketInstall} busy={busy !== null} t={t} entries={entries} />
 				</TabBoundary>
 			) : null}
 
@@ -3556,6 +3605,8 @@ const zh = {
 	marketLoading: "加载目录中…",
 	marketLoadingSlow: "（弱网最多等 45 秒；已不再受更新/卸载等长任务排队影响）",
 	marketEmpty: "没有匹配的插件。",
+	marketDirectNpmHint: "精选目录没有收录该关键词。如果它是 npm 上的 DSH 插件，可以直接安装：",
+	marketDirectNpm: "从 npm 直装",
 	marketMore: "加载更多",
 	marketInstall: "安装",
 	marketConfirmInstall: "确认安装？",
@@ -3878,6 +3929,8 @@ const en = {
 	marketLoading: "Loading catalog…",
 	marketLoadingSlow: "(up to 45s on a slow network; no longer queued behind long operations)",
 	marketEmpty: "No matching plugins.",
+	marketDirectNpmHint: "Not in the curated catalog. If it is a DSH plugin on npm, you can install it directly:",
+	marketDirectNpm: "Install from npm",
 	marketMore: "Load more",
 	marketInstall: "Install",
 	marketConfirmInstall: "Confirm install?",

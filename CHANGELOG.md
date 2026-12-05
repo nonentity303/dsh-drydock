@@ -33,7 +33,7 @@
 ### Changed · 变更
 
 - RPC 面：新增 `updateProgress` / `modShadowTest(packageName | packageName[])` / `modShadowTestStatus(packageName)` 三条（`lib/remote.js`）；`modShadowTest` 参数 schema 为 `string | string[≤20]` union。
-- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 三个 UI 特性的功能增长，实测 366,453 B / 99,016 B；提额理由写在 `test-bundle.mjs` 注释里）。
+- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 三个 UI 特性 + 两处市场入口修复的功能增长，最终实测 **368,028 B / gzip 99,420 B**；提额理由写在 `test-bundle.mjs` 注释里）。
 - `lib/index.js` 静态依赖面不变（update-gate / update-progress 均动态 import，不进 host 白名单）。
 
 ### Fixed · 修复
@@ -42,6 +42,8 @@
 - **更新不可回滚（item 5）**：`updateOne`/`update` 成功后按包写 `recordHistory`（`restore-version` 形态，记录更新前版本），历史面板对「更新插件」也能一键撤销（`pnpm add name@旧版`）。历史提示文案同步补上「更新」。
 - **更新缺少版本范围等校验（item 6）**：新增 `lib/update-gate.mjs`（参考 dshmarket 校验口径）：缩略 packument 之外**全量拉取目标版本 manifest**，校验 `engines`、`peerDependencies` 范围（`classifyPeerRange` 九态分类）、显式/隐式上界、host 内核版本要求；**硬拦**降级 / below-min / 显式 above-max / requirements-unmet / peer 范围冲突，**软告警**隐式上界 / peer 缺失 / peer 范围未知；registry 不可达时 fail-open（不因校验器自身故障挡更新）。 `assessUpdateTargets` 把校验结果并进每包的 needsUpdate 判定。
 - **「内置插件」慢入口（item 3）**：drydock tab 的 `settings.plugins.tab` slot order 从 60 提到 **5**—— 官方清单 tab（order 10）不再是设置首屏，点开「插件管理」即达主面板，架空弹窗嵌套的慢路径。
+- **「市场详情」点不动（装机追加反馈 1）**：页签壳（嵌入 ProPage）下行内「市场详情」原来只改内嵌局部 `showMarket`，外层页签不动、看起来毫无反馈。现在行内按钮预取目录后经 `onOpenMarket` 把关键词 seed 抛给外层——自动切到「插件市场」页签并预置搜索词；独立（非嵌入）场景保留原内嵌面板行为。
+- **市场搜不到包是死路（装机追加反馈 2）**：市场面板只过滤 ADP 精选目录，不在目录的 npm 包必然零结果且无出路。空态现在给出「从 npm 直装」兜底（合法 npm 名才显示）：`marketInstall` 按包名直装，装后照常过 dsh 清单校验，装完在管理列表可见。
 
 > 完整发布说明：[`docs/releases/1.1.6.md`](docs/releases/1.1.6.md)
 

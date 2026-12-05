@@ -1391,6 +1391,93 @@ try {
 	process.exitCode = 1;
 }
 
-if (!renderError && !failError && !marketError && !marketError2 && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError) {
+// ---- 19.（1.1.6 修复）行内「市场详情」在页签壳下应跳外层市场页签（onOpenMarket），不再静默无反馈
+let marketJumpError = null;
+try {
+	const root18 = document.createElement("div");
+	document.body.appendChild(root18);
+	const root18Instance = createRoot(root18);
+	const jumpCalls = [];
+	await act(async () => {
+		root18Instance.render(React.createElement(PluginManagerTab, {
+			...api, t, embedded: true,
+			onOpenMarket: (seedQuery) => { jumpCalls.push(seedQuery); }
+		}));
+	});
+	await settle();
+	// 展开用户插件分区拿到行内按钮（e3 community-mod：origin=user、非 core）
+	await expandUserSection(root18);
+	await settle();
+	const row18 = Array.from(root18.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
+	if (!row18) throw new Error("market jump: community-mod row not rendered");
+	const detailBtn18 = findButton(row18, "marketDetail");
+	if (!detailBtn18) throw new Error("market jump: marketDetail button missing on user row");
+	await act(async () => { detailBtn18.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(50);
+	if (JSON.stringify(jumpCalls) !== JSON.stringify(["community-mod"])) {
+		throw new Error("market jump: onOpenMarket should fire once with the package seed, got " + JSON.stringify(jumpCalls));
+	}
+	// 嵌入模式下不应再挂内嵌市场面板（否则用户看到的是列表里多一块、而不是跳到市场页签）
+	if (root18.textContent.includes("marketSearch")) {
+		throw new Error("market jump: embedded mode must not mount the inline market panel when onOpenMarket is provided");
+	}
+	console.log("RESULT: PASS - row market-detail hands the seed to onOpenMarket (outer market tab) instead of a silent inline panel");
+} catch (error) {
+	marketJumpError = error;
+	console.error("MARKET JUMP ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
+// ---- 20.（1.1.6 修复）独立模式下「市场详情」仍走内嵌面板；目录搜不到时给「npm 直装」兜底而不是死路
+let marketFallbackError = null;
+try {
+	const root19 = document.createElement("div");
+	document.body.appendChild(root19);
+	const root19Instance = createRoot(root19);
+	const directCalls = [];
+	const apiMarket2 = {
+		...api,
+		marketCatalog: async () => marketCatalogFixture,
+		marketInstall: async (target, dryRun) => {
+			directCalls.push({ target, dryRun });
+			return { status: "installed", packageName: target.npm ?? target.name, url: "https://registry.npmjs.org/" + target.npm, method: "npm", message: "installed ok" };
+		}
+	};
+	await act(async () => {
+		root19Instance.render(React.createElement(PluginManagerTab, { ...apiMarket2, t }));
+	});
+	await settle();
+	// broken-mod 不在精选目录 fixture 里 → 行内打开市场面板后 query=broken-mod → 空态 + 直装按钮
+	await expandUserSection(root19);
+	await settle();
+	const row19b = Array.from(root19.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("broken-mod"))
+		?? Array.from(root19.querySelectorAll("li")).find((li) => li.textContent.includes("broken-mod"));
+	if (!row19b) throw new Error("market fallback: broken-mod row not found after expanding sections");
+	const detailBtn19 = Array.from(row19b.querySelectorAll("button")).find((b) => b.textContent.trim() === "marketDetail")
+		?? Array.from(root19.querySelectorAll("button")).find((b) => b.textContent.trim() === "marketDetail" && root19.contains(b));
+	if (!detailBtn19) throw new Error("market fallback: marketDetail button missing");
+	await act(async () => { detailBtn19.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(80);
+	const text19 = root19.textContent;
+	// placeholder 不进 textContent → 用面板标题 key 断言内嵌面板已打开
+	if (!text19.includes("marketTitle")) throw new Error("market fallback: inline market panel did not open in standalone mode: " + text19.slice(0, 300));
+	// 空态直装兜底：目录里没有 broken-mod → 出现「从 npm 直装」按钮
+	if (!text19.includes("marketEmpty")) throw new Error("market fallback: empty-state hint missing");
+	const directBtn = findButton(root19, "marketDirectNpm");
+	if (!directBtn) throw new Error("market fallback: direct npm install button missing for a package outside the catalog");
+	await act(async () => { directBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	if (directCalls.length !== 1 || directCalls[0].target.npm !== "broken-mod" || directCalls[0].target.name !== "broken-mod") {
+		throw new Error("market fallback: marketInstall should be called once with the npm name, got " + JSON.stringify(directCalls));
+	}
+	if (!root19.textContent.includes("installed ok")) throw new Error("market fallback: install feedback missing");
+	console.log("RESULT: PASS - standalone market panel keeps the inline behavior and offers npm direct-install for catalog misses");
+} catch (error) {
+	marketFallbackError = error;
+	console.error("MARKET FALLBACK ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
+if (!renderError && !failError && !marketError && !marketError2 && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketFallbackError) {
 	console.log("ALL RENDER TESTS PASSED");
 }
