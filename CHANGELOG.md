@@ -14,7 +14,7 @@
 
 ## [1.1.7] - 2026-12-05
 
-> 定位：修复「预演把界面弹回会话」+ 把「全部更新先预演后更新」做成用户可设策略。 两个真机 bug 都来自 1.1.6 装机实测：①自更新「预演当前版本」会莫名切回会话； ②管理器顶部「检查更新」按钮其实会跳过预演直接更新。1.1.7 修掉根因，并把「更新前怎么预演」 交给用户设置：逐个独立 / 组合（本批）/ 全环境（全部插件）。
+> 发布记录（2026-12-05 19:00 完成） - 通道：`latest`（web）；tag `v1.1.7` → CI OIDC 发布（release run `47511485365`，success），带 attestation（`GET /-/npm/v1/attestations/dsh-drydock@1.1.7` = 200，2 条：publish v0.1 + slsa provenance v1）。 - registry：`dsh-drydock@1.1.7`（dist-tags：`la…
 
 ### Added · 新增
 
