@@ -457,10 +457,16 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		}
 	});
 
-	/** 行内「市场详情」：预取目录缓存后带关键词打开市场面板（面板用 key 重挂载接收 initialQuery）。 */
-	const openMarketFor = async (entry) => {
+	/**
+	 * 行内「市场详情」：**先切页、再等结果**。
+	 *
+	 * 1.1.6 反馈：原来是「先 await marketCatalog() 预取目录、拿到全部结果才切页签」——
+	 * 目录 RPC 1~2s（弱网更久）期间按钮毫无反应，用户以为没点上。
+	 * 现在点击立刻跳到「插件市场」并把包名塞进搜索框（面板自带「加载目录中…」与失败重试），
+	 * 目录由面板自己拉（有模块级缓存，二次进入瞬时）。
+	 */
+	const openMarketFor = (entry) => {
 		const seed = String(entry.packageName ?? entry.moduleName ?? entry.configId ?? "").split("/").pop() ?? "";
-		try { if (typeof marketCatalog === "function") await marketCatalog(); } catch { /* 打开后面板自会展示加载错误 */ }
 		// 1.1.6 修复：设置页签壳（embedded）下跳到外层「插件市场」页签——原来只改本组件局部 showMarket，
 		// 用户看到「点了没反应、也没跳到市场页签」；onOpenMarket 由 PluginManagerProPage 提供。
 		if (typeof onOpenMarket === "function") {
@@ -2338,8 +2344,11 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 				</p>
 			) : null}
 			{catalog === null && !loadError ? (
-				<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
-					{t("marketLoading")} {t("marketLoadingSlow")}
+				<p data-market-loading style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
+					{query.trim() !== ""
+						? t("marketLoadingFor").replace("{q}", query.trim())
+						: t("marketLoading")}{" "}
+					{t("marketLoadingSlow")}
 				</p>
 			) : null}
 			{catalog?.source === "error" ? (
@@ -3862,6 +3871,7 @@ const zh = {
 	marketSearch: "搜索插件（名称/仓库/描述）…",
 	marketHint: "目录来自 awesome-dsh-plugin 精选收录；带 npm 包名的优先走 npm registry 直装（预构建产物），GitHub 仓库走内置下载器。装完在管理列表可见，重启后生效。",
 	marketLoading: "加载目录中…",
+	marketLoadingFor: "正在按「{q}」加载市场目录…",
 	marketLoadingSlow: "（弱网最多等 45 秒；已不再受更新/卸载等长任务排队影响）",
 	marketEmpty: "没有匹配的插件。",
 	marketDirectNpmHint: "精选目录没有收录该关键词。如果它是 npm 上的 DSH 插件，可以直接安装：",
@@ -4197,6 +4207,7 @@ const en = {
 	marketSearch: "Search plugins (name/repo/description)…",
 	marketHint: "Catalog from awesome-dsh-plugin; entries with an npm name install from the npm registry (prebuilt), GitHub repos use the built-in downloader. Installed plugins appear in the management list after restart.",
 	marketLoading: "Loading catalog…",
+	marketLoadingFor: "Loading the market catalog for “{q}”…",
 	marketLoadingSlow: "(up to 45s on a slow network; no longer queued behind long operations)",
 	marketEmpty: "No matching plugins.",
 	marketDirectNpmHint: "Not in the curated catalog. If it is a DSH plugin on npm, you can install it directly:",

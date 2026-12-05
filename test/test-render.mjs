@@ -1402,9 +1402,13 @@ try {
 	document.body.appendChild(root18);
 	const root18Instance = createRoot(root18);
 	const jumpCalls = [];
+	// 1.1.6 反馈：目录 RPC 必须**不阻塞**切页 —— 这里让它永不 resolve，
+	// 若还在「先 await 目录再切页」的旧实现，jumpCalls 会一直为空。
+	let catalogPending = 0;
 	await act(async () => {
 		root18Instance.render(React.createElement(PluginManagerTab, {
 			...api, t, embedded: true,
+			marketCatalog: () => { catalogPending += 1; return new Promise(() => {}); },
 			onOpenMarket: (seedQuery) => { jumpCalls.push(seedQuery); }
 		}));
 	});
@@ -1417,10 +1421,11 @@ try {
 	const detailBtn18 = findButton(row18, "marketDetail");
 	if (!detailBtn18) throw new Error("market jump: marketDetail button missing on user row");
 	await act(async () => { detailBtn18.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
-	await settle(50);
+	await settle(20);
 	if (JSON.stringify(jumpCalls) !== JSON.stringify(["community-mod"])) {
-		throw new Error("market jump: onOpenMarket should fire once with the package seed, got " + JSON.stringify(jumpCalls));
+		throw new Error("market jump: onOpenMarket should fire immediately (catalog must not gate the tab switch), got " + JSON.stringify(jumpCalls));
 	}
+	if (catalogPending !== 0) throw new Error("market jump: switching tabs must not require a catalog prefetch first (catalog called " + catalogPending + " times)");
 	// 嵌入模式下不应再挂内嵌市场面板（否则用户看到的是列表里多一块、而不是跳到市场页签）
 	if (root18.textContent.includes("marketSearch")) {
 		throw new Error("market jump: embedded mode must not mount the inline market panel when onOpenMarket is provided");
