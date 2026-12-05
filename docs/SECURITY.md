@@ -18,7 +18,8 @@
 | 本机 npm 全局根（Windows `%APPDATA%\npm`；macOS/Linux `npm root -g` 及常见路径） | **只读**：定位引擎自带的 `@deepseek-ai/*`、提取简介 | 否 |
 | 更新源（npm registry / GitHub / 你加的镜像） | 查询最新版本、下载归档 | **只查询**，不上传本地数据 |
 | GitHub API `api.github.com` / `raw.githubusercontent.com` / `codeload.github.com` | 读 release 与仓库 `package.json`、下载 tgz | 同上 |
-| 目录 `awesome-dsh-plugin.com/plugins.json` | 插件市场目录（host 端 10 分钟缓存） | 同上 |
+| npm 搜索端点 `registry.npmjs.org/-/v1/search` | 插件市场按关键词搜包（1.1.6 起替代第三方精选目录） | **只查询**，不上传本地数据 |
+| GitHub API `api.github.com`（`topic:dsh-plugin` 搜索） | 市场搜索在 registry 不可用时的降级兜底 | 同上 |
 | 本机回环端口 3080 / 3081 / 3082 / 4081 | 主界面 / 启动器 / 备份救援 / 守护锁；全部只绑 `127.0.0.1` | 否（不出本机） |
 | Windows 注册表 `HKCU\...\Run\DSHWebFront` + profile 内 `open-boot-autostart.vbs` / `open-boot-ui.vbs` | **仅在显式执行 `--install-autostart` 时写入**；`--uninstall-autostart` / `--uninstall` 可清理 | 否 |
 | profile 内 `.rescue-daemon.pid`、`.open-boot.pid`、`rescue-daemon.log`、`open-boot-supervisor.log`、`health.log` | 守护 / 启动器的 PID、日志与自检留痕（`health.log` 保留 7 天 / 1000 行） | 否 |
