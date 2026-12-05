@@ -1673,6 +1673,59 @@ try {
 	if (dlg23.querySelector("[data-shadow-update-retry]") === null) throw new Error("shadow update failed-update: retry button missing in error state");
 	await act(async () => { root23Instance.unmount(); });
 	console.log("RESULT: PASS - update failure surfaces reason in the wizard (no false 已更新)");
+
+	// E. 更新提示：结果留在页面上（不再定时自动隐藏），只有用户点 ✕ 才收起；下一次更新会再出现
+	const apiProgress = {
+		...apiShadow,
+		updateProgress: async () => ({
+			state: "done", summary: "1 个包已更新", total: 1, done: 1, current: null, reason: null,
+			items: [{ packageName: "community-mod", status: "updated", message: "ok" }]
+		})
+	};
+	const root24 = document.createElement("div");
+	document.body.appendChild(root24);
+	const root24Instance = createRoot(root24);
+	await act(async () => {
+		root24Instance.render(React.createElement(PluginManagerTab, { ...apiProgress, t }));
+	});
+	await settle();
+	await expandUserSection(root24);
+	await settle();
+	const row24 = Array.from(root24.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
+	await act(async () => { row24.querySelector("[data-shadow-update-one]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	await settle(1700);
+	const nowBtn24 = root24.querySelector("[data-shadow-update-dialog] [data-shadow-update-now]");
+	if (!nowBtn24) throw new Error("progress notice: update button missing after pass");
+	await act(async () => { nowBtn24.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(150);
+	const notice1 = root24.querySelector("[data-update-progress]");
+	if (!notice1) throw new Error("progress notice: progress block missing after a finished update");
+	// 「不再定时隐藏」：多等一拍（含旧实现的 8s 定时器语义已删除）仍在
+	await settle(600);
+	if (root24.querySelector("[data-update-progress]") === null) throw new Error("progress notice: block must stay until the user dismisses it");
+	const dismissBtn = root24.querySelector("[data-progress-dismiss]");
+	if (!dismissBtn) throw new Error("progress notice: dismiss (✕) button missing");
+	await act(async () => { dismissBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(80);
+	if (root24.querySelector("[data-update-progress]") !== null) throw new Error("progress notice: block should be gone after clicking ✕");
+	// 关掉上一轮向导，再发起一次更新 → 收起状态重置，提示重新出现
+	const closeBtn24 = Array.from(root24.querySelectorAll("[data-shadow-update-dialog] button")).find((b) => b.textContent.trim() === "selfUpdateClose");
+	if (!closeBtn24) throw new Error("progress notice: wizard close button missing");
+	await act(async () => { closeBtn24.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	// 新一次更新 → 收起状态重置，提示重新出现
+	const row24b = Array.from(root24.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
+	await act(async () => { row24b.querySelector("[data-shadow-update-one]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	await settle(1700);
+	const nowBtn24b = root24.querySelector("[data-shadow-update-dialog] [data-shadow-update-now]");
+	if (!nowBtn24b) throw new Error("progress notice: second update button missing after pass");
+	await act(async () => { nowBtn24b.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(150);
+	if (root24.querySelector("[data-update-progress]") === null) throw new Error("progress notice: a new update must bring the notice back");
+	await act(async () => { root24Instance.unmount(); });
+	console.log("RESULT: PASS - update notice stays until dismissed by ✕ and comes back on the next update");
 } catch (error) {
 	shadowUpdateError = error;
 	console.error("SHADOW UPDATE ERROR:", error && error.stack ? error.stack : error);

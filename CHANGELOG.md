@@ -28,13 +28,13 @@
 - `updateAll` 支持名单覆盖（批量条传勾选名单，不传 = 原全量行为）；跑批完成自动清空勾选。
 - **更新进度可见反馈（item 2）**
 - 新增 `lib/update-progress.mjs`：进程内进度状态机（`createUpdateProgress`，running/done/failed + 逐包 items）。
-- 客户端跑批期间 1.5s 轮询 `updateProgress` 渲染进度块（总体 X/Y + 当前包 + 逐包状态，maxHeight 132 可滚动）； busy 结束后补拉一拍收尾快照，8s 后清空。
+- 客户端跑批期间 1.5s 轮询 `updateProgress` 渲染进度块（总体 X/Y + 当前包 + 逐包状态，maxHeight 132 可滚动）； busy 结束后补拉一拍收尾快照。**结果由用户手动收起**（块右上角 ✕，参考手机后台通知），不再定时自动消失；收起状态记在 ref 里，后续轮询不会把它弹回来，下一次更新开始时自动重置。
 
 ### Changed · 变更
 
 - RPC 面：新增 `updateProgress` / `modShadowTest(packageName | packageName[])` / `modShadowTestStatus(packageName)` 三条（`lib/remote.js`）；`modShadowTest` 参数 schema 为 `string | string[≤20]` union；客户端另用 `modShadowTestSupport()` 探测预演能力（旧宿主降级用）。
 - 文案：新增 8 个文案键（中英成对）——`shadowUpdateCombinedCount`、`shadowUpdateStaleSpec`、 `shadowUpdateUpdateFailed`、`shadowUpdateUnavailable`、`shadowUpdateKeepInBackground`、 `shadowUpdateCloseWhileUpdating`、`batchShadowUpdateLimit`、`batchShadowStaleSelect`。
-- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 全部 UI 特性的功能增长，最终实测 **378,418 B / gzip 101,266 B**，预算为 raw ≤ 380000 B / gzip ≤ 105000 B，两项都在线内；提额理由写在 `test-bundle.mjs` 注释里）。
+- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 全部 UI 特性的功能增长，最终实测 **379,103 B / gzip 101,416 B**，预算为 raw ≤ 380000 B / gzip ≤ 105000 B，两项都在线内；提额理由写在 `test-bundle.mjs` 注释里）。
 - `lib/index.js` 静态依赖面不变（update-gate / update-progress 均动态 import，不进 host 白名单）。
 
 ### Fixed · 修复
@@ -53,6 +53,7 @@
 - 复用既有链路：预演走 `modShadowTest`/`modShadowTestStatus`，更新走 `updateOne`/`updateAll` （进度块、后台监视、历史回滚全部原样生效）。
 - **预演失败原因只能看到半个包名**：宿主 `lib/shadow-boot.mjs` 的失败摘要原来「只取第一行 + 截 200 字符」，弹窗里常常停在半个包名（如 `…@deepsee`），根本看不出原因。现在改为 `failureDetail`：保留前 **8 行 / 上限 1200 字符**，超出会显式标注「完整输出见预演日志」；客户端的原因块自带滚动（maxHeight 160 + overflowY auto），长输出也能看完。
 - **组合预演会误用上一批的结果**：`__combined__` 组合预演是宿主内的全局单槽，上一批还在跑时新一批若直接复用，会拿到上一批的 pass 并「盲更」。现在宿主记录本场预演的目标组，不同批次的请求直接返回明确失败（「上一次预演仍在进行（目标：…），与本批不是同一组」）；客户端再核对返回的 spec 是否覆盖本批目标，不覆盖就判失败并提示重试。
+- **更新提示到点自己消失、看不完**：进度块原来在跑批结束后 **8s 自动清空**，用户正读到失败原因就没了。现在改成手动收起（块右上角 ✕，`data-progress-dismiss`）：结果一直留在页面上，点 ✕ 才收掉；收起后轮询不会再让它在同一次更新里重现，新一次更新开始时重置（与手机后台通知的手动划掉一致）。
 - **更新失败也显示「已更新」**：`updateAll` 漏了 `return`，`updateOne`/`updateAll` 也不返回结果，弹窗无从判断成败。现在两者都返回 `{ok,message}` 收据；更新失败会进错误态并显示原因（可重试），不再无论成败都说「已更新」。
 - **组合预演没给上限提示**：组合预演一次最多 **20 个包**——超过时在勾选入口就警告，宿主侧也返回人能看懂的原因，不再撞参数校验报错。
 - **更新后勾选集残留**：勾选集每次随快照与「当前可更新集」求交，更新完不会残留「已选 3 个却点不动」的死状态；目标为空时给提示并清空勾选。

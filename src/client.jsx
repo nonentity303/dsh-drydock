@@ -236,6 +236,9 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const [selfUpdateDialog, setSelfUpdateDialog] = useState(false);
 	// 1.1.6（item 2）：更新进度快照 —— 跑批期间 1.5s 轮询，给用户看得见的推进。
 	const [progress, setProgress] = useState(null);
+	// 1.1.6：更新提示改成「用户手动收起」（参考手机后台通知）——原来结果 8s 后自动清空，
+	// 用户正读到一半就消失；现在只有点 ✕ 才收掉，且 ref 记住「已收起」不让轮询把它弹回来。
+	const progressDismissed = useRef(false);
 	// 1.1.6（item 1）：隔离预演状态（key = 包名；"__combined__" = 组合预演），行内小字实时显示。
 	const [shadowUpdateTarget, setShadowUpdateTarget] = useState(null); // 1.1.6 预演并更新向导：{ targets: [entry, ...] }，null=关闭
 	// 1.1.6（新需求 7）：360 式批量勾选 —— 勾选可更新行 → 工具条一键更新 / 组合预演。
@@ -350,9 +353,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		return state.snapshot.entries.filter((entry) => entry.needsUpdate === true && entry.managed);
 	}, [state.snapshot?.entries]);
 
-	// 1.1.6（复核修复 M6）：勾选按包名存，`updatable` 随快照重算 —— 更新完成后已更的包会消失，
-	// 但勾选还在，工具条会显示「已选 3」却一个目标都对不上（点了只弹一句提示甚至没反应）。
-	// 每次快照变化把勾选集与当前可更新集求交，勾选永远只落在真实可更新的行上。
+	// 1.1.6：勾选按包名存、`updatable` 随快照重算 —— 每次快照把勾选集与当前可更新集求交，
+	// 避免更新后残留「已选 N 却点不动」。
 	useEffect(() => {
 		setSelected((current) => {
 			if (current.size === 0) return current;
@@ -376,6 +378,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			: 0;
 		setBusy(key);
 		setFeedback(null);
+		// 新一次更新开始时重置「已收起」：上一次被用户划掉的通知不该挡住新结果。
+		if (key === "update:all" || key.startsWith("update:")) progressDismissed.current = false;
 		try {
 			const result = await operation();
 			// list/refresh/getSources/setSources 直接返回快照本体；setEnabled/update 返回
@@ -409,27 +413,31 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		const tick = async () => {
 			try {
 				const snapshot = await updateProgress();
-				if (alive && snapshot) setProgress(snapshot);
+				if (alive && snapshot && !progressDismissed.current) setProgress(snapshot);
 			} catch { /* 单次轮询失败不打断 */ }
 		};
 		tick();
 		const timer = setInterval(tick, 1500);
 		return () => { alive = false; clearInterval(timer); };
 	}, [busy, updateProgress]);
-	// busy 结束后再拉一拍收尾快照（done/failed 各展示 8s），随后清空。
+	// busy 结束后再拉一拍收尾快照并**留在页面上**（不再 8s 自动清空）；用户点 ✕ 才收掉。
 	useEffect(() => {
 		if (busy !== null || typeof updateProgress !== "function") return undefined;
 		let alive = true;
 		const tick = async () => {
 			try {
 				const snapshot = await updateProgress();
-				if (alive && snapshot && snapshot.state !== "idle") setProgress(snapshot);
+				if (alive && snapshot && snapshot.state !== "idle" && !progressDismissed.current) setProgress(snapshot);
 			} catch { /* 忽略 */ }
 		};
 		tick();
-		const timer = setTimeout(() => { if (alive) setProgress(null); }, 8000);
-		return () => { alive = false; clearTimeout(timer); };
+		return () => { alive = false; };
 	}, [busy, updateProgress]);
+
+	/** 手动收起更新提示（参考手机通知：看完了自己划掉，而不是被定时器带走）。 */	const dismissProgress = () => {
+		progressDismissed.current = true;
+		setProgress(null);
+	};
 
 	/**
 	 * 检查更新：宿主侧有总预算（默认 90s，见 lib/index.js REFRESH_BUDGET_DEFAULT_MS），
@@ -631,11 +639,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	};
 
 	/**
-	 * 1.1.6（复核修复）：预演 RPC 是否真的存在。
-	 * 之前用 `typeof modShadowTest === "function"` 判断是**死代码** —— api 包装永远是真函数，
-	 * 真碰到没有该 RPC 的旧宿主时，包装里 `scope.remote...modShadowTest(...)` 会抛
-	 * `not a function`，行内「预演并更新」直接不可用。现在由宿主能力探测给答案；
-	 * 探测缺席时退回自己的 typeof 判断（jsdom/测试夹具就是这种形态）。
+	 * 1.1.6：预演 RPC 能力探测。`typeof modShadowTest === "function"` 恒为真（api 包装永远是函数），
+	 * 真遇到没有该 RPC 的旧宿主会抛 `not a function`；由宿主能力位给答案，缺席时退回 typeof 判断（jsdom/测试夹具）。
 	 */
 	const shadowRpc = typeof modShadowTestSupport === "function" ? modShadowTestSupport() : null;
 	const shadowAvailable = shadowRpc !== null
@@ -1000,16 +1005,24 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 				</p>
 			) : null}
 
-			{/* 1.1.6（item 2）：更新进度块 —— 跑批期间 1.5s 轮询，逐包状态一目了然 */}
+			{/* 1.1.6（item 2）：更新进度块 —— 跑批期间 1.5s 轮询，逐包状态一目了然。
+			    结果留在页面上，只有用户点 ✕ 才收起（不再定时自动隐藏）。 */}
 			{progress !== null && progress.state !== "idle" ? (
-				<div style={{ margin: "6px 0", padding: "8px 10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-2)" }}>
-					<p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: progress.state === "failed" ? "var(--dsw-alias-state-error-primary)" : progress.state === "done" ? "var(--dsw-alias-state-success-primary, #22c55e)" : "var(--dsw-alias-label-primary)" }}>
-						{progress.state === "running"
-							? `⏳ ${t("progressRunning")} ${progress.done ?? 0}/${progress.total ?? 0}${progress.current ? ` · ${progress.current}` : ""}`
-							: progress.state === "done"
-								? `✅ ${progress.summary ?? t("progressDone")}`
-								: `❌ ${progress.reason ?? t("progressFailed")}`}
-					</p>
+				<div data-update-progress style={{ margin: "6px 0", padding: "8px 10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-2)" }}>
+					<div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+						<p style={{ margin: 0, flex: 1, fontSize: 12, fontWeight: 600, color: progress.state === "failed" ? "var(--dsw-alias-state-error-primary)" : progress.state === "done" ? "var(--dsw-alias-state-success-primary, #22c55e)" : "var(--dsw-alias-label-primary)" }}>
+							{progress.state === "running"
+								? `⏳ ${t("progressRunning")} ${progress.done ?? 0}/${progress.total ?? 0}${progress.current ? ` · ${progress.current}` : ""}`
+								: progress.state === "done"
+									? `✅ ${progress.summary ?? t("progressDone")}`
+									: `❌ ${progress.reason ?? t("progressFailed")}`}
+						</p>
+						<button type="button" data-progress-dismiss onClick={dismissProgress}
+							aria-label={t("progressDismiss")} title={t("progressDismiss")}
+							style={{ ...buttonStyle, flex: "0 0 auto", padding: "2px 7px", fontSize: 11, lineHeight: 1.4 }}>
+							✕
+						</button>
+					</div>
 					{(progress.items ?? []).length > 0 ? (
 						<ul style={{ margin: "6px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2, maxHeight: 132, overflowY: "auto" }}>
 							{progress.items.map((item) => (
@@ -3668,6 +3681,7 @@ const zh = {
 	progressRunning: "更新进行中",
 	progressDone: "更新完成",
 	progressFailed: "更新失败",
+	progressDismiss: "收起这条更新提示（不会自动消失；下次更新会再出现）",
 	upToDate: "已是最新版本",
 	notManaged: "随安装更新",
 	updateAvailable: "可更新",
@@ -4002,6 +4016,7 @@ const en = {
 	progressRunning: "Updating",
 	progressDone: "Update finished",
 	progressFailed: "Update failed",
+	progressDismiss: "Dismiss this update notice (it never auto-hides; the next update brings it back)",
 	upToDate: "Already up to date",
 	notManaged: "ships with install",
 	updateAvailable: "updates",
