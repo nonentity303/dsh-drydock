@@ -530,7 +530,7 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	// 2026-12-03（1.1.5）：自更新弹窗（阶段进度 + 通过才给安装按钮）把 gzip 从 92,617 B 推到 96,246 B，
 	// 原 96,000 B 上限只差 246 B —— 属功能增长而非回退，上限提到 100,000 B；raw 仍压 360 KB。
 	// 2026-12-05（1.1.6）：批量更新工具条 + 更新进度块 + 行内隔离预演 UI（6 条新 RPC/轮询）把
-	// raw 推到 366,453 B、gzip 推到 99,016 B —— 属功能增长而非回退，raw 提到 380 KB、gzip 提到 105 KB。
+	// raw 推到 378,418 B、gzip 推到 101,266 B —— 属功能增长而非回退，raw 提到 380 KB、gzip 提到 105 KB。
 	// 后续优化见 dev-docs/drydock-1.1.4-性能优化方案.md（懒加载/拆分 remote schema，可把这部分再压回去）。
 	if (bytes > 380000) sizeChecks.push(`client.js 仍偏大：${bytes} B（未 minify 时 796,658 B；当前预算 ≤ 380 KB）`);
 	if (gzip > 105000) sizeChecks.push(`gzip 仍偏大：${gzip} B（未 minify 时 123,064 B；当前预算 ≤ 105 KB）`);

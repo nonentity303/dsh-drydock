@@ -41,7 +41,7 @@
   npm ci               # 依赖树必须来自 lockfile（见 RELEASING.md §2bis）
   node build.mjs       # src/client.jsx -> lib/client.js（可复现：连跑两次哈希相同）
   node test/test-bundle.mjs # 构建产物契约（含 origin 来源契约）
-  node test/test-render.mjs # jsdom 真渲染回归（分区模型 / 徽章 / 推荐标签）
+  node test/test-render.mjs # jsdom 真渲染回归（分区模型 / 徽章 / 市场入口 / 预演并更新向导）
   node test/test-integration.mjs # host 逻辑进程内集成（需 devDependency @deepseek-ai/dsh-home-paths）
   node test/test-transactional.mjs # 事务性卸载回归
   node test/test-launcher.mjs      # 启动器全量回归（--strict 把已知写域外缺陷算失败）

@@ -34,7 +34,11 @@ const sandbox = {
 	console,
 	URL,
 	setTimeout,
-	clearTimeout
+	clearTimeout,
+	// 1.1.6「预演并更新」向导点「立即更新」后 busy=update:* 会挂进度轮询 effect（setInterval）；
+	// 真浏览器两者都有，vm 沙箱此前只注了 setTimeout —— 补齐避免 ReferenceError。
+	setInterval,
+	clearInterval
 };
 vm.createContext(sandbox);
 // lib/client.js 是**构建产物，从 1.0.5 起不入库**（.gitignore）：新克隆的仓库直接单跑本文件会缺产物。
@@ -1478,6 +1482,203 @@ try {
 	process.exitCode = 1;
 }
 
-if (!renderError && !failError && !marketError && !marketError2 && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketFallbackError) {
+// ---- 21.（1.1.6）「预演并更新」向导弹窗：行内单包 / 批量所选共用（先隔离预演，通过才真正更新）
+let shadowUpdateError = null;
+try {
+	const shadowCalls = { test: [], status: [], update: [] };
+	const shadowPassSteps = [
+		{ phase: "prepare", ok: true, ms: 120 },
+		{ phase: "install", ok: true, ms: 900 },
+		{ phase: "start", ok: true, ms: 1500 },
+		{ phase: "ready", ok: true, ms: 1100 },
+		{ phase: "stop", ok: true, ms: 300 },
+		{ phase: "cleanup", ok: true, ms: 80 }
+	];
+	const updateReceipt = (names) => ({ items: names.map((n) => ({ packageName: n, status: "updated", message: "ok", installedVersion: "1.2.0", latestVersion: "1.2.0" })), snapshot: makeSnapshot() });
+	const apiShadow = {
+		...api,
+		updateBrowser: async (names) => { calls.updateBrowser = (calls.updateBrowser ?? 0) + 1; return updateReceipt(names); },
+		updateProgress: async () => ({ state: "idle" }),
+		modShadowTest: async (targets) => {
+			shadowCalls.test.push(targets);
+			// 启动即返回 running（与宿主 modShadowTest 语义一致），通过 1.5s 轮询拿到 pass
+			return { state: "running", packageName: Array.isArray(targets) ? targets.join(" + ") : targets, ms: null, port: null, reason: null, logTail: "", steps: [], phase: "prepare" };
+		},
+		modShadowTestStatus: async (key) => {
+			shadowCalls.status.push(key);
+			return { state: "pass", packageName: key, ms: 4200, port: 33091, reason: null, logTail: "", steps: shadowPassSteps, phase: "cleanup" };
+		}
+	};
+
+	// A. 行内单包：点「预演并更新」→ 弹窗自动预演 → 通过出「立即更新」→ 点击走 updateOne(updateBrowser)
+	const root20 = document.createElement("div");
+	document.body.appendChild(root20);
+	const root20Instance = createRoot(root20);
+	await act(async () => {
+		root20Instance.render(React.createElement(PluginManagerTab, { ...apiShadow, t }));
+	});
+	await settle();
+	await expandUserSection(root20);
+	await settle();
+	const row20 = Array.from(root20.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
+	if (!row20) throw new Error("shadow update: community-mod row not rendered");
+	const rowBtn20 = row20.querySelector("[data-shadow-update-one]");
+	if (!rowBtn20) throw new Error("shadow update: row button [data-shadow-update-one] missing");
+	if (rowBtn20.textContent.trim() !== "updateWithShadow") throw new Error("shadow update: row button label should be updateWithShadow, got " + rowBtn20.textContent.trim());
+	// UI 简化：行内不再有独立「预演」按钮（并入向导弹窗）
+	const rowBtnTexts20 = Array.from(row20.querySelectorAll("button")).map((b) => b.textContent.trim());
+	if (rowBtnTexts20.includes("shadowTest")) throw new Error("shadow update: standalone dry-run button must be gone from rows (merged into the wizard)");
+	await act(async () => { rowBtn20.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	const dlg20 = root20.querySelector("[data-shadow-update-dialog]");
+	if (!dlg20) throw new Error("shadow update: dialog did not open after row click");
+	const targetsLine20 = dlg20.querySelector("[data-shadow-update-targets]");
+	if (!targetsLine20 || !targetsLine20.textContent.includes("community-mod") || !targetsLine20.textContent.includes("1.0.0 → 1.2.0")) {
+		throw new Error("shadow update: target line missing name/version, got " + (targetsLine20?.textContent ?? "(none)"));
+	}
+	// 预演中：状态徽标是「预演中…」，且此时不得出现「立即更新」
+	if (!dlg20.textContent.includes("selfUpdateTesting")) throw new Error("shadow update: dialog should be in shadow (testing) phase on open");
+	if (dlg20.querySelector("[data-shadow-update-now]") !== null) throw new Error("shadow update: update button must not appear before the dry run passes");
+	// 轮询拿到 pass（首次轮询在 1.5s 后）→ 步骤条 + 「立即更新」
+	await settle(1700);
+	if (!dlg20.textContent.includes("selfUpdateTestPassed")) throw new Error("shadow update: dialog should show pass state after polling, got: " + dlg20.textContent.slice(0, 300));
+	if (!dlg20.textContent.includes("selfUpdatePhaseReady")) throw new Error("shadow update: phase steps missing");
+	const nowBtn20 = dlg20.querySelector("[data-shadow-update-now]");
+	if (!nowBtn20 || nowBtn20.disabled) throw new Error("shadow update: [data-shadow-update-now] should be enabled after pass");
+	await act(async () => { nowBtn20.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(80);
+	if (calls.updateBrowser !== 1) throw new Error(`shadow update: 立即更新 should hit updateBrowser once, got ${calls.updateBrowser ?? 0}`);
+	if (!root20.textContent.includes("shadowUpdateDone")) throw new Error("shadow update: done state missing after update");
+	const closeBtn20 = Array.from(dlg20.querySelectorAll("button")).find((b) => b.textContent.trim() === "selfUpdateClose");
+	if (!closeBtn20) throw new Error("shadow update: close button missing in done state");
+	await act(async () => { closeBtn20.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(40);
+	if (root20.querySelector("[data-shadow-update-dialog]") !== null) throw new Error("shadow update: dialog should close");
+	if (shadowCalls.test.length !== 1 || shadowCalls.test[0] !== "community-mod") {
+		throw new Error("shadow update: modShadowTest should run once with the package name, got " + JSON.stringify(shadowCalls.test));
+	}
+	if (shadowCalls.status.length === 0 || shadowCalls.status[0] !== "community-mod") {
+		throw new Error("shadow update: status polling should use the package key, got " + JSON.stringify(shadowCalls.status));
+	}
+	console.log("RESULT: PASS - row dry-run&update wizard: auto shadow -> pass -> update now -> done -> close");
+
+	// B. 批量所选：勾两行 → 工具条「预演并更新所选」→ 组合预演（数组 + __combined__）→ 通过后一键更新
+	const entries21 = [...entries, { entryId: "e7", configId: "second-mod", moduleName: "second-mod", packageName: "second-mod", description: "第二个待更插件", necessity: "optional", enabled: true, phase: "active", error: null, protected: false, protectionReason: null, archived: false, origin: "user", installedVersion: "2.0.0", latestVersion: "2.1.0", updateSource: "官方源 (npm)", needsUpdate: true, managed: true }];
+	const apiShadowBatch = {
+		...apiShadow,
+		list: async () => makeSnapshot(entries21),
+		refresh: async () => makeSnapshot(entries21),
+		update: async (names) => { shadowCalls.update.push(names); return updateReceipt(names); }
+	};
+	const root21 = document.createElement("div");
+	document.body.appendChild(root21);
+	const root21Instance = createRoot(root21);
+	await act(async () => {
+		root21Instance.render(React.createElement(PluginManagerTab, { ...apiShadowBatch, t }));
+	});
+	await settle();
+	await expandUserSection(root21);
+	await settle();
+	// 勾选 community-mod 与 second-mod 两行的批量勾选框（aria-label 含「批量更新」）
+	const batchChecks21 = Array.from(root21.querySelectorAll('input[type="checkbox"][aria-label*="批量更新"]'))
+		.filter((box) => { const row = box.closest("li"); return row !== null && (row.textContent.includes("community-mod") || row.textContent.includes("second-mod")); });
+	if (batchChecks21.length !== 2) throw new Error("shadow update batch: expected 2 batch checkboxes, got " + batchChecks21.length);
+	await act(async () => {
+		for (const box of batchChecks21) box.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(40);
+	// 旧的两个并排按钮（一键更新所选 / 组合预演所选）应被单按钮取代
+	const toolbar21 = Array.from(root21.querySelectorAll("button")).filter((b) => b.textContent.trim() === "batchShadowUpdate");
+	if (toolbar21.length !== 1) throw new Error("shadow update batch: expected exactly one batchShadowUpdate button, got " + toolbar21.length);
+	if (root21.textContent.includes("batchUpdateSelected") || root21.textContent.includes("batchCombinedTest")) {
+		throw new Error("shadow update batch: old two-button toolbar should be replaced by the single wizard entry");
+	}
+	await act(async () => { toolbar21[0].dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	const dlg21 = root21.querySelector("[data-shadow-update-dialog]");
+	if (!dlg21) throw new Error("shadow update batch: dialog did not open");
+	if (!dlg21.textContent.includes("shadowUpdateCombinedCount")) throw new Error("shadow update batch: combined targets line missing, got: " + dlg21.textContent.slice(0, 300));
+	if (!dlg21.textContent.includes("second-mod") || !dlg21.textContent.includes("community-mod")) throw new Error("shadow update batch: package list missing");
+	await settle(1700);
+	const nowBtn21 = dlg21.querySelector("[data-shadow-update-now]");
+	if (!nowBtn21) throw new Error("shadow update batch: update button missing after combined pass");
+	await act(async () => { nowBtn21.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(80);
+	if (shadowCalls.update.length !== 1 || JSON.stringify(shadowCalls.update[0]) !== JSON.stringify(["community-mod", "second-mod"])) {
+		throw new Error("shadow update batch: update should run once with both selected names, got " + JSON.stringify(shadowCalls.update));
+	}
+	if (shadowCalls.test[1] !== undefined) {
+		const request21 = shadowCalls.test[1];
+		if (!Array.isArray(request21) || request21.join("+") !== "community-mod+second-mod") {
+			throw new Error("shadow update batch: combined shadow should get the name array, got " + JSON.stringify(request21));
+		}
+	} else {
+		throw new Error("shadow update batch: combined modShadowTest never ran");
+	}
+	const statusKeys21 = shadowCalls.status.filter((k) => k === "__combined__");
+	if (statusKeys21.length === 0) throw new Error("shadow update batch: status polling should use __combined__");
+	if (!root21.textContent.includes("shadowUpdateDone")) throw new Error("shadow update batch: done state missing");
+	console.log("RESULT: PASS - batch toolbar wizard: combined dry run (array + __combined__) -> pass -> update both in one go");
+
+	// C. 复核修复 H1：宿主返回的 pass 若是「上一次不同批次」的结果（spec 不含本批目标）→ 必须判失败，不许出现「立即更新」
+	const root22 = document.createElement("div");
+	document.body.appendChild(root22);
+	const root22Instance = createRoot(root22);
+	const apiStale = {
+		...apiShadow,
+		modShadowTestStatus: async (key) => ({ state: "pass", packageName: key, spec: "other-mod@9.9.9", ms: 4200, port: 33091, reason: null, logTail: "", steps: shadowPassSteps, phase: "cleanup" })
+	};
+	await act(async () => {
+		root22Instance.render(React.createElement(PluginManagerTab, { ...apiStale, t }));
+	});
+	await settle();
+	await expandUserSection(root22);
+	await settle();
+	const row22 = Array.from(root22.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
+	await act(async () => { row22.querySelector("[data-shadow-update-one]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	await settle(1700);
+	const dlg22 = root22.querySelector("[data-shadow-update-dialog]");
+	if (!dlg22) throw new Error("shadow update stale: dialog did not open");
+	if (dlg22.querySelector("[data-shadow-update-now]") !== null) throw new Error("shadow update stale: update button must NOT appear for a stale (other batch) pass");
+	if (!dlg22.textContent.includes("shadowUpdateStaleSpec")) throw new Error("shadow update stale: stale-spec reason missing, got: " + dlg22.textContent.slice(0, 300));
+	await act(async () => { root22Instance.unmount(); });
+	console.log("RESULT: PASS - stale combined pass (spec does not cover targets) is rejected, no update button");
+
+	// D. 复核修复 M2：更新本身失败 → 弹窗进 error 并把原因说出来，不能显示「已更新」
+	const root23 = document.createElement("div");
+	document.body.appendChild(root23);
+	const root23Instance = createRoot(root23);
+	const apiFail = {
+		...apiShadow,
+		updateBrowser: async (names) => ({ items: names.map((n) => ({ packageName: n, status: "failed", message: "boom-install-failed", installedVersion: "1.0.0", latestVersion: "1.2.0" })), snapshot: makeSnapshot() })
+	};
+	await act(async () => {
+		root23Instance.render(React.createElement(PluginManagerTab, { ...apiFail, t }));
+	});
+	await settle();
+	await expandUserSection(root23);
+	await settle();
+	const row23 = Array.from(root23.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
+	await act(async () => { row23.querySelector("[data-shadow-update-one]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	await settle(1700);
+	const dlg23 = root23.querySelector("[data-shadow-update-dialog]");
+	const nowBtn23 = dlg23?.querySelector("[data-shadow-update-now]");
+	if (!nowBtn23) throw new Error("shadow update failed-update: update button missing after pass");
+	await act(async () => { nowBtn23.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(120);
+	if (root23.textContent.includes("shadowUpdateDone")) throw new Error("shadow update failed-update: must not report 已更新 when the update failed");
+	if (!root23.textContent.includes("boom-install-failed")) throw new Error("shadow update failed-update: failure reason not surfaced in the dialog");
+	if (dlg23.querySelector("[data-shadow-update-retry]") === null) throw new Error("shadow update failed-update: retry button missing in error state");
+	await act(async () => { root23Instance.unmount(); });
+	console.log("RESULT: PASS - update failure surfaces reason in the wizard (no false 已更新)");
+} catch (error) {
+	shadowUpdateError = error;
+	console.error("SHADOW UPDATE ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
+if (!renderError && !failError && !marketError && !marketError2 && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketFallbackError && !shadowUpdateError) {
 	console.log("ALL RENDER TESTS PASSED");
 }

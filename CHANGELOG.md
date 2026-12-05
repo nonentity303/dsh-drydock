@@ -14,17 +14,17 @@
 
 ## [1.1.6] - 2026-12-05
 
-> 定位：累积体验更新 —— 修 6 个真实使用中的痛点 + 2 个新能力（批量一键更新 / 组合隔离预演）。 六个痛点都来自装机实测：①隔离测试只覆盖自更新、不覆盖用户 mod；②更新过程无可见反馈； ③设置页里「内置插件」弹窗嵌套入口太慢；④弱网下更新 RPC 超时后静默、要手动刷新才发现装好了； ⑤操作回滚对「更新插件」无效；⑥更新缺少 engines/peer 版本范围等关键校验。 本地待发的文案修正 c955b9d 仍在本版内。
+> 定位：累积体验更新 —— 修 6 个真实使用中的痛点 + 2 个新能力（批量一键更新 / 组合隔离预演）。 发版前又按复核意见收口了一轮：失败原因不再被截断成半个包名、组合预演不再套用上一批的 pass、 更新失败会如实说失败，勾选集残留 / 后台关闭 / 组合上限 / 旧宿主降级也都补了明确提示。 六个痛点都来自装机实测：①隔离测试只覆盖自更新、不覆盖用户 mod；②更新过程无可见反馈； ③设置页里「内置插件」弹窗嵌套入口太慢；④弱网下更新 RPC 超时后静默、要手动刷新才发现装好了； ⑤操作回滚对「更新插…
 
 ### Added · 新增
 
 - **用户 mod 隔离预演（item 1 + 新需求 8）**
-- 自更新预演链路（1.1.5 的 `lib/shadow-boot.mjs`）推广到任意用户插件：行内「预演」按钮—— 在隔离 `DSH_HOME` + 临时端口（33090 起）把目标版本完整装一遍、起一遍，跑完即清理，**不碰正在运行的插件**。
-- **组合预演**：勾选多个包（≤20）后「组合预演所选」——同一隔离环境逐个装完再起一遍； `link:`/`workspace:` 本地依赖自动跳过（全跳过则明确报错）。`shadow-boot` 新增 `specs` 数组路径（`normalizeSpecsOption`）。
-- 状态轮询：客户端 1.5s 轮 `modShadowTestStatus`（上限 6 分钟），行内小字实时显示阶段；结果按行缓存在会话内。
+- 自更新预演链路（1.1.5 的 `lib/shadow-boot.mjs`）推广到任意用户插件—— 在隔离 `DSH_HOME` + 临时端口（33090 起）把目标版本完整装一遍、起一遍，跑完即清理，**不碰正在运行的插件**。入口见 Fixed「更新动作改为预演并更新」：单包/批量都从同一个向导弹窗发起（打开即自动预演）。
+- **组合预演**：勾选多个包（一次最多 20 个，超过在勾选入口就提示）后点「预演并更新所选」—— 同一隔离环境逐个装完再起一遍；`link:`/`workspace:` 本地依赖自动跳过（全跳过则明确报错）。 `shadow-boot` 新增 `specs` 数组路径（`normalizeSpecsOption`）。
+- 状态轮询：客户端 1.5s 轮 `modShadowTestStatus`（上限 6 分钟），阶段步骤条（prepare→install→start→ready→stop→cleanup）在弹窗里实时推进。行内预演小字块、以及「预演结果按行缓存在会话内」的旧实现已删除，预演状态统一只在弹窗里看。
 - key 约定：组合预演用 `"__combined__"`，单包用包名；logTag 分别为 `modShadowTestCombined` / `modShadowTest`。
 - **360 式批量更新（新需求 7）**
-- 可更新行出勾选框；工具栏「全选可更新/取消全选」；勾选后出批量工具条：**一键更新所选 / 组合预演所选 / 取消选择**。
+- 可更新行出勾选框；工具栏「全选可更新/取消全选」；勾选后出批量工具条：**预演并更新所选 / 取消选择** （组合预演通过才真正更新，见 Fixed「更新动作改为预演并更新」）。
 - `updateAll` 支持名单覆盖（批量条传勾选名单，不传 = 原全量行为）；跑批完成自动清空勾选。
 - **更新进度可见反馈（item 2）**
 - 新增 `lib/update-progress.mjs`：进程内进度状态机（`createUpdateProgress`，running/done/failed + 逐包 items）。
@@ -32,8 +32,9 @@
 
 ### Changed · 变更
 
-- RPC 面：新增 `updateProgress` / `modShadowTest(packageName | packageName[])` / `modShadowTestStatus(packageName)` 三条（`lib/remote.js`）；`modShadowTest` 参数 schema 为 `string | string[≤20]` union。
-- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 三个 UI 特性 + 两处市场入口修复的功能增长，最终实测 **368,028 B / gzip 99,420 B**；提额理由写在 `test-bundle.mjs` 注释里）。
+- RPC 面：新增 `updateProgress` / `modShadowTest(packageName | packageName[])` / `modShadowTestStatus(packageName)` 三条（`lib/remote.js`）；`modShadowTest` 参数 schema 为 `string | string[≤20]` union；客户端另用 `modShadowTestSupport()` 探测预演能力（旧宿主降级用）。
+- 文案：新增 8 个文案键（中英成对）——`shadowUpdateCombinedCount`、`shadowUpdateStaleSpec`、 `shadowUpdateUpdateFailed`、`shadowUpdateUnavailable`、`shadowUpdateKeepInBackground`、 `shadowUpdateCloseWhileUpdating`、`batchShadowUpdateLimit`、`batchShadowStaleSelect`。
+- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 全部 UI 特性的功能增长，最终实测 **378,418 B / gzip 101,266 B**，预算为 raw ≤ 380000 B / gzip ≤ 105000 B，两项都在线内；提额理由写在 `test-bundle.mjs` 注释里）。
 - `lib/index.js` 静态依赖面不变（update-gate / update-progress 均动态 import，不进 host 白名单）。
 
 ### Fixed · 修复
@@ -44,6 +45,19 @@
 - **「内置插件」慢入口（item 3）**：drydock tab 的 `settings.plugins.tab` slot order 从 60 提到 **5**—— 官方清单 tab（order 10）不再是设置首屏，点开「插件管理」即达主面板，架空弹窗嵌套的慢路径。
 - **「市场详情」点不动（装机追加反馈 1）**：页签壳（嵌入 ProPage）下行内「市场详情」原来只改内嵌局部 `showMarket`，外层页签不动、看起来毫无反馈。现在行内按钮预取目录后经 `onOpenMarket` 把关键词 seed 抛给外层——自动切到「插件市场」页签并预置搜索词；独立（非嵌入）场景保留原内嵌面板行为。
 - **市场搜不到包是死路（装机追加反馈 2）**：市场面板只过滤 ADP 精选目录，不在目录的 npm 包必然零结果且无出路。空态现在给出「从 npm 直装」兜底（合法 npm 名才显示）：`marketInstall` 按包名直装，装后照常过 dsh 清单校验，装完在管理列表可见。
+- **「更新」动作本身改为「预演并更新」（装机追加反馈 3，参考 360 管家交互）**：
+- 行内「更新 + 预演」两个并排按钮合并为一个**「预演并更新」**（`data-shadow-update-one`）——点击打开与自更新弹窗同形的向导（`ShadowUpdateDialog`，复用自更新弹窗骨架）：打开即自动隔离预演（阶段步骤条 prepare→install→start→ready→stop→cleanup 实时推进），**预演通过才出现「立即更新」**；失败给原因 + 重试 + 隔离日志，绝不盲更。
+- 行内**「内置」直更按钮仍在**（`updateOneInternal`）：它**绕过预演**，直接更新内置件——内置件要的是快，不走 6 阶段隔离验证；「预演并更新」只用于用户 mod。
+- 批量工具条「一键更新所选 + 组合预演所选」两个并排按钮合并为一个**「预演并更新所选」**：先把所选包放进同一隔离环境组合预演（`__combined__`），通过后一键更新全部；行内独立「预演」按钮与行内预演小字状态条随之移除（UI 简化，预演状态统一在弹窗里看）。
+- 旧宿主没有预演 RPC 时会先做能力探测（`modShadowTestSupport()`），**明确提示「已跳过预演直接更新」**后再退回直更（此前是静默跳过，甚至直接抛 `not a function`）。
+- 复用既有链路：预演走 `modShadowTest`/`modShadowTestStatus`，更新走 `updateOne`/`updateAll` （进度块、后台监视、历史回滚全部原样生效）。
+- **预演失败原因只能看到半个包名**：宿主 `lib/shadow-boot.mjs` 的失败摘要原来「只取第一行 + 截 200 字符」，弹窗里常常停在半个包名（如 `…@deepsee`），根本看不出原因。现在改为 `failureDetail`：保留前 **8 行 / 上限 1200 字符**，超出会显式标注「完整输出见预演日志」；客户端的原因块自带滚动（maxHeight 160 + overflowY auto），长输出也能看完。
+- **组合预演会误用上一批的结果**：`__combined__` 组合预演是宿主内的全局单槽，上一批还在跑时新一批若直接复用，会拿到上一批的 pass 并「盲更」。现在宿主记录本场预演的目标组，不同批次的请求直接返回明确失败（「上一次预演仍在进行（目标：…），与本批不是同一组」）；客户端再核对返回的 spec 是否覆盖本批目标，不覆盖就判失败并提示重试。
+- **更新失败也显示「已更新」**：`updateAll` 漏了 `return`，`updateOne`/`updateAll` 也不返回结果，弹窗无从判断成败。现在两者都返回 `{ok,message}` 收据；更新失败会进错误态并显示原因（可重试），不再无论成败都说「已更新」。
+- **组合预演没给上限提示**：组合预演一次最多 **20 个包**——超过时在勾选入口就警告，宿主侧也返回人能看懂的原因，不再撞参数校验报错。
+- **更新后勾选集残留**：勾选集每次随快照与「当前可更新集」求交，更新完不会残留「已选 3 个却点不动」的死状态；目标为空时给提示并清空勾选。
+- **更新中关不掉弹窗**：更新进行中关闭按钮不再禁用（按钮文案变「收进后台」），关掉弹窗后更新 / 下载监视继续在后台跑，不再把用户卡 150s 等它跑完。
+- **组合预演标题文案**：改为文案键 `shadowUpdateCombinedCount`（`{n} 个包（组合预演）`），中英齐全。
 
 > 完整发布说明：[`docs/releases/1.1.6.md`](docs/releases/1.1.6.md)
 
