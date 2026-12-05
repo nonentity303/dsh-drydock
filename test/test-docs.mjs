@@ -68,8 +68,10 @@ check("README.en.md 版本号 == package.json version", () => {
 });
 
 // ── (b) 行数上限：根 README 是入口页，不是手册 ───────────────────────────────────
-const README_MAX_LINES = 180;
-const README_EN_MAX_LINES = 140;
+// 2026-12-05：Home 页二次修剪（1.1.7 发布前）：旧版本更新历史移入 docs/releases/ + CHANGELOG，
+// 能力细节移入 docs/能力总览.md；上限从 180/140 收紧到 120/120，防止首页再膨胀。
+const README_MAX_LINES = 120;
+const README_EN_MAX_LINES = 120;
 check(`README.md ≤ ${README_MAX_LINES} 行`, () => {
 	const n = lineCount(readme);
 	if (n > README_MAX_LINES) throw new Error(`README.md 现有 ${n} 行，超过 ${README_MAX_LINES} 行上限（细节应移入 docs/）`);
@@ -97,18 +99,21 @@ check("README.md 含 hero 定位句「当引擎起不来的时候，它还在」
 	if (!readme.includes("当引擎起不来的时候，它还在")) throw new Error("缺少 hero 定位句");
 	return "hero 句在位";
 });
-check("README.md 有「五个主打特色」且五类特色齐全", () => {
-	if (!/五个主打特色/.test(readme)) throw new Error("缺「五个主打特色」小节");
+check("README.md 有「功能总览」且核心能力齐全", () => {
+	// 2026-12-05：首页改成「安装 → 功能总览 → 升级自查」的短入口；
+	// 能力细节移入 docs/能力总览.md，但首页必须仍能一眼看到五类核心能力（防止修剪掉关键卖点）。
+	if (!/功能总览/.test(readme)) throw new Error("缺「功能总览」小节");
 	const needed = {
 		"独立救援工具链": /独立救援工具链/,
+		"更新前预演": /更新前预演/,
 		"事务化卸载": /事务化卸载/,
 		"更新源信任模型": /更新源信任模型/,
-		"3081 兜底页 + 看门狗": /3081\s*兜底页/,
-		"运维内核（宿主/兼容/补丁/证据）": /运维内核/,
+		"3081 兜底页": /3081\s*兜底页/,
+		"运维内核": /运维内核/,
 	};
 	const missing = Object.entries(needed).filter(([, re]) => !re.test(readme)).map(([label]) => label);
-	if (missing.length > 0) throw new Error(`四个主打特色缺：${missing.join("、")}`);
-	return "5 类特色均在位";
+	if (missing.length > 0) throw new Error(`功能总览缺：${missing.join("、")}`);
+	return "6 类能力均在位";
 });
 check("README.md 前 80 行含「安装」与「升级自查」小节标题", () => {
 	const head = firstLines(readme, 80);
