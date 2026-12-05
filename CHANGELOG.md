@@ -35,7 +35,7 @@
 - RPC 面：新增 `updateProgress` / `modShadowTest(packageName | packageName[])` / `modShadowTestStatus(packageName)` 三条（`lib/remote.js`）；`modShadowTest` 参数 schema 为 `string | string[≤20]` union；客户端另用 `modShadowTestSupport()` 探测预演能力（旧宿主降级用）。
 - RPC 面（市场重构）：`marketCatalog()` **删除**，改为 `marketSearch(query, {size?, from?})` —— 返回 `{query, source, items, hasMore, notice}`；条目字段收敛为 `{name, version, npm, repository, homepage, publisher, updatedAt, description, keywords, stars}`。新增纯模块 `lib/market-search.mjs`（归一化 / 打分 / 同义词，宿主侧跑，不占 client bundle）。
 - 文案：新增 8 个文案键（中英成对）——`shadowUpdateCombinedCount`、`shadowUpdateStaleSpec`、 `shadowUpdateUpdateFailed`、`shadowUpdateUnavailable`、`shadowUpdateKeepInBackground`、 `shadowUpdateCloseWhileUpdating`、`batchShadowUpdateLimit`、`batchShadowStaleSelect`。
-- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 全部 UI 特性的功能增长，最终实测 **376,357 B / gzip 100,635 B**（市场去掉目录面板后反而比上一轮小 3.2 KB），预算为 raw ≤ 380000 B / gzip ≤ 105000 B，两项都在线内；提额理由写在 `test-bundle.mjs` 注释里）。
+- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 全部 UI 特性的功能增长，最终实测 **376,585 B / gzip 100,688 B**（市场去掉目录面板后反而比上一轮小 3 KB），预算为 raw ≤ 380000 B / gzip ≤ 105000 B，两项都在线内；提额理由写在 `test-bundle.mjs` 注释里）。
 - `lib/index.js` 静态依赖面不变（update-gate / update-progress 均动态 import，不进 host 白名单）。
 
 ### Fixed · 修复

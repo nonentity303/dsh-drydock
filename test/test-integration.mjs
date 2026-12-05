@@ -783,12 +783,10 @@ let stubMode = "hang";        // hang | 404 | 500 | ok
 let catalogMode = "ok";       // hang | error | ok
 let catalogDelayMs = 0;
 let catalogCalls = 0;
-const STUB_CATALOG = {
-	updated: "2026-10-07",
-	categories: { other: { zh: "其它", en: "Other" } },
-	plugins: [
-		{ name: "stub-plugin-a", url: "https://github.com/stub-owner/stub-plugin-a", npm: "stub-plugin-a", category: "other", description: { zh: "桩条目 A", en: "stub A" }, stars: 3, added: "2026-10-01" },
-		{ name: "stub-plugin-b", url: "https://github.com/stub-owner/stub-plugin-b", category: "other", description: { en: "stub B" }, stars: 1, added: "2026-09-01" }
+const STUB_SEARCH = {
+	objects: [
+		{ package: { name: "stub-plugin-a", version: "1.0.0", description: "桩条目 A", date: "2026-10-01T00:00:00.000Z", links: { repository: "https://github.com/stub-owner/stub-plugin-a" }, keywords: ["dsh-plugin"], publisher: { username: "stub" } } },
+		{ package: { name: "stub-plugin-b", version: "0.2.0", description: "stub B", date: "2026-09-01T00:00:00.000Z", links: {}, keywords: ["dsh-plugin"] } }
 	]
 };
 const abortError = () => Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
@@ -832,14 +830,22 @@ const stubBase = `http://127.0.0.1:${stubServer.address().port}`;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
 	const url = typeof input === "string" ? input : input?.url ?? String(input);
-	if (url.startsWith("https://awesome-dsh-plugin.com/")) {
+	// 1.1.6：市场改成搜索（npm registry 搜索），桩也换成搜索端点
+	if (url.startsWith("https://registry.npmjs.org/-/v1/search")) {
 		netStats.fetched += 1;
 		netStats.catalog += 1;
 		catalogCalls += 1;
 		if (catalogMode === "hang") return await hangUntilAbort(init?.signal);
 		if (catalogMode === "error") throw new TypeError("fetch failed");
 		if (catalogDelayMs > 0) await sleep(catalogDelayMs);
-		return jsonResponse(STUB_CATALOG);
+		return jsonResponse(STUB_SEARCH);
+	}
+	if (url.startsWith("https://registry.npmjs.org/") && !url.includes("/-/")) {
+		// 精确包名直查（packument）：给一个最小清单，避免打真实网络
+		netStats.fetched += 1;
+		const name = decodeURIComponent(url.slice("https://registry.npmjs.org/".length).split("?")[0]).replaceAll("%2F", "/");
+		if (name.startsWith("stub-plugin-")) return jsonResponse({ name, "dist-tags": { latest: "1.0.0" }, description: "stub", time: { modified: "2026-10-01T00:00:00.000Z" } });
+		return jsonResponse({ error: "Not found" }, 404);
 	}
 	if (url.startsWith("https://api.github.com/") || url.startsWith("https://raw.githubusercontent.com/")) {
 		netStats.fetched += 1;
@@ -981,18 +987,23 @@ catalogCalls = 0;
 // 「用户正在跑更新/卸载，此时打开插件市场」——旧实现在这种情况下会排队到 20s 假超时。
 const queueHold = netSvc.serialize(async () => { await sleep(800); });
 const c04t0 = Date.now();
-const c04Results = await Promise.all([netSvc.marketCatalog(), netSvc.marketCatalog(), netSvc.marketCatalog()]);
+const c04Results = await Promise.all([
+	netSvc.marketSearch("stub-plugin"),
+	netSvc.marketSearch("stub-plugin"),
+	netSvc.marketSearch("stub-plugin")
+]);
 const c04Ms = Date.now() - c04t0;
 await queueHold;
 ok(catalogCalls === 1,
-	`C-04: 并发 3 次目录请求按 key 去重 → 只打一次网络（catalogCalls=${catalogCalls}）`);
+	`C-04: 并发 3 次市场搜索按 key 去重 → 只打一次网络（catalogCalls=${catalogCalls}）`);
 ok(c04Ms < 600,
-	`C-04: 3 个并发请求互不顶成超时：${c04Ms}ms 完成（队头长任务仍占着 800ms；旧实现要排在它后面 ≥800ms，客户端只有 20s）`);
-ok(c04Results.every((result) => result.source === "live" && result.items.length === 2),
-	`C-04: 三个调用都拿到同一份目录（source=${c04Results.map((r) => r.source).join("/")}，items=${c04Results[0].items.length}）`);
-const catalogCached = await netSvc.marketCatalog();
-ok(catalogCached.source === "cache" && catalogCalls === 1,
-	`C-04: 缓存命中在排队之前返回（source=${catalogCached.source}，catalogCalls 仍为 ${catalogCalls}）`);
+	`C-04: 3 个并发搜索互不顶成超时：${c04Ms}ms 完成（队头长任务仍占着 800ms；旧实现要排在它后面 ≥800ms）`);
+ok(c04Results.every((result) => result.source === "npm-search" && result.items.length === 2),
+	`C-04: 三个调用都拿到同一份结果（source=${c04Results.map((r) => r.source).join("/")}，items=${c04Results[0].items.length}）`);
+// 不同关键词是不同 key：不该被去重吞掉，也不该排队（不进全局 FIFO）
+const c04Other = await netSvc.marketSearch("stub-plugin-b");
+ok(c04Other.items.length === 2 && catalogCalls === 2,
+	`C-04: 换关键词会真的再查一次（catalogCalls=${catalogCalls}），且同样不排队`);
 
 // C-09：registry 源区分「404 包不存在」与「网络异常」，文案分别为「没有此插件/无更新」与「网络不可达，可重试」
 // C-09：连接被拒（本地关掉的端口）= 明确的网络异常，快速失败且不得写负缓存

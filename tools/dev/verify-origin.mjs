@@ -29,8 +29,8 @@ if (missing > 0 || user === 0 || builtin === 0) {
   console.error("ORIGIN VERIFY FAILED");
   process.exit(1);
 }
-const catalog = await post("pluginManagerPro/marketCatalog", {});
-console.log("marketCatalog:", catalog.ok ? `source=${catalog.value.source} count=${catalog.value.count}` : JSON.stringify(catalog.error));
+const catalog = await post("pluginManagerPro/marketSearch", { query: "wallpaper", options: { size: 5, from: 0 } });
+console.log("marketSearch:", catalog.ok ? `source=${catalog.value.source} items=${catalog.value.items.length}` : JSON.stringify(catalog.error));
 result.list = { entries: entries.length, builtin, user };
 result.catalog = catalog.ok ? { source: catalog.value.source, count: catalog.value.count } : null;
 const { writeFileSync } = await import("node:fs");

@@ -1,6 +1,6 @@
 // test-market-search.mjs — 1.1.6 市场搜索的纯函数（归一化 / 字段权重 / 跨字段保底 / 同义词 / 排序稳定性）
 // 用法: node test-market-search.mjs
-import { marketSearchText, marketFieldRelevance, marketSynonymSet, rankMarketResults, MARKET_FIELD_WEIGHT } from "../lib/market-search.mjs";
+import { marketSearchText, marketFieldRelevance, marketSynonymSet, marketRelevance, rankMarketResults, MARKET_FIELD_WEIGHT } from "../lib/market-search.mjs";
 
 let failed = 0;
 const results = [];
@@ -118,6 +118,16 @@ check("⑩ 不修改入参数组（纯函数）", () => {
 	const before = list.map((x) => x.name);
 	rankMarketResults(list, "wallpaper");
 	eq(list.map((x) => x.name), before, "入参顺序不变");
+});
+
+check("⑪ marketRelevance：零分/正分判定（宿主用它过滤无关结果）", () => {
+	const related = { name: "dsh-wallpaper", description: "wallpaper engine" };
+	const unrelated = { name: "dsh-unrelated", description: "nothing here" };
+	assert(marketRelevance(related, "wallpaper") > 0, "相关条目应 > 0");
+	eq(marketRelevance(unrelated, "wallpaper"), 0, "无关条目应为 0");
+	eq(marketRelevance(related, ""), 0, "空查询为 0");
+	// 同义词也算相关（不然「壁纸」搜不到 wallpaper）
+	assert(marketRelevance(related, "壁纸") > 0, "同义词命中应 > 0");
 });
 
 // ---------------------------------------------------------------- 收尾

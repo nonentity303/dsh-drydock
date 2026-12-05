@@ -393,6 +393,53 @@ try {
 	process.exitCode = 1;
 }
 
+// ---- 8b.（终审回归）GitHub 兜底条目必须能渲染（description 是字符串、无 version/npm），且追加按名去重
+let marketFallbackShapeError = null;
+try {
+	const rootFb = document.createElement("div");
+	document.body.appendChild(rootFb);
+	const rootFbInstance = createRoot(rootFb);
+	const pages = [
+		{
+			query: "wallpaper", source: "github-fallback", hasMore: true, notice: "npm 搜索不可用（timeout）；已改用 GitHub 搜索兜底。",
+			items: [{ name: "owner/dsh-wallpaper", version: null, npm: null, repository: "https://github.com/owner/dsh-wallpaper", homepage: null, publisher: "owner", updatedAt: "2026-11-30", description: "github fallback entry", keywords: ["dsh-plugin"], stars: 42 }]
+		},
+		{
+			query: "wallpaper", source: "github-fallback", hasMore: false, notice: null,
+			items: [{ name: "owner/dsh-wallpaper", version: null, npm: null, repository: "https://github.com/owner/dsh-wallpaper", homepage: null, publisher: "owner", updatedAt: "2026-11-30", description: "github fallback entry", keywords: ["dsh-plugin"], stars: 42 }]
+		}
+	];
+	let call = 0;
+	await act(async () => {
+		rootFbInstance.render(React.createElement(MarketPanel, {
+			marketSearch: async () => pages[Math.min(call++, pages.length - 1)],
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			busy: false, t, entries: [], initialQuery: "wallpaper"
+		}));
+	});
+	await settle(80);
+	const textFb = rootFb.textContent;
+	if (!textFb.includes("github fallback entry")) throw new Error("fallback shape: description (string) not rendered");
+	if (!textFb.includes("★ 42")) throw new Error("fallback shape: stars number not rendered");
+	if (textFb.includes("★ " ) && !textFb.includes("★ 42")) throw new Error("fallback shape: bare star glyph rendered");
+	if (!textFb.includes("npm 搜索不可用")) throw new Error("fallback shape: transport notice missing");
+	// 第二页重复同一条 → 追加去重后仍只有一行；hasMore=false 后按钮消失
+	await act(async () => {
+		const more = Array.from(rootFb.querySelectorAll("button")).find((b) => b.textContent.trim() === "marketMore");
+		if (!more) throw new Error("fallback shape: load-more button missing on first page");
+		more.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(80);
+	const rows = Array.from(rootFb.querySelectorAll("strong")).filter((s) => s.textContent === "owner/dsh-wallpaper");
+	if (rows.length !== 1) throw new Error("fallback shape: duplicate row after load-more (got " + rows.length + ")");
+	console.log("RESULT: PASS - github fallback entries render (string description, stars) and load-more dedupes");
+	await act(async () => { rootFbInstance.unmount(); });
+} catch (error) {
+	marketFallbackShapeError = error;
+	console.error("MARKET FALLBACK-SHAPE ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
 // ---- 9. 第三方配置出口（0.1.7：plugins.row.config / plugins.bundle.config）
 //      验收点：只有**已注册**的键才产生按钮与出口；summary/page 走框架 renderSlot 三项签名；
 //      未注册键既不渲染也不调用 renderSlot（stub 对未知键直接抛错）。
@@ -1720,6 +1767,6 @@ try {
 	process.exitCode = 1;
 }
 
-if (!renderError && !failError && !marketError && !marketError2 && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketAltError && !marketFallbackError && !shadowUpdateError) {
+if (!renderError && !failError && !marketError && !marketError2 && !marketFallbackShapeError && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketAltError && !marketFallbackError && !shadowUpdateError) {
 	console.log("ALL RENDER TESTS PASSED");
 }

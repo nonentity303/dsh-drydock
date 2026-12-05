@@ -48,6 +48,9 @@ const HOST_ALLOWED_LOCAL = new Set([
 	// 1.1.5：官方内置清单的宿主侧缓存 —— 纯内存（Map + 单飞 promise），不写盘、不发网络、不起进程；
 	// 真实调用（pluginManager 服务）由 host 运行时通过 ctx.inject 注入，本模块只做缓存/失效判定。
 	"./official-cache.mjs",
+	// 1.1.6：市场搜索的相关度打分 —— 纯函数（归一化 / 字段权重 / 同义词 / 排序），
+	// 无 I/O、无网络、无进程；网络取数留在 host 的 marketSearch 里，本模块只做字符串计算。
+	"./market-search.mjs",
 ]);
 
 /** 桌面专用（或进程专用）模块：绝不允许进入网页宿主运行时。 */

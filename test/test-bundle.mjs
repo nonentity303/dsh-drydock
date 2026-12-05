@@ -96,6 +96,7 @@ const searchDesc = methods.get("marketSearch");
 if (!searchDesc) {
 	failures.push("no marketSearch descriptor");
 } else {
+	// 夹具按宿主真实产物形状写（GitHub 兜底条目也必须是 searchItem 同形：description 字符串、给 repository）
 	const searchFixture = {
 		query: "wallpaper",
 		source: "npm-search",
@@ -103,7 +104,7 @@ if (!searchDesc) {
 		notice: null,
 		items: [
 			{ name: "dsh-wallpaper", version: "0.1.3", npm: "dsh-wallpaper", repository: "git+https://github.com/x/dsh-wallpaper", homepage: null, publisher: "someone", updatedAt: "2026-12-01", description: "Wallpaper engine integration", keywords: ["dsh-plugin", "wallpaper"], stars: null },
-			{ name: "owner/repo", version: null, npm: null, repository: "https://github.com/owner/repo", homepage: null, publisher: null, updatedAt: null, description: null, keywords: [], stars: 7 }
+			{ name: "owner/repo", version: null, npm: null, repository: "https://github.com/owner/repo", homepage: null, publisher: "owner", updatedAt: "2026-11-30", description: "github fallback entry", keywords: [], stars: 7 }
 		]
 	};
 	try {
@@ -535,7 +536,8 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	// 2026-12-03（1.1.5）：自更新弹窗（阶段进度 + 通过才给安装按钮）把 gzip 从 92,617 B 推到 96,246 B，
 	// 原 96,000 B 上限只差 246 B —— 属功能增长而非回退，上限提到 100,000 B；raw 仍压 360 KB。
 	// 2026-12-05（1.1.6）：批量更新工具条 + 更新进度块 + 行内隔离预演 UI（6 条新 RPC/轮询）把
-	// raw 推到 379,627 B、gzip 推到 101,572 B —— 属功能增长而非回退，raw 提到 380 KB、gzip 提到 105 KB。
+	// raw 推到 379,627 B、gzip 推到 101,572 B —— 属功能增长而非回退，raw 提到 380 KB、gzip 提到 105 KB；
+	// 1.1.6 市场改搜索后回落到 376,585 B / gzip 100,688 B（删了目录面板，余量约 3.4 KB）。
 	// 注意 raw 余量只剩约 900 B：下一轮再加功能前先做懒加载/拆 schema，别再抬预算。
 	// 后续优化见 dev-docs/drydock-1.1.4-性能优化方案.md（懒加载/拆分 remote schema，可把这部分再压回去）。
 	if (bytes > 380000) sizeChecks.push(`client.js 仍偏大：${bytes} B（未 minify 时 796,658 B；当前预算 ≤ 380 KB）`);

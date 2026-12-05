@@ -39,8 +39,8 @@ if (list.ok) {
   const broken = entries.filter((e) => e.phase === "failed");
   ok(broken.length === 0, `no failed entries (${broken.length})`);
 }
-const catalog = await post("pluginManagerPro/marketCatalog", {});
-ok(catalog.ok && catalog.value.source === "live" && catalog.value.count > 500, `marketCatalog live count=${catalog.ok ? catalog.value.count : "?"}`);
+const catalog = await post("pluginManagerPro/marketSearch", { query: "wallpaper", options: { size: 5, from: 0 } });
+ok(catalog.ok && catalog.value.source === "npm-search" && catalog.value.items.length > 0, `marketSearch ${catalog.ok ? catalog.value.source : "?"} items=${catalog.ok ? catalog.value.items.length : "?"}`);
 const diagnose = await post("pluginManagerPro/diagnose", {});
 ok(diagnose.ok, "diagnose ok (rescue wire)");
 const verify = await post("pluginManagerPro/verifyProfile", {});

@@ -2153,6 +2153,9 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 	const [justInstalled, setJustInstalled] = useState(() => new Set());
 	const [feedback, setFeedback] = useState(null);
 	const reqId = useRef(0);
+	// 卸载守护：面板用 key 重挂载很频繁，卸载后不再 setState（避免无意义的重渲染/告警）
+	const alive = useRef(true);
+	useEffect(() => () => { alive.current = false; }, []);
 
 	const installedNames = useMemo(() => {
 		const names = new Set();
@@ -2185,19 +2188,33 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 		setLoadError(null);
 		try {
 			const hit = await marketSearch(q, { size: MARKET_PAGE_SIZE, from });
-			if (id !== reqId.current) return; // 已有更新的查询，丢弃旧结果
+			if (id !== reqId.current || !alive.current) return; // 已有更新的查询 / 组件已卸载 → 丢弃
 			const items = Array.isArray(hit?.items) ? hit.items : [];
-			setResult((prev) => ({
-				source: hit?.source ?? null,
-				notice: hit?.notice ?? null,
-				hasMore: hit?.hasMore === true,
-				items: from === 0 ? items : [...prev.items, ...items]
-			}));
+			setResult((prev) => {
+				// 追加时按包名去重（兜底源没有 offset，重复拉同一批时不至于刷出一屏重复行）
+				const merged = from === 0 ? items : [...prev.items];
+				if (from !== 0) {
+					const seen = new Set(merged.map((item) => item.name));
+					for (const item of items) {
+						const key = item?.name ?? "";
+						if (key !== "" && seen.has(key)) continue;
+						seen.add(key);
+						merged.push(item);
+					}
+				}
+				return {
+					source: hit?.source ?? null,
+					// notice 保留首个非空的那条（第一页的降级提示不该被后续页覆盖掉）
+					notice: hit?.notice ?? prev.notice ?? null,
+					hasMore: hit?.hasMore === true,
+					items: merged
+				};
+			});
 		} catch (error) {
-			if (id !== reqId.current) return;
+			if (id !== reqId.current || !alive.current) return;
 			setLoadError(error instanceof Error ? error.message : String(error));
 		} finally {
-			if (id === reqId.current) setLoading(false);
+			if (id === reqId.current && alive.current) setLoading(false);
 		}
 	};
 
@@ -2341,7 +2358,7 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 										<strong style={{ fontSize: 12.5 }}>{item.name}</strong>
 										{item.version ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>v{item.version}</span> : null}
 										{item.publisher ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>@{item.publisher}</span> : null}
-										{item.stars !== null ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>★ {item.stars}</span> : null}
+										{item.stars !== null && item.stars !== undefined ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>★ {item.stars}</span> : null}
 										{item.updatedAt ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketUpdated")} {item.updatedAt}</span> : null}
 									</span>
 									{item.description ? <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--dsw-alias-label-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.description}</p> : null}

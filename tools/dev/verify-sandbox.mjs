@@ -28,8 +28,8 @@ if (list.ok) {
   const pm = entries.find((e) => e.configId === "drydock" || e.configId === "plugin-manager-pro");
   ok(pm !== undefined && pm.phase === "active" && pm.origin === "user", "manager (drydock/plugin-manager-pro) active + origin=user");
 }
-const catalog = await post("pluginManagerPro/marketCatalog", {});
-ok(catalog.ok && ["live", "cache"].includes(catalog.value.source) && catalog.value.count > 500, `marketCatalog ${catalog.ok ? catalog.value.source : "?"} count=${catalog.ok ? catalog.value.count : "?"}`);
+const catalog = await post("pluginManagerPro/marketSearch", { query: "wallpaper", options: { size: 5, from: 0 } });
+ok(catalog.ok && ["npm-search", "github-fallback"].includes(catalog.value.source) && catalog.value.items.length > 0, `marketSearch ${catalog.ok ? catalog.value.source : "?"} items=${catalog.ok ? catalog.value.items.length : "?"}`);
 const withNpm = catalog.ok ? catalog.value.items.find((i) => i.npm) : null;
 if (withNpm) {
   const dr = await post("pluginManagerPro/marketInstall", { target: { name: withNpm.name, npm: withNpm.npm, url: withNpm.url }, dryRun: true });
