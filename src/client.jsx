@@ -206,7 +206,7 @@ function ShowMoreSentinel({ onReveal }) {
 	return <li ref={sentinelRef} aria-hidden="true" style={{ height: 1, margin: 0, padding: 0, listStyle: "none" }} />;
 }
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketCatalog, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
 	const [request, setRequest] = useState(0);
 	const [onlyUpdatableSelf, setOnlyUpdatableSelf] = useState(false);
 	const [query, setQuery] = useState("");
@@ -460,7 +460,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	/**
 	 * 行内「市场详情」：**先切页、再等结果**。
 	 *
-	 * 1.1.6 反馈：原来是「先 await marketCatalog() 预取目录、拿到全部结果才切页签」——
+	 * 1.1.6 反馈：原来是「先 await 拉全量目录、拿到全部结果才切页签」——
 	 * 目录 RPC 1~2s（弱网更久）期间按钮毫无反应，用户以为没点上。
 	 * 现在点击立刻跳到「插件市场」并把包名塞进搜索框（面板自带「加载目录中…」与失败重试），
 	 * 目录由面板自己拉（有模块级缓存，二次进入瞬时）。
@@ -936,7 +936,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			{showSources ? <SourcesPanel sources={snapshot.sources} save={saveSources} busy={busy !== null} t={t} /> : null}
 
 			{/* 插件市场（轻量：ADP 精选目录 + 一键安装；key 随行内「市场详情」重挂载以接收预置关键词） */}
-			{showMarket ? <MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketCatalog={marketCatalog} marketInstall={marketInstall} busy={busy !== null} t={t} entries={state.status === "ready" ? state.snapshot.entries : []} /> : null}
+			{showMarket ? <MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={marketSearch} marketInstall={marketInstall} busy={busy !== null} t={t} entries={state.status === "ready" ? state.snapshot.entries : []} /> : null}
 
 			{/* 场景方案（保存/应用插件组合，切换前预览） */}
 			{showScenarios ? <ScenarioPanel
@@ -2107,24 +2107,12 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 	);
 }
 
-/** 市场目录模块级缓存：切换面板/重进设置页时秒开，挂载时后台刷新。 */
-let marketCatalogCache = null;
-
+/** 市场每页条数（「加载更多」按这个步长累加）。 */
 const MARKET_PAGE_SIZE = 20;
 /** 管理器自身的 npm 包名（市场空态不给「从 npm 直装」自己：那等于把管理器换回 registry 旧版）。 */
 const SELF_PACKAGE_NAME = "dsh-drydock";
 /** 合法 npm 包名（与宿主 marketInstall 的 npm 校验同款语法）；市场空态直装兜底用。 */
 const marketNpmNameRe = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
-
-/** 面板语言（zh / en，用于本地化描述与分类名）。 */
-function marketLang() {
-	try {
-		const nav = typeof window !== "undefined" && window.navigator ? window.navigator : null;
-		return ((nav && (nav.language || nav.userLanguage)) || "zh").toLowerCase().startsWith("zh") ? "zh" : "en";
-	} catch {
-		return "zh";
-	}
-}
 
 /**
  * C-09：版本信息缺失时按宿主给的 reason 说清原因 ——
@@ -2148,40 +2136,24 @@ function entryInstalled(item, installedNames, justInstalled) {
 	return false;
 }
 
-/** 纯函数：目录过滤（分类/搜索：名称/仓库/npm/全部语言描述）+ 排序（stars/收录时间）。测试直接调用。 */
-function marketFilterItems(catalog, query, category, sortBy) {
-	if (!catalog) return [];
-	const q = query.trim().toLocaleLowerCase();
-	const filtered = catalog.items.filter((item) => {
-		if (category !== "all" && item.category !== category) return false;
-		if (!q) return true;
-		if (item.name.toLocaleLowerCase().includes(q)) return true;
-		if (item.owner.toLocaleLowerCase().includes(q)) return true;
-		if (typeof item.npm === "string" && item.npm.toLocaleLowerCase().includes(q)) return true;
-		const desc = item.description ? Object.values(item.description).filter(Boolean).join(" ") : "";
-		return desc.toLocaleLowerCase().includes(q);
-	});
-	return [...filtered].sort((a, b) => {
-		if (sortBy === "added") return String(b.added || "").localeCompare(String(a.added || ""));
-		return (b.stars ?? -1) - (a.stars ?? -1);
-	});
-}
-
-/** 插件市场面板：ADP 精选目录一次拉全量，搜索/分类/排序/分页全部本地瞬时完成。 */
-function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQuery = "" }) {
-	const [catalog, setCatalog] = useState(marketCatalogCache);
-	const [loadError, setLoadError] = useState(null);
-	const [reloadTick, setReloadTick] = useState(0);
+/**
+ * 插件市场面板（1.1.6 重构）：**搜索栏 + 结果**，不再预加载「精选目录」。
+ *
+ * 目录只覆盖一个子集（管理器自身都不在里头）、还要一次拉全量；而 DSH 插件基本都在 npm 上并统一打
+ * `dsh-plugin` 关键词 —— 所以改成输入即搜（宿主 `marketSearch` 查 registry 搜索 API），结果分页加载。
+ */
+function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQuery = "" }) {
 	const [query, setQuery] = useState(initialQuery);
-	const [category, setCategory] = useState("all");
-	const [sortBy, setSortBy] = useState("stars");
-	const [page, setPage] = useState(1);
+	const [debounced, setDebounced] = useState(initialQuery.trim());
+	const [result, setResult] = useState({ items: [], hasMore: false, source: null, notice: null });
+	const [loadError, setLoadError] = useState(null);
+	const [loading, setLoading] = useState(false);
 	const [confirmEntry, setConfirmEntry] = useState(null);
 	const [installing, setInstalling] = useState(null);
 	const [justInstalled, setJustInstalled] = useState(() => new Set());
 	const [feedback, setFeedback] = useState(null);
+	const reqId = useRef(0);
 
-	const lang = marketLang();
 	const installedNames = useMemo(() => {
 		const names = new Set();
 		for (const entry of entries || []) {
@@ -2190,74 +2162,67 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 		return names;
 	}, [entries]);
 
-	// 拉取目录（模块缓存命中则直接渲染，仍以远程为准）
+	// 输入防抖 300ms：按键时不打网络，停手才搜（与列表搜索同一手感）。
 	useEffect(() => {
-		let current = true;
-		if (marketCatalogCache !== null) return;
-		marketCatalog().then((result) => {
-			if (!current) return;
-			marketCatalogCache = result;
-			setCatalog(result);
+		const timer = setTimeout(() => setDebounced(query.trim()), 300);
+		return () => clearTimeout(timer);
+	}, [query]);
+
+	const runSearch = async (text, from = 0) => {
+		const q = text.trim();
+		if (q === "") {
+			setResult({ items: [], hasMore: false, source: null, notice: null });
 			setLoadError(null);
-		}, (error) => {
-			if (current) setLoadError(error instanceof Error ? error.message : String(error));
-		});
-		return () => {
-			current = false;
-		};
-	}, [marketCatalog, reloadTick]);
-
-	const visible = useMemo(() => marketFilterItems(catalog, query, category, sortBy), [catalog, query, category, sortBy]);
-
-	/**
-	 * 1.1.6（反馈修复）：精选目录搜不到时给「换个词再搜」的出路。
-	 * 裸包名常在目录里以别的写法收录（去掉 `@scope/` 或 `dsh-` 前缀后才有命中）；
-	 * 这里先把候选词在本地目录里试一遍，只有真能出结果的才做成可点建议，点了直接换关键词。
-	 */
-	const searchAlternatives = useMemo(() => {
-		if (catalog === null || visible.length > 0) return [];
-		const q = query.trim();
-		if (q === "") return [];
-		const seen = [];
-		const fruits = [q.replace(/^@[^/]+\//, ""), q.replace(/^@[^/]+\//, "").replace(/^dsh-/, "")];
-		for (const value of fruits) {
-			const word = value.trim();
-			if (word === "" || word.toLocaleLowerCase() === q.toLocaleLowerCase() || seen.some((item) => item.value === word)) continue;
-			const count = marketFilterItems(catalog, word, "all", sortBy).length;
-			if (count > 0) seen.push({ value: word, count });
-			if (seen.length >= 2) break;
+			setLoading(false);
+			return;
 		}
-		return seen;
-	}, [catalog, query, visible.length, sortBy]);
-
-	useEffect(() => {
-		setPage(1);
-	}, [query, category, sortBy]);
-
-	const shown = visible.slice(0, page * MARKET_PAGE_SIZE);
-	const hasMore = shown.length < visible.length;
-
-	const refreshCatalog = () => {
-		marketCatalogCache = null;
-		setCatalog(null);
+		if (typeof marketSearch !== "function") {
+			setLoadError(t("marketUnavailable"));
+			return;
+		}
+		const id = ++reqId.current;
+		setLoading(true);
 		setLoadError(null);
-		setReloadTick((v) => v + 1);
+		try {
+			const hit = await marketSearch(q, { size: MARKET_PAGE_SIZE, from });
+			if (id !== reqId.current) return; // 已有更新的查询，丢弃旧结果
+			const items = Array.isArray(hit?.items) ? hit.items : [];
+			setResult((prev) => ({
+				source: hit?.source ?? null,
+				notice: hit?.notice ?? null,
+				hasMore: hit?.hasMore === true,
+				items: from === 0 ? items : [...prev.items, ...items]
+			}));
+		} catch (error) {
+			if (id !== reqId.current) return;
+			setLoadError(error instanceof Error ? error.message : String(error));
+		} finally {
+			if (id === reqId.current) setLoading(false);
+		}
 	};
 
-	// 1.1.6 修复：精选目录搜不到的 npm 包（如 dsh-wallpaper）给「npm 直装」兜底——
+	useEffect(() => {
+		void runSearch(debounced, 0);
+		// 只有防抖后的关键词变化才重搜
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [debounced]);
+
+	const hasMore = result.hasMore;
+
+	// 1.1.6 修复：registry 上搜不到的 npm 包（如未收录的插件）给「npm 直装」兜底——
 	// marketInstall 本就接受任意合法 npm 名，装后仍过 dsh 清单校验（非插件自动移除）。
 	const installDirectNpm = async () => {
 		const name = query.trim();
 		setInstalling(name);
 		setFeedback(null);
 		try {
-			const result = await marketInstall({ name, npm: name, url: "" }, false);
-			const severity = result.status === "installed" ? "success" : result.status === "already-installed" ? "warning" : "error";
-			setFeedback({ severity, message: result.message ?? result.status });
-			if (result.status === "installed") {
+			const hit = await marketInstall({ name, npm: name, url: "" }, false);
+			const severity = hit.status === "installed" ? "success" : hit.status === "already-installed" ? "warning" : "error";
+			setFeedback({ severity, message: hit.message ?? hit.status });
+			if (hit.status === "installed") {
 				setJustInstalled((prev) => {
 					const next = new Set(prev);
-					next.add(result.packageName ?? name);
+					next.add(hit.packageName ?? name);
 					return next;
 				});
 			}
@@ -2272,13 +2237,13 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 		setInstalling(item.name);
 		setFeedback(null);
 		try {
-			const result = await marketInstall({ name: item.name, npm: item.npm, url: item.url }, false);
-			const severity = result.status === "installed" ? "success" : result.status === "already-installed" ? "warning" : "error";
-			setFeedback({ severity, message: result.message ?? result.status });
-			if (result.status === "installed") {
+			const hit = await marketInstall({ name: item.name, npm: item.npm, url: item.repository ?? item.homepage ?? "" }, false);
+			const severity = hit.status === "installed" ? "success" : hit.status === "already-installed" ? "warning" : "error";
+			setFeedback({ severity, message: hit.message ?? hit.status });
+			if (hit.status === "installed") {
 				setJustInstalled((prev) => {
 					const next = new Set(prev);
-					next.add(result.packageName ?? item.name);
+					next.add(hit.packageName ?? item.name);
 					next.add(item.name);
 					return next;
 				});
@@ -2290,18 +2255,6 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 			setInstalling(null);
 		}
 	};
-
-	const cats = catalog?.categories ? Object.keys(catalog.categories) : [];
-	const catLabel = (id) => {
-		const meta = catalog?.categories?.[id];
-		return meta ? meta[lang] || meta.en || id : id;
-	};
-	const sourceLabel = {
-		live: t("marketSourceLive"),
-		cache: t("marketSourceCache"),
-		"github-fallback": t("marketSourceFallback"),
-		error: t("marketSourceError")
-	}[catalog?.source] ?? catalog?.source;
 
 	return (
 		<div style={{
@@ -2315,12 +2268,6 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 		}}>
 			<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 				<span style={{ fontSize: 13, fontWeight: 600 }}>{t("marketTitle")}</span>
-				{catalog ? (
-					<span className="muted" style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }} title={catalog.updated ?? ""}>
-						{sourceLabel} · {catalog.count} {t("marketPlugins")}
-						{catalog.updated ? ` · ${t("marketUpdated")} ${catalog.updated.slice(0, 10)}` : ""}
-					</span>
-				) : null}
 				<input
 					type="search"
 					value={query}
@@ -2328,7 +2275,7 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 					onChange={(e) => setQuery(e.currentTarget.value)}
 					style={{
 						boxSizing: "border-box",
-						flex: "1 1 200px",
+						flex: "1 1 240px",
 						height: 30,
 						border: "1px solid var(--dsw-alias-border-l2)",
 						background: "var(--dsw-alias-bg-layer-1)",
@@ -2339,102 +2286,72 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 						font: "inherit"
 					}}
 				/>
-				<select
-					value={sortBy}
-					onChange={(e) => setSortBy(e.currentTarget.value)}
-					style={{ height: 30, fontSize: 12, borderRadius: 6, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", color: "var(--dsw-alias-label-primary)" }}
-					aria-label={t("marketSort")}
-				>
-					<option value="stars">{t("marketSortStars")}</option>
-					<option value="added">{t("marketSortAdded")}</option>
-				</select>
-				<button type="button" onClick={refreshCatalog} disabled={busy} title={t("marketRefresh")} style={{ ...buttonStyle, width: 30, height: 30, display: "grid", placeItems: "center" }}>↻</button>
+				<button type="button" onClick={() => void runSearch(query, 0)} disabled={busy || loading}
+					title={t("marketSearchRun")} style={{ ...buttonStyle, height: 30, display: "grid", placeItems: "center" }}>↻</button>
 			</div>
-			{catalog ? (
-				<div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-					<button type="button" onClick={() => setCategory("all")}
-						style={{ ...chipStyle, ...(category === "all" ? chipOnStyle : null) }}>{t("marketAll")}</button>
-					{cats.map((id) => (
-						<button key={id} type="button" onClick={() => setCategory(id)}
-							style={{ ...chipStyle, ...(category === id ? chipOnStyle : null) }}>{catLabel(id)}</button>
-					))}
-				</div>
-			) : null}
 			<p className="muted" style={{ margin: 0, fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketHint")}</p>
 			{feedback ? <p role="alert" style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap", color: feedback.severity === "error" ? "var(--dsw-alias-state-error-primary)" : feedback.severity === "warning" ? "var(--dsw-alias-state-warning-primary, #f59e0b)" : "var(--dsw-alias-state-success-primary, #22c55e)" }}>{feedback.message}</p> : null}
 			{loadError ? (
 				<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-state-error-primary)" }}>
 					{t("marketLoadFail")}: {loadError}
-					<button type="button" onClick={refreshCatalog} style={{ ...buttonStyle, marginLeft: 8 }}>{t("marketRetry")}</button>
+					<button type="button" onClick={() => void runSearch(query, 0)} style={{ ...buttonStyle, marginLeft: 8 }}>{t("marketRetry")}</button>
 				</p>
 			) : null}
-			{catalog === null && !loadError ? (
+			{result.notice ? <p style={{ margin: 0, fontSize: 11.5, color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }}>{result.notice}</p> : null}
+			{loading && result.items.length === 0 && !loadError ? (
 				<p data-market-loading style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
-					{query.trim() !== ""
-						? t("marketLoadingFor").replace("{q}", query.trim())
-						: t("marketLoading")}{" "}
-					{t("marketLoadingSlow")}
+					{debounced !== "" ? t("marketLoadingFor").replace("{q}", debounced) : t("marketLoading")}
 				</p>
 			) : null}
-			{catalog?.source === "error" ? (
-				<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }}>
-					{t("marketSourceErrorHint")}
-					<button type="button" onClick={refreshCatalog} style={{ ...buttonStyle, marginLeft: 8 }}>{t("marketRetry")}</button>
-				</p>
+			{!loading && debounced === "" && !loadError ? (
+				<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketIdle")}</p>
 			) : null}
-			{catalog !== null && visible.length === 0 && !loadError ? (
+			{!loading && debounced !== "" && result.items.length === 0 && !loadError ? (
 				<div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
 					<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketEmpty")}</p>
-					{searchAlternatives.length > 0 ? (
-						<div data-market-alts style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-							<span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketTryInstead")}</span>
-							{searchAlternatives.map((alt) => (
-								<button key={alt.value} type="button" onClick={() => setQuery(alt.value)} style={chipStyle}>
-									{alt.value}（{alt.count}）
-								</button>
-							))}
-						</div>
-					) : null}
-					{installedNames.has(query.trim()) ? (
+					{installedNames.has(debounced) ? (
 						<p data-market-installed-hint style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
-							{t("marketEmptyInstalled").replace("{q}", query.trim())}
+							{t("marketEmptyInstalled").replace("{q}", debounced)}
 						</p>
 					) : null}
-					{/* 已装的包仍给「从 npm 直装」（重装/换版是合理诉求）；只有管理器自身例外 —— 
+					{/* 已装的包仍给「从 npm 直装」（重装/换版是合理诉求）；只有管理器自身例外 ——
 					    从 npm 装 dsh-drydock 等于把管理器换回 registry 上的旧版。 */}
-					{query.trim() !== SELF_PACKAGE_NAME && marketNpmNameRe.test(query.trim()) ? (
+					{debounced !== SELF_PACKAGE_NAME && marketNpmNameRe.test(debounced) ? (
 						<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 							<span style={{ fontSize: 12, color: "var(--dsw-alias-label-secondary, var(--dsw-alias-label-primary))" }}>
-								{t("marketDirectNpmHint")} <code style={{ font: "inherit" }}>{query.trim()}</code>
+								{t("marketDirectNpmHint")} <code style={{ font: "inherit" }}>{debounced}</code>
 							</span>
 							<button type="button" onClick={installDirectNpm} disabled={busy || installing !== null}
 								style={{ ...buttonStyle, fontWeight: 600 }}>
-								{installing === query.trim() ? "…" : t("marketDirectNpm")}
+								{installing === debounced ? "…" : t("marketDirectNpm")}
 							</button>
 						</div>
 					) : null}
 				</div>
 			) : null}
-			{shown.length > 0 ? (
-				<div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 420, overflow: "auto" }}>
-					{shown.map((item) => {
+			{result.items.length > 0 ? (
+				<div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 440, overflow: "auto" }}>
+					{result.items.map((item) => {
 						const installed = entryInstalled(item, installedNames, justInstalled);
 						const confirming = confirmEntry === item.name && installing !== item.name;
 						return (
-							<div key={item.url || item.name} style={{ display: "flex", alignItems: "center", gap: 10, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", borderRadius: 8, padding: "8px 10px" }}>
+							<div key={item.name} style={{ display: "flex", alignItems: "center", gap: 10, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", borderRadius: 8, padding: "8px 10px" }}>
 								<div style={{ flex: "1 1 auto", minWidth: 0 }}>
 									<span style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
 										<strong style={{ fontSize: 12.5 }}>{item.name}</strong>
-										{item.owner ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{item.owner}</span> : null}
+										{item.version ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>v{item.version}</span> : null}
+										{item.publisher ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>@{item.publisher}</span> : null}
 										{item.stars !== null ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>★ {item.stars}</span> : null}
-										{item.added ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketUpdated")} {item.added.slice(0, 10)}</span> : null}
-										<span style={{ fontSize: 10, color: "var(--dsw-alias-label-tertiary)", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 4, padding: "0 4px" }}>{catLabel(item.category)}</span>
+										{item.updatedAt ? <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketUpdated")} {item.updatedAt}</span> : null}
 									</span>
-									{item.description ? (() => {
-										const desc = item.description[lang] || item.description.en;
-										return desc ? <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--dsw-alias-label-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{desc}</p> : null;
-									})() : null}
+									{item.description ? <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--dsw-alias-label-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.description}</p> : null}
+									{Array.isArray(item.keywords) && item.keywords.length > 0 ? (
+										<p style={{ margin: "2px 0 0", fontSize: 10.5, color: "var(--dsw-alias-label-tertiary)" }}>{item.keywords.slice(0, 4).join(" · ")}</p>
+									) : null}
 								</div>
+								{item.repository ? (
+									<a href={item.repository} target="_blank" rel="noreferrer" style={{ fontSize: 11, color: "var(--dsw-alias-state-business-primary, #4f8cff)", flex: "none" }}>{t("marketRepo")}</a>
+								) : null}
 								{installed ? (
 									<span style={{ fontSize: 11, color: "var(--dsw-alias-state-success-primary, #22c55e)", flex: "none", whiteSpace: "nowrap" }}>✓ {t("marketInstalledBadge")}</span>
 								) : installing === item.name ? (
@@ -2455,10 +2372,10 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 					})}
 				</div>
 			) : null}
-			{hasMore ? (
-				<button type="button" onClick={() => setPage((p) => p + 1)} disabled={busy}
+			{hasMore && !loading ? (
+				<button type="button" onClick={() => void runSearch(debounced, result.items.length)} disabled={busy}
 					style={{ ...buttonStyle, alignSelf: "center" }}>
-					{t("marketMore")}（{visible.length - shown.length}）
+					{t("marketMore")}
 				</button>
 			) : null}
 		</div>
@@ -3568,7 +3485,7 @@ function PluginManagerProPage(props) {
 
 			{tab === "market" ? (
 				<TabBoundary>
-					<MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketCatalog={props.marketCatalog} marketInstall={props.marketInstall} busy={busy !== null} t={t} entries={entries} />
+					<MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} busy={busy !== null} t={t} entries={entries} />
 				</TabBoundary>
 			) : null}
 
@@ -3909,36 +3826,27 @@ const zh = {
 	scenarioApplied: "场景已应用",
 	restartHint: "如运行期未收敛，重启 profile 后生效。",
 	market: "市场",
-	marketTitle: "插件市场（ADP 精选目录）",
-	marketSearch: "搜索插件（名称/仓库/描述）…",
-	marketHint: "目录来自 awesome-dsh-plugin 精选收录；带 npm 包名的优先走 npm registry 直装（预构建产物），GitHub 仓库走内置下载器。装完在管理列表可见，重启后生效。",
-	marketLoading: "加载目录中…",
-	marketLoadingFor: "正在按「{q}」加载市场目录…",
-	marketTryInstead: "换个词试试：",
-	marketEmptyInstalled: "「{q}」已经装在本机（在上面的列表里就能管理）；精选目录只收录它自己那一批插件。",
-	marketLoadingSlow: "（弱网最多等 45 秒；已不再受更新/卸载等长任务排队影响）",
+	marketTitle: "插件市场",
+	marketSearch: "搜索 dsh 插件（名称 / 关键词 / 描述）…",
+	marketHint: "直接查 npm 上打了 dsh-plugin 关键词的插件：输入即搜（300ms 防抖），回车或点 ↻ 立刻重搜；完整包名一定命中。",
+	marketIdle: "输入关键词开始搜；想看全部可按关键词 dsh-plugin 搜一次。",
+	marketSearchRun: "立刻搜索",
+	marketRepo: "仓库",
+	marketUnavailable: "当前宿主没有市场搜索 RPC（marketSearch），请升级宿主。",
+	marketLoading: "搜索中…",
+	marketLoadingFor: "正在搜「{q}」…",
+	marketEmptyInstalled: "「{q}」已经装在本机（在上面的列表里就能管理）。",
 	marketEmpty: "没有匹配的插件。",
-	marketDirectNpmHint: "精选目录没有收录该关键词。如果它是 npm 上的 DSH 插件，可以直接安装：",
+	marketDirectNpmHint: "搜不到就直装：如果它是 npm 上的 DSH 插件，可以直接安装",
 	marketDirectNpm: "从 npm 直装",
 	marketMore: "加载更多",
 	marketInstall: "安装",
 	marketConfirmInstall: "确认安装？",
 	marketInstalling: "安装中…",
 	marketInstalledBadge: "已安装",
-	marketLoadFail: "目录加载失败",
+	marketLoadFail: "搜索失败",
 	marketRetry: "重试",
-	marketRefresh: "刷新目录",
-	marketAll: "全部",
-	marketSort: "排序",
-	marketSortStars: "按星标",
-	marketSortAdded: "按收录时间",
-	marketPlugins: "个插件",
-	marketUpdated: "收录",
-	marketSourceLive: "在线目录",
-	marketSourceCache: "缓存",
-	marketSourceFallback: "GitHub 兜底",
-	marketSourceError: "目录不可用",
-	marketSourceErrorHint: "网络不可达，可重试：目录请求全部失败（断网/代理/限流都可能），点击重试重新加载。",
+	marketUpdated: "更新于",
 	verifyTitle: "启动前自检",
 	verifyRun: "运行检查",
 	verifyOk: "✓ profile 配置正常，引擎可以正常启动。",
@@ -4247,36 +4155,27 @@ const en = {
 	scenarioApplied: "Scenario applied",
 	restartHint: "If runtime state does not converge, restart the profile.",
 	market: "Market",
-	marketTitle: "Plugin market (ADP curated catalog)",
-	marketSearch: "Search plugins (name/repo/description)…",
-	marketHint: "Catalog from awesome-dsh-plugin; entries with an npm name install from the npm registry (prebuilt), GitHub repos use the built-in downloader. Installed plugins appear in the management list after restart.",
-	marketLoading: "Loading catalog…",
-	marketLoadingFor: "Loading the market catalog for “{q}”…",
-	marketTryInstead: "Try instead:",
-	marketEmptyInstalled: "“{q}” is already installed (manage it in the list above); the curated catalog only lists its own set.",
-	marketLoadingSlow: "(up to 45s on a slow network; no longer queued behind long operations)",
+	marketTitle: "Plugin market",
+	marketSearch: "Search dsh plugins (name / keyword / description)…",
+	marketHint: "Searches npm for packages tagged dsh-plugin: type to search (300ms debounce), press Enter or ↻ to search now; an exact package name always hits.",
+	marketIdle: "Type a keyword to search; to see everything, search for dsh-plugin.",
+	marketSearchRun: "Search now",
+	marketRepo: "Repo",
+	marketUnavailable: "This host has no market search RPC (marketSearch); upgrade the host.",
+	marketLoading: "Searching…",
+	marketLoadingFor: "Searching for “{q}”…",
+	marketEmptyInstalled: "“{q}” is already installed (manage it in the list above).",
 	marketEmpty: "No matching plugins.",
-	marketDirectNpmHint: "Not in the curated catalog. If it is a DSH plugin on npm, you can install it directly:",
+	marketDirectNpmHint: "Not found? Install directly if it is a DSH plugin on npm:",
 	marketDirectNpm: "Install from npm",
 	marketMore: "Load more",
 	marketInstall: "Install",
 	marketConfirmInstall: "Confirm install?",
 	marketInstalling: "Installing…",
 	marketInstalledBadge: "Installed",
-	marketLoadFail: "Failed to load catalog",
+	marketLoadFail: "Search failed",
 	marketRetry: "Retry",
-	marketRefresh: "Refresh catalog",
-	marketAll: "All",
-	marketSort: "Sort",
-	marketSortStars: "By stars",
-	marketSortAdded: "By added date",
-	marketPlugins: "plugins",
-	marketUpdated: "Added",
-	marketSourceLive: "live catalog",
-	marketSourceCache: "cached",
-	marketSourceFallback: "GitHub fallback",
-	marketSourceError: "catalog unavailable",
-	marketSourceErrorHint: "Network unreachable, retryable: all catalog requests failed (offline/proxy/rate limit). Click Retry to reload.",
+	marketUpdated: "Updated",
 	verifyTitle: "Pre-boot check",
 	verifyRun: "Run check",
 	verifyOk: "✓ Profile configuration is healthy; the engine can boot.",
@@ -4346,7 +4245,7 @@ async function apply(ctx) {
 			verifyProfile: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.verifyProfile(), "启动前自检")),
 			fixProfile: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.fixProfile(), "修复引擎配置")),
 			updateBrowser: async (packageNames) => unwrap(await withTimeout(scope.remote.pluginManagerPro.updateBrowser(packageNames), "解析下载链接")),
-			marketCatalog: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.marketCatalog(), "加载插件市场", 45000)),
+			marketSearch: async (query, options) => unwrap(await withTimeout(scope.remote.pluginManagerPro.marketSearch(query, options), "搜索插件市场", 30000)),
 			// 市场安装走 pnpm，可能下载 + 编译数分钟：超时放宽到 4 分钟
 			marketInstall: async (target, dryRun) => unwrap(await withTimeout(scope.remote.pluginManagerPro.marketInstall(target, dryRun), "安装插件", 240000)),
 			// 1.1.0：管理器自身更新（host 转发 bin/drydock-update.mjs；执行入口只有一处）
@@ -4630,4 +4529,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, marketFilterItems, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };
+export { PluginManagerTab, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };

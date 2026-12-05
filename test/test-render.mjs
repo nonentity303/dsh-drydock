@@ -51,9 +51,9 @@ const code = readFileSync("lib/client.js", "utf8");
 vm.runInContext(code, sandbox, { filename: "lib/client.js" });
 if (!handoff) throw new Error("bundle did not register");
 const exportsObj = handoff.factory((id) => require(id));
-const { PluginManagerTab, MarketPanel, marketFilterItems, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP } = exportsObj;
+const { PluginManagerTab, MarketPanel, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP } = exportsObj;
 if (typeof PluginManagerTab !== "function") throw new Error("no PluginManagerTab export");
-if (typeof marketFilterItems !== "function") throw new Error("no marketFilterItems export");
+if (typeof MarketPanel !== "function") throw new Error("no MarketPanel export");
 if (typeof shouldDebounceSearch !== "function") throw new Error("no shouldDebounceSearch export (P-05)");
 // A4：渐进渲染窗口常量必须从客户端导出（测试据此断言行数，避免与实现各写一份魔法数字）
 if (!Number.isInteger(VISIBLE_ROWS_INITIAL) || VISIBLE_ROWS_INITIAL <= 0) throw new Error(`A4: VISIBLE_ROWS_INITIAL export missing/bad: ${VISIBLE_ROWS_INITIAL}`);
@@ -277,15 +277,16 @@ if (!failError) {
 }
 
 // ---- 7. 插件市场：目录加载失败 -> 显示错误 + 重试按钮（先于成功用例，确保模块缓存未命中）
-const marketCatalogFixture = {
-	source: "live",
-	updated: "2025-06-01",
-	count: 3,
-	categories: { market: { zh: "市场", en: "Market" }, theme: { zh: "主题", en: "Theme" }, utility: { zh: "工具", en: "Utility" } },
+// 1.1.6：市场改成「搜索即用」——夹具也换成宿主 marketSearch 的返回形状
+const marketSearchFixture = {
+	query: "market",
+	source: "npm-search",
+	hasMore: false,
+	notice: null,
 	items: [
-		{ name: "dsh-market", owner: "dsh-market", url: "https://github.com/dsh-market/dsh-market", npm: "dshmarket", category: "market", description: { zh: "可视化插件市场", en: "Visual plugin market" }, stars: 128, added: "2025-05-01" },
-		{ name: "dsh-theme-zen", owner: "zen", url: "https://github.com/zen/dsh-theme-zen", npm: "dsh-theme-zen", category: "theme", description: { en: "A calm theme" }, stars: 5, added: "2025-06-01" },
-		{ name: "community-mod", owner: "comm", url: "https://github.com/comm/community-mod", npm: "community-mod", category: "utility", description: { en: "Community module" }, stars: 42, added: "2024-01-01" }
+		{ name: "dsh-market", version: "1.2.0", npm: "dshmarket", repository: "https://github.com/dsh-market/dsh-market", homepage: null, publisher: "fkysly", updatedAt: "2025-06-01", description: "Visual plugin market", keywords: ["dsh-plugin", "market"], stars: null },
+		{ name: "dsh-theme-zen", version: "0.3.1", npm: "dsh-theme-zen", repository: null, homepage: null, publisher: "zen", updatedAt: "2025-06-01", description: "A calm theme", keywords: ["dsh-plugin", "theme"], stars: null },
+		{ name: "community-mod", version: "1.0.0", npm: "community-mod", repository: null, homepage: null, publisher: "comm", updatedAt: "2024-01-01", description: "Community module", keywords: ["dsh-plugin"], stars: null }
 	]
 };
 const findButton = (container, text) => {
@@ -304,127 +305,88 @@ document.body.appendChild(root3);
 const root3Instance = createRoot(root3);
 let marketError = null;
 try {
-	const apiFailCatalog = {
-		...api,
-		marketCatalog: async () => {
-			throw new Error("offline");
-		},
-		marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" })
-	};
+	const root3b = document.createElement("div");
+	document.body.appendChild(root3b);
+	const root3bInstance = createRoot(root3b);
 	await act(async () => {
-		root3Instance.render(React.createElement(PluginManagerTab, { ...apiFailCatalog, t }));
+		root3bInstance.render(React.createElement(MarketPanel, {
+			marketSearch: async () => { throw new Error("offline"); },
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			busy: false, t, entries: [], initialQuery: "wallpaper"
+		}));
 	});
-	await settle();
-	const marketBtn = findButton(root3, "market");
-	if (!marketBtn) throw new Error("market section button not found");
-	await act(async () => {
-		marketBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-	});
-	await settle(50);
-	const text3 = root3.textContent;
+	await settle(60);
+	const text3 = root3b.textContent;
 	if (!text3.includes("marketLoadFail") || !text3.includes("offline")) {
-		throw new Error("market load failure feedback not rendered: " + text3.slice(0, 300));
+		throw new Error("market search failure feedback not rendered: " + text3.slice(0, 300));
 	}
-	console.log("RESULT: PASS - market catalog failure shows error + retry");
+	if (!text3.includes("marketRetry")) throw new Error("market retry button missing");
+	await act(async () => { root3bInstance.unmount(); });
+	console.log("RESULT: PASS - market search failure shows error + retry");
 } catch (error) {
 	marketError = error;
 	console.error("MARKET FAILURE-PATH ERROR:", error && error.stack ? error.stack : error);
 	process.exitCode = 1;
 }
 
-// ---- 8. 插件市场：目录渲染 / 搜索过滤 / 分类 chips / 已装徽标 / 两步安装
-const root4 = document.createElement("div");
-document.body.appendChild(root4);
-const root4Instance = createRoot(root4);
+// ---- 8. 插件市场（1.1.6 搜索版）：结果渲染 / 已装徽标 / 两步安装 / 加载更多
 const marketCalls = [];
 let marketError2 = null;
 try {
+	const root4b = document.createElement("div");
+	document.body.appendChild(root4b);
+	const root4bInstance = createRoot(root4b);
+	const searchCalls = [];
 	const apiMarket = {
-		...api,
-		marketCatalog: async () => marketCatalogFixture,
+		marketSearch: async (query, options) => {
+			searchCalls.push({ query, options });
+			return marketSearchFixture;
+		},
 		marketInstall: async (target, dryRun) => {
 			marketCalls.push({ target, dryRun });
-			return { status: "installed", packageName: target.npm ?? target.name, url: target.url, method: target.npm ? "npm" : "github", message: "installed ok" };
+			return { status: "installed", packageName: target.npm ?? target.name, url: target.repository ?? "", method: target.npm ? "npm" : "github", message: "installed ok" };
 		}
 	};
 	await act(async () => {
-		root4Instance.render(React.createElement(PluginManagerTab, { ...apiMarket, t }));
+		root4bInstance.render(React.createElement(MarketPanel, {
+			...apiMarket, busy: false, t, entries: [{ entryId: "e1", packageName: "community-mod", needsUpdate: false, managed: true }], initialQuery: "market"
+		}));
 	});
-	await settle();
-	await act(async () => {
-		findButton(root4, "market").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-	});
-	await settle(60);
+	await settle(80);
 
-	const text = () => root4.textContent;
-	// 目录条目渲染（含本地化描述 en）
-	if (!text().includes("dsh-market") || !text().includes("Visual plugin market")) {
-		throw new Error("catalog items not rendered: " + text().slice(0, 400));
+	const text = () => root4b.textContent;
+	if (searchCalls.length === 0) throw new Error("market search was not called for the initial query");
+	if (searchCalls[0].query !== "market" || searchCalls[0].options.from !== 0) {
+		throw new Error("market search args wrong: " + JSON.stringify(searchCalls[0]));
 	}
-	// community-mod 已装（entries 里有 packageName=community-mod）-> 徽标
+	if (!text().includes("dsh-market") || !text().includes("Visual plugin market")) {
+		throw new Error("search results not rendered: " + text().slice(0, 400));
+	}
+	// 结果卡片展示版本 / 发布者
+	if (!text().includes("v1.2.0") || !text().includes("@fkysly")) throw new Error("result card version/publisher missing");
+	// community-mod 已装（entries 里有 packageName=community-mod）→ 徽标
 	if (!text().includes("marketInstalledBadge")) {
 		throw new Error("installed badge missing: " + text().slice(0, 400));
 	}
-	console.log("RESULT: PASS - catalog renders with installed badge");
+	console.log("RESULT: PASS - market search renders result cards with version/publisher and installed badge");
 
-	// 搜索/分类/排序为纯函数（jsdom 无法可靠模拟 React 受控 input 事件，逻辑直测）
-	const filter = (q, cat, sort) => marketFilterItems(marketCatalogFixture, q, cat, sort).map((i) => i.name);
-	const byStars = filter("", "all", "stars");
-	if (JSON.stringify(byStars) !== JSON.stringify(["dsh-market", "community-mod", "dsh-theme-zen"])) {
-		throw new Error("sort by stars wrong: " + JSON.stringify(byStars));
-	}
-	const byAdded = filter("", "all", "added");
-	if (JSON.stringify(byAdded) !== JSON.stringify(["dsh-theme-zen", "dsh-market", "community-mod"])) {
-		throw new Error("sort by added wrong: " + JSON.stringify(byAdded));
-	}
-	const byZen = filter("zen", "all", "stars");
-	if (JSON.stringify(byZen) !== JSON.stringify(["dsh-theme-zen"])) {
-		throw new Error("search by name wrong: " + JSON.stringify(byZen));
-	}
-	const byNpm = filter("dshmarket", "all", "stars");
-	if (JSON.stringify(byNpm) !== JSON.stringify(["dsh-market"])) {
-		throw new Error("search by npm name wrong: " + JSON.stringify(byNpm));
-	}
-	const byDesc = filter("calm", "all", "stars");
-	if (JSON.stringify(byDesc) !== JSON.stringify(["dsh-theme-zen"])) {
-		throw new Error("search by description wrong: " + JSON.stringify(byDesc));
-	}
-	const byCat = filter("", "market", "stars");
-	if (JSON.stringify(byCat) !== JSON.stringify(["dsh-market"])) {
-		throw new Error("category filter wrong: " + JSON.stringify(byCat));
-	}
-	console.log("RESULT: PASS - filter/sort pure functions (search/category/stars/added)");
-
-	// 分类 chips（click 可驱动）
+	// 两步安装：安装 → 确认 → 调 marketInstall（npm 名优先）→ 徽标出现
 	await act(async () => {
-		findButton(root4, "Market").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-	});
-	if (!text().includes("dsh-market") || text().includes("dsh-theme-zen")) {
-		throw new Error("category chip filter failed: " + text().slice(0, 400));
-	}
-	await act(async () => {
-		findButton(root4, "marketAll").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-	});
-	if (!text().includes("dsh-theme-zen")) throw new Error("category reset failed");
-	console.log("RESULT: PASS - category chips filter locally");
-
-	// 两步安装：安装 -> 确认 -> 调 marketInstall -> 徽标出现
-	await act(async () => {
-		findButton(root4, "marketInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+		findButton(root4b, "marketInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 	});
 	if (!text().includes("marketConfirmInstall")) throw new Error("confirm state not armed");
 	await act(async () => {
-		findButton(root4, "marketConfirmInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+		findButton(root4b, "marketConfirmInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 	});
-	await settle(50);
+	await settle(60);
 	if (marketCalls.length !== 1) throw new Error(`marketInstall not called exactly once: ${marketCalls.length}`);
 	if (marketCalls[0].target.npm !== "dshmarket" || marketCalls[0].dryRun !== false) {
 		throw new Error("marketInstall target wrong: " + JSON.stringify(marketCalls[0]));
 	}
 	if (!text().includes("installed ok")) throw new Error("install feedback missing");
-	const badgeCount = (text().match(/marketInstalledBadge/g) || []).length;
-	if (badgeCount !== 2) throw new Error(`expected 2 installed badges, got ${badgeCount}`);
-	console.log("RESULT: PASS - two-step install calls host and marks installed");
+	if ((text().match(/marketInstalledBadge/g) || []).length !== 2) throw new Error("expected 2 installed badges after install");
+	console.log("RESULT: PASS - two-step install calls host with the npm name and marks installed");
+	await act(async () => { root4bInstance.unmount(); });
 } catch (error) {
 	marketError2 = error;
 	console.error("MARKET RENDER ERROR:", error && error.stack ? error.stack : error);
@@ -1017,33 +979,26 @@ document.body.appendChild(root14);
 const root14Instance = createRoot(root14);
 let marketError3 = null;
 try {
-	const apiErrCatalog = {
-		...api,
-		marketCatalog: async () => ({ source: "error", updated: null, count: 0, categories: null, items: [] }),
-		marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" })
-	};
+	const root14b = document.createElement("div");
+	document.body.appendChild(root14b);
+	const root14bInstance = createRoot(root14b);
+	// C-09：降级/失败原因要如实说清（宿主 marketSearch 用 notice 带回），并给重试
 	await act(async () => {
-		root14Instance.render(React.createElement(PluginManagerTab, { ...apiErrCatalog, t }));
-	});
-	await settle();
-	await act(async () => {
-		findButton(root14, "market").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+		root14bInstance.render(React.createElement(MarketPanel, {
+			marketSearch: async () => ({ query: "wallpaper", source: "github-fallback", items: [], hasMore: false, notice: "npm 搜索不可用（timeout）；已改用 GitHub 搜索兜底。" }),
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			busy: false, t, entries: [], initialQuery: "wallpaper"
+		}));
 	});
 	await settle(60);
-	// 模块级目录缓存可能已被前面的用例填充：点「刷新目录」强制重新拉取（走 source=error 分支）
-	const refreshCatalogBtn = root14.querySelector('button[title="marketRefresh"]');
-	if (refreshCatalogBtn !== null) {
-		await act(async () => {
-			refreshCatalogBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
-		});
-		await settle(60);
+	const text14 = root14b.textContent;
+	if (!text14.includes("npm 搜索不可用")) {
+		throw new Error("market fallback notice missing (C-09): " + text14.slice(0, 300));
 	}
-	const text14 = root14.textContent;
-	if (!text14.includes("marketSourceErrorHint")) {
-		throw new Error("market network-error hint missing (C-09): " + text14.slice(0, 300));
-	}
-	if (!text14.includes("marketRetry")) throw new Error("market retry button missing after network error");
-	console.log("RESULT: PASS - market catalog network-error hint + retry (C-04/C-09)");
+	if (!text14.includes("marketEmpty")) throw new Error("market empty hint missing after a zero-result search");
+	if (root14b.querySelector('button[title="marketSearchRun"]') === null) throw new Error("market search button missing");
+	await act(async () => { root14bInstance.unmount(); });
+	console.log("RESULT: PASS - market fallback notice + empty hint rendered (C-04/C-09)");
 } catch (error) {
 	marketError3 = error;
 	console.error("MARKET NETWORK-ERROR PATH ERROR:", error && error.stack ? error.stack : error);
@@ -1402,13 +1357,13 @@ try {
 	document.body.appendChild(root18);
 	const root18Instance = createRoot(root18);
 	const jumpCalls = [];
-	// 1.1.6 反馈：目录 RPC 必须**不阻塞**切页 —— 这里让它永不 resolve，
-	// 若还在「先 await 目录再切页」的旧实现，jumpCalls 会一直为空。
-	let catalogPending = 0;
+	// 1.1.6 反馈：切页**不许等网络** —— 这里让 marketSearch 永不 resolve，
+	// 若还残留「先预取/先 await 再切页」的实现，jumpCalls 会一直为空。
+	let searchPending = 0;
 	await act(async () => {
 		root18Instance.render(React.createElement(PluginManagerTab, {
 			...api, t, embedded: true,
-			marketCatalog: () => { catalogPending += 1; return new Promise(() => {}); },
+			marketSearch: () => { searchPending += 1; return new Promise(() => {}); },
 			onOpenMarket: (seedQuery) => { jumpCalls.push(seedQuery); }
 		}));
 	});
@@ -1423,9 +1378,9 @@ try {
 	await act(async () => { detailBtn18.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	await settle(20);
 	if (JSON.stringify(jumpCalls) !== JSON.stringify(["community-mod"])) {
-		throw new Error("market jump: onOpenMarket should fire immediately (catalog must not gate the tab switch), got " + JSON.stringify(jumpCalls));
+		throw new Error("market jump: onOpenMarket should fire immediately (search must not gate the tab switch), got " + JSON.stringify(jumpCalls));
 	}
-	if (catalogPending !== 0) throw new Error("market jump: switching tabs must not require a catalog prefetch first (catalog called " + catalogPending + " times)");
+	if (searchPending !== 0) throw new Error("market jump: switching tabs must not trigger a search first (called " + searchPending + " times)");
 	// 嵌入模式下不应再挂内嵌市场面板（否则用户看到的是列表里多一块、而不是跳到市场页签）
 	if (root18.textContent.includes("marketSearch")) {
 		throw new Error("market jump: embedded mode must not mount the inline market panel when onOpenMarket is provided");
@@ -1437,49 +1392,15 @@ try {
 	process.exitCode = 1;
 }
 
-// ---- 19b.（1.1.6 反馈修复）精选目录搜不到时给「换个词试试」的可点建议；种子用完整包名（不再只取末段）
+// ---- 19b.（1.1.6 搜索版）已安装插件搜不到时说清「已装在本机」，并且不再给误导的 npm 直装
 let marketAltError = null;
 try {
-	const catalogAlt = {
-		source: "live",
-		updated: "2025-06-01",
-		count: 1,
-		categories: { utility: { zh: "工具", en: "Utility" } },
-		items: [{ name: "drydock-tools", owner: "dd", url: "https://github.com/dd/drydock-tools", npm: "drydock-tools", category: "utility", description: { en: "Drydock helpers" }, stars: 9, added: "2025-05-02" }]
-	};
-	const root18b = document.createElement("div");
-	document.body.appendChild(root18b);
-	const root18bInstance = createRoot(root18b);
-	await act(async () => {
-		root18bInstance.render(React.createElement(MarketPanel, {
-			marketCatalog: async () => catalogAlt,
-			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
-			busy: false, t, entries: [], initialQuery: "dsh-drydock"
-		}));
-	});
-	await settle(60);
-	// 目录有模块级缓存（前面的用例已填过），这里点一次「↻ 刷新」拿到本段的夹具目录
-	const refresh18b = Array.from(root18b.querySelectorAll("button")).find((b) => b.textContent.trim() === "↻");
-	if (!refresh18b) throw new Error("market alternatives: refresh button missing");
-	await act(async () => { refresh18b.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
-	await settle(60);
-	const alts = root18b.querySelector("[data-market-alts]");
-	if (!alts) throw new Error("market alternatives: no 'try instead' suggestions for an unknown full package name");
-	const altBtn = Array.from(alts.querySelectorAll("button")).find((b) => b.textContent.includes("drydock"));
-	if (!altBtn) throw new Error("market alternatives: expected a suggestion stripping the dsh- prefix, got " + alts.textContent);
-	await act(async () => { altBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
-	await settle(40);
-	if (!root18b.textContent.includes("drydock-tools")) throw new Error("market alternatives: clicking the suggestion should apply the keyword and show matches");
-	console.log("RESULT: PASS - market empty state suggests a working keyword (dsh- prefix stripped) and applies it on click");
-	await act(async () => { root18bInstance.unmount(); });
-
-	// 19c. 已安装插件在精选目录里搜不到时，说清「本机已装」而不是给一个误导的 npm 直装
 	const root18c = document.createElement("div");
 	document.body.appendChild(root18c);
 	const root18cInstance = createRoot(root18c);
 	await act(async () => {
 		root18cInstance.render(React.createElement(MarketPanel, {
-			marketCatalog: async () => catalogAlt,
+			marketSearch: async (query) => ({ query, source: "npm-search", items: [], hasMore: false, notice: null }),
 			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
 			busy: false, t,
 			entries: [{ entryId: "e1", packageName: "dsh-drydock", needsUpdate: false, managed: true }],
@@ -1488,9 +1409,9 @@ try {
 	});
 	await settle(60);
 	const installedHint = root18c.querySelector("[data-market-installed-hint]");
-	if (!installedHint) throw new Error("market installed hint: expected an 'already installed' note for an installed package outside the catalog");
+	if (!installedHint) throw new Error("market installed hint: expected an 'already installed' note for an installed package");
 	const npmDirect = Array.from(root18c.querySelectorAll("button")).some((b) => b.textContent.trim() === "marketDirectNpm");
-	if (npmDirect) throw new Error("market installed hint: must not offer npm direct-install for an already installed package");
+	if (npmDirect) throw new Error("market installed hint: must not offer npm direct-install for the manager itself");
 	console.log("RESULT: PASS - market empty state says 'already installed' instead of offering a wrong npm direct install");
 	await act(async () => { root18cInstance.unmount(); });
 } catch (error) {
@@ -1499,7 +1420,7 @@ try {
 	process.exitCode = 1;
 }
 
-// ---- 20.（1.1.6 修复）独立模式下「市场详情」仍走内嵌面板；目录搜不到时给「npm 直装」兜底而不是死路
+// ---- 20.（1.1.6）独立模式下「市场详情」仍走内嵌面板；搜不到时给「npm 直装」兜底而不是死路
 let marketFallbackError = null;
 try {
 	const root19 = document.createElement("div");
@@ -1508,7 +1429,8 @@ try {
 	const directCalls = [];
 	const apiMarket2 = {
 		...api,
-		marketCatalog: async () => marketCatalogFixture,
+		// 搜不到（真实场景：registry 上没这个包）——面板应给「从 npm 直装」兜底
+		marketSearch: async (query) => ({ query, source: "npm-search", items: [], hasMore: false, notice: null }),
 		marketInstall: async (target, dryRun) => {
 			directCalls.push({ target, dryRun });
 			return { status: "installed", packageName: target.npm ?? target.name, url: "https://registry.npmjs.org/" + target.npm, method: "npm", message: "installed ok" };
@@ -1518,7 +1440,7 @@ try {
 		root19Instance.render(React.createElement(PluginManagerTab, { ...apiMarket2, t }));
 	});
 	await settle();
-	// broken-mod 不在精选目录 fixture 里 → 行内打开市场面板后 query=broken-mod → 空态 + 直装按钮
+	// broken-mod 搜不到 → 行内打开市场面板后 query=broken-mod → 空态 + 直装按钮
 	await expandUserSection(root19);
 	await settle();
 	const row19b = Array.from(root19.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("broken-mod"))
@@ -1528,21 +1450,20 @@ try {
 		?? Array.from(root19.querySelectorAll("button")).find((b) => b.textContent.trim() === "marketDetail" && root19.contains(b));
 	if (!detailBtn19) throw new Error("market fallback: marketDetail button missing");
 	await act(async () => { detailBtn19.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
-	await settle(80);
+	await settle(120);
 	const text19 = root19.textContent;
 	// placeholder 不进 textContent → 用面板标题 key 断言内嵌面板已打开
 	if (!text19.includes("marketTitle")) throw new Error("market fallback: inline market panel did not open in standalone mode: " + text19.slice(0, 300));
-	// 空态直装兜底：目录里没有 broken-mod → 出现「从 npm 直装」按钮
 	if (!text19.includes("marketEmpty")) throw new Error("market fallback: empty-state hint missing");
 	const directBtn = findButton(root19, "marketDirectNpm");
-	if (!directBtn) throw new Error("market fallback: direct npm install button missing for a package outside the catalog");
+	if (!directBtn) throw new Error("market fallback: direct npm install button missing for an unsearchable package");
 	await act(async () => { directBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	await settle(60);
 	if (directCalls.length !== 1 || directCalls[0].target.npm !== "broken-mod" || directCalls[0].target.name !== "broken-mod") {
 		throw new Error("market fallback: marketInstall should be called once with the npm name, got " + JSON.stringify(directCalls));
 	}
 	if (!root19.textContent.includes("installed ok")) throw new Error("market fallback: install feedback missing");
-	console.log("RESULT: PASS - standalone market panel keeps the inline behavior and offers npm direct-install for catalog misses");
+	console.log("RESULT: PASS - standalone market panel keeps the inline behavior and offers npm direct-install for unsearchable names");
 } catch (error) {
 	marketFallbackError = error;
 	console.error("MARKET FALLBACK ERROR:", error && error.stack ? error.stack : error);

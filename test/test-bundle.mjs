@@ -86,30 +86,35 @@ console.log("  id      =", handoff.id);
 console.log("  inject  =", JSON.stringify(exported.inject));
 console.log("  exports =", Object.keys(exported).join(", "));
 
-// ---- 远端契约（TYPERT_REMOTE）：marketCatalog / marketInstall
+// ---- 远端契约（TYPERT_REMOTE）：marketSearch / marketInstall（1.1.6：目录 → 搜索）
 const { TYPERT_REMOTE } = await import("../lib/remote.js");
 const methods = new Map(TYPERT_REMOTE.descriptors.map((d) => [d.method, d]));
 const failures = [];
-if (methods.has("marketSearch")) failures.push("legacy marketSearch descriptor still present");
+if (methods.has("marketCatalog")) failures.push("legacy marketCatalog descriptor still present");
 
-const catalogDesc = methods.get("marketCatalog");
-if (!catalogDesc) {
-	failures.push("no marketCatalog descriptor");
+const searchDesc = methods.get("marketSearch");
+if (!searchDesc) {
+	failures.push("no marketSearch descriptor");
 } else {
-	const catalogFixture = {
-		source: "live",
-		updated: "2025-06-01",
-		count: 2,
-		categories: { market: { zh: "市场", en: "Market" } },
+	const searchFixture = {
+		query: "wallpaper",
+		source: "npm-search",
+		hasMore: true,
+		notice: null,
 		items: [
-			{ name: "dsh-market", owner: "dsh-market", url: "https://github.com/dsh-market/dsh-market", npm: "dshmarket", category: "market", description: { zh: "可视化市场", en: "Visual market" }, stars: 12, added: "2025-06-01" },
-			{ name: "owner/repo", owner: "owner", url: "https://github.com/owner/repo", npm: null, category: "github", description: null, stars: null, added: null }
+			{ name: "dsh-wallpaper", version: "0.1.3", npm: "dsh-wallpaper", repository: "git+https://github.com/x/dsh-wallpaper", homepage: null, publisher: "someone", updatedAt: "2026-12-01", description: "Wallpaper engine integration", keywords: ["dsh-plugin", "wallpaper"], stars: null },
+			{ name: "owner/repo", version: null, npm: null, repository: "https://github.com/owner/repo", homepage: null, publisher: null, updatedAt: null, description: null, keywords: [], stars: 7 }
 		]
 	};
 	try {
-		catalogDesc.result.schema.parse(catalogFixture);
+		searchDesc.result.schema.parse(searchFixture);
 	} catch (error) {
-		failures.push("marketCatalog schema rejects fixture: " + error.message);
+		failures.push("marketSearch schema rejects fixture: " + error.message);
+	}
+	try {
+		searchDesc.parameters[1].codec.schema.parse({ size: 20, from: 0 });
+	} catch (error) {
+		failures.push("marketSearch options schema rejects fixture: " + error.message);
 	}
 }
 
@@ -133,7 +138,7 @@ if (failures.length > 0) {
 	console.error("MARKET CONTRACT FAIL:\n - " + failures.join("\n - "));
 	process.exit(1);
 }
-console.log("MARKET CONTRACT OK: marketCatalog/marketInstall schemas accept fixtures");
+console.log("MARKET CONTRACT OK: marketSearch/marketInstall schemas accept fixtures");
 
 // ---- entry.origin 契约：快照条目必须携带来源（builtin=架构自带 / user=用户安装）
 const listDesc = methods.get("list");
