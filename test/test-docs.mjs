@@ -246,17 +246,14 @@ check("README 与 docs 的相对链接可达（不含 0.9.1 存档全文）", ()
 });
 
 // ── (h) docs/releases/<version>.md 必须存在，且写明本版内容 ──────────────────────
+// 2026-12-05：删掉「必须提到 c955b9d」这条断言 —— 该提交（dshfind → ADP 文案）早在 v1.0.3
+// 就已随正式版发布，之前每个发布说明都照抄一句「本地待发的文案修正 c955b9d 仍在本版内」，
+// 造成跨版本的事实漂移。历史发布说明保持原样，后续版本不再要求复述它。
 const releasePath = `docs/releases/${version}.md`;
 check(`${releasePath} 存在且含版本号`, () => {
 	const text = readText(releasePath, "发布说明");
 	if (!text.includes(version)) throw new Error(`文件里没有出现 ${version}`);
 	return `${releasePath}（${text.length} 字符）`;
-});
-
-check(`${releasePath} 写明并入 c955b9d 的 ADP 文案修正`, () => {
-	const text = readText(releasePath, "发布说明");
-	if (!text.includes("c955b9d")) throw new Error("没写 1.0.2 之后本地待发布的文案修正（commit c955b9d）");
-	return "含 c955b9d";
 });
 
 check(`${releasePath} 的测试证据表已由队长收口填写`, () => {
