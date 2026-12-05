@@ -165,6 +165,40 @@ await check("⑩ engines.dsh / peer range 非字符串 → 硬拦", async () => 
 	eq(badPeer.refusals[0].code, "peer-range-invalid", "peer range 非串");
 });
 
+await check("⑪ 官方包但独立版本线（@deepseek-ai/cordis）→ 按已装版本裁决，不拿内核比", async () => {
+	// 真机回归：dsh-thinking-levels@4.13.6 声明 peer @deepseek-ai/cordis ^4.0.1，
+	// 已装 cordis 4.1.0 完全满足；内核 0.2.2-rc.5 与这条 peer 无关，判它不满足会把能装的更新拦死。
+	const manifest = { name: "example-mod", version: "2.0.0", peerDependencies: { "@deepseek-ai/cordis": "^4.0.1" } };
+	const satisfied = await assessUpdateTarget({
+		registryUrl: REGISTRY, packageName: "example-mod", version: "2.0.0",
+		kernelVersion: "0.2.2-rc.5", peersInstalled: (name) => (name === "@deepseek-ai/cordis" ? "4.1.0" : null),
+		fetchImpl: makeFetch({ "*": json(manifest) })
+	});
+	eq(satisfied.refusals.length, 0, "已装 4.1.0 满足 ^4.0.1，不得拦");
+	const tooOld = await assessUpdateTarget({
+		registryUrl: REGISTRY, packageName: "example-mod", version: "2.0.0",
+		kernelVersion: "0.2.2-rc.5", peersInstalled: () => "3.9.0",
+		fetchImpl: makeFetch({ "*": json(manifest) })
+	});
+	eq(tooOld.refusals[0].code, "peer-below-min", "已装 3.9.0 低于下界 → 拦");
+	const notInstalled = await assessUpdateTarget({
+		registryUrl: REGISTRY, packageName: "example-mod", version: "2.0.0",
+		kernelVersion: "0.2.2-rc.5", peersInstalled: () => null,
+		fetchImpl: makeFetch({ "*": json(manifest) })
+	});
+	eq(notInstalled.refusals.length, 0, "未装只提示不拦");
+	assert(notInstalled.warnings.some((w) => w.code === "peer-missing"), "应有 peer-missing 警告");
+	// 内核系 peer 仍然拿内核版本裁决（@deepseek-ai/dsh-* 与 dsh 本体）
+	const kernel = { name: "example-mod", version: "2.0.0", peerDependencies: { "@deepseek-ai/dsh-tools": ">=0.3.0", dsh: ">=0.3.0" } };
+	const kernelRefused = await assessUpdateTarget({
+		registryUrl: REGISTRY, packageName: "example-mod", version: "2.0.0",
+		kernelVersion: "0.2.2-rc.5", peersInstalled: () => "9.9.9",
+		fetchImpl: makeFetch({ "*": json(kernel) })
+	});
+	eq(kernelRefused.refusals.length, 2, "内核系 peer 两条都要拦");
+	assert(kernelRefused.refusals.every((r) => r.code === "peer-range-unmet"), "code 均为 peer-range-unmet");
+});
+
 // ---------------------------------------------------------------- 收尾
 
 const failed = results.filter((entry) => entry.ok === false);
