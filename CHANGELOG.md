@@ -34,7 +34,7 @@
 
 - RPC 面：新增 `updateProgress` / `modShadowTest(packageName | packageName[])` / `modShadowTestStatus(packageName)` 三条（`lib/remote.js`）；`modShadowTest` 参数 schema 为 `string | string[≤20]` union；客户端另用 `modShadowTestSupport()` 探测预演能力（旧宿主降级用）。
 - 文案：新增 8 个文案键（中英成对）——`shadowUpdateCombinedCount`、`shadowUpdateStaleSpec`、 `shadowUpdateUpdateFailed`、`shadowUpdateUnavailable`、`shadowUpdateKeepInBackground`、 `shadowUpdateCloseWhileUpdating`、`batchShadowUpdateLimit`、`batchShadowStaleSelect`。
-- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 全部 UI 特性的功能增长，最终实测 **379,306 B / gzip 101,469 B**，预算为 raw ≤ 380000 B / gzip ≤ 105000 B，两项都在线内；提额理由写在 `test-bundle.mjs` 注释里）。
+- bundle 预算：P-01 raw 360→380 KB、gzip 100→105 KB（1.1.6 全部 UI 特性的功能增长，最终实测 **379,627 B / gzip 101,572 B**，预算为 raw ≤ 380000 B / gzip ≤ 105000 B，两项都在线内；提额理由写在 `test-bundle.mjs` 注释里）。
 - `lib/index.js` 静态依赖面不变（update-gate / update-progress 均动态 import，不进 host 白名单）。
 
 ### Fixed · 修复
@@ -43,7 +43,7 @@
 - **更新不可回滚（item 5）**：`updateOne`/`update` 成功后按包写 `recordHistory`（`restore-version` 形态，记录更新前版本），历史面板对「更新插件」也能一键撤销（`pnpm add name@旧版`）。历史提示文案同步补上「更新」。
 - **更新缺少版本范围等校验（item 6）**：新增 `lib/update-gate.mjs`（参考 dshmarket 校验口径）：缩略 packument 之外**全量拉取目标版本 manifest**，校验 `engines`、`peerDependencies` 范围（`classifyPeerRange` 九态分类）、显式/隐式上界、host 内核版本要求；**硬拦**降级 / below-min / 显式 above-max / requirements-unmet / peer 范围冲突，**软告警**隐式上界 / peer 缺失 / peer 范围未知；registry 不可达时 fail-open（不因校验器自身故障挡更新）。 `assessUpdateTargets` 把校验结果并进每包的 needsUpdate 判定。
 - **「内置插件」慢入口（item 3）**：drydock tab 的 `settings.plugins.tab` slot order 从 60 提到 **5**—— 官方清单 tab（order 10）不再是设置首屏，点开「插件管理」即达主面板，架空弹窗嵌套的慢路径。
-- **「市场详情」点不动（装机追加反馈 1）**：页签壳（嵌入 ProPage）下行内「市场详情」原来只改内嵌局部 `showMarket`，外层页签不动、看起来毫无反馈。现在行内按钮经 `onOpenMarket` 把关键词 seed 抛给外层——自动切到「插件市场」页签并预置搜索词；独立（非嵌入）场景保留原内嵌面板行为。 **切页不等待网络**：不再「先 `await marketCatalog()` 拿全目录才切页」（弱网下按钮 1~2s 无反应），点击即刻换页，目录由面板自己拉，加载期间写明「正在按「<关键词>」加载市场目录…」，失败仍给重试。
+- **「市场详情」点不动（装机追加反馈 1）**：页签壳（嵌入 ProPage）下行内「市场详情」原来只改内嵌局部 `showMarket`，外层页签不动、看起来毫无反馈。现在行内按钮经 `onOpenMarket` 把关键词 seed 抛给外层——自动切到「插件市场」页签并预置搜索词；独立（非嵌入）场景保留原内嵌面板行为。 **切页不等待网络**：不再「先 `await marketCatalog()` 拿全目录才切页」（弱网下按钮 1~2s 无反应），点击即刻换页，目录由面板自己拉，加载期间写明「正在按「<关键词>」加载市场目录…」，失败仍给重试。 **搜索种子用完整包名**（不再只取最后一段）：`dsh-drydock` 以前被切成 `drydock`，目录没收录时给出的「npm 直装」建议会变成一个不存在的包名。**空态不再撞死胡同**：目录里搜不到时， ①若去掉 `@scope/`、`dsh-` 前缀后能命中，就给可点的「换个词试试：<词>（n）」建议（点了直接换关键词）； ②若是本机已装的插件，直接说明「已装在本机（在上面的列表里就能管理）」； ③管理器自身（`dsh-drydock`）不给「从 npm 直装」——那等于把管理器换回 registry 旧版。
 - **市场搜不到包是死路（装机追加反馈 2）**：市场面板只过滤 ADP 精选目录，不在目录的 npm 包必然零结果且无出路。空态现在给出「从 npm 直装」兜底（合法 npm 名才显示）：`marketInstall` 按包名直装，装后照常过 dsh 清单校验，装完在管理列表可见。
 - **「更新」动作本身改为「预演并更新」（装机追加反馈 3，参考 360 管家交互）**：
 - 行内「更新 + 预演」两个并排按钮合并为一个**「预演并更新」**（`data-shadow-update-one`）——点击打开与自更新弹窗同形的向导（`ShadowUpdateDialog`，复用自更新弹窗骨架）：打开即自动隔离预演（阶段步骤条 prepare→install→start→ready→stop→cleanup 实时推进），**预演通过才出现「立即更新」**；失败给原因 + 重试 + 隔离日志，绝不盲更。

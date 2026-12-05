@@ -51,7 +51,7 @@ const code = readFileSync("lib/client.js", "utf8");
 vm.runInContext(code, sandbox, { filename: "lib/client.js" });
 if (!handoff) throw new Error("bundle did not register");
 const exportsObj = handoff.factory((id) => require(id));
-const { PluginManagerTab, marketFilterItems, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP } = exportsObj;
+const { PluginManagerTab, MarketPanel, marketFilterItems, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP } = exportsObj;
 if (typeof PluginManagerTab !== "function") throw new Error("no PluginManagerTab export");
 if (typeof marketFilterItems !== "function") throw new Error("no marketFilterItems export");
 if (typeof shouldDebounceSearch !== "function") throw new Error("no shouldDebounceSearch export (P-05)");
@@ -1437,6 +1437,68 @@ try {
 	process.exitCode = 1;
 }
 
+// ---- 19b.（1.1.6 反馈修复）精选目录搜不到时给「换个词试试」的可点建议；种子用完整包名（不再只取末段）
+let marketAltError = null;
+try {
+	const catalogAlt = {
+		source: "live",
+		updated: "2025-06-01",
+		count: 1,
+		categories: { utility: { zh: "工具", en: "Utility" } },
+		items: [{ name: "drydock-tools", owner: "dd", url: "https://github.com/dd/drydock-tools", npm: "drydock-tools", category: "utility", description: { en: "Drydock helpers" }, stars: 9, added: "2025-05-02" }]
+	};
+	const root18b = document.createElement("div");
+	document.body.appendChild(root18b);
+	const root18bInstance = createRoot(root18b);
+	await act(async () => {
+		root18bInstance.render(React.createElement(MarketPanel, {
+			marketCatalog: async () => catalogAlt,
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			busy: false, t, entries: [], initialQuery: "dsh-drydock"
+		}));
+	});
+	await settle(60);
+	// 目录有模块级缓存（前面的用例已填过），这里点一次「↻ 刷新」拿到本段的夹具目录
+	const refresh18b = Array.from(root18b.querySelectorAll("button")).find((b) => b.textContent.trim() === "↻");
+	if (!refresh18b) throw new Error("market alternatives: refresh button missing");
+	await act(async () => { refresh18b.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(60);
+	const alts = root18b.querySelector("[data-market-alts]");
+	if (!alts) throw new Error("market alternatives: no 'try instead' suggestions for an unknown full package name");
+	const altBtn = Array.from(alts.querySelectorAll("button")).find((b) => b.textContent.includes("drydock"));
+	if (!altBtn) throw new Error("market alternatives: expected a suggestion stripping the dsh- prefix, got " + alts.textContent);
+	await act(async () => { altBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(40);
+	if (!root18b.textContent.includes("drydock-tools")) throw new Error("market alternatives: clicking the suggestion should apply the keyword and show matches");
+	console.log("RESULT: PASS - market empty state suggests a working keyword (dsh- prefix stripped) and applies it on click");
+	await act(async () => { root18bInstance.unmount(); });
+
+	// 19c. 已安装插件在精选目录里搜不到时，说清「本机已装」而不是给一个误导的 npm 直装
+	const root18c = document.createElement("div");
+	document.body.appendChild(root18c);
+	const root18cInstance = createRoot(root18c);
+	await act(async () => {
+		root18cInstance.render(React.createElement(MarketPanel, {
+			marketCatalog: async () => catalogAlt,
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			busy: false, t,
+			entries: [{ entryId: "e1", packageName: "dsh-drydock", needsUpdate: false, managed: true }],
+			initialQuery: "dsh-drydock"
+		}));
+	});
+	await settle(60);
+	const installedHint = root18c.querySelector("[data-market-installed-hint]");
+	if (!installedHint) throw new Error("market installed hint: expected an 'already installed' note for an installed package outside the catalog");
+	const npmDirect = Array.from(root18c.querySelectorAll("button")).some((b) => b.textContent.trim() === "marketDirectNpm");
+	if (npmDirect) throw new Error("market installed hint: must not offer npm direct-install for an already installed package");
+	console.log("RESULT: PASS - market empty state says 'already installed' instead of offering a wrong npm direct install");
+	await act(async () => { root18cInstance.unmount(); });
+} catch (error) {
+	marketAltError = error;
+	console.error("MARKET ALT ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
 // ---- 20.（1.1.6 修复）独立模式下「市场详情」仍走内嵌面板；目录搜不到时给「npm 直装」兜底而不是死路
 let marketFallbackError = null;
 try {
@@ -1737,6 +1799,6 @@ try {
 	process.exitCode = 1;
 }
 
-if (!renderError && !failError && !marketError && !marketError2 && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketFallbackError && !shadowUpdateError) {
+if (!renderError && !failError && !marketError && !marketError2 && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketAltError && !marketFallbackError && !shadowUpdateError) {
 	console.log("ALL RENDER TESTS PASSED");
 }

@@ -466,7 +466,9 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	 * 目录由面板自己拉（有模块级缓存，二次进入瞬时）。
 	 */
 	const openMarketFor = (entry) => {
-		const seed = String(entry.packageName ?? entry.moduleName ?? entry.configId ?? "").split("/").pop() ?? "";
+		// 1.1.6（反馈修复）：种子用**完整包名**（不再只取最后一段）——`dsh-drydock` 被切成 `drydock`
+		// 后，精选目录搜不到时给出的「npm 直装」建议就成了不存在的包名。
+		const seed = String(entry.packageName ?? entry.moduleName ?? entry.configId ?? "").trim();
 		// 1.1.6 修复：设置页签壳（embedded）下跳到外层「插件市场」页签——原来只改本组件局部 showMarket，
 		// 用户看到「点了没反应、也没跳到市场页签」；onOpenMarket 由 PluginManagerProPage 提供。
 		if (typeof onOpenMarket === "function") {
@@ -2109,6 +2111,8 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 let marketCatalogCache = null;
 
 const MARKET_PAGE_SIZE = 20;
+/** 管理器自身的 npm 包名（市场空态不给「从 npm 直装」自己：那等于把管理器换回 registry 旧版）。 */
+const SELF_PACKAGE_NAME = "dsh-drydock";
 /** 合法 npm 包名（与宿主 marketInstall 的 npm 校验同款语法）；市场空态直装兜底用。 */
 const marketNpmNameRe = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 
@@ -2204,6 +2208,27 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 	}, [marketCatalog, reloadTick]);
 
 	const visible = useMemo(() => marketFilterItems(catalog, query, category, sortBy), [catalog, query, category, sortBy]);
+
+	/**
+	 * 1.1.6（反馈修复）：精选目录搜不到时给「换个词再搜」的出路。
+	 * 裸包名常在目录里以别的写法收录（去掉 `@scope/` 或 `dsh-` 前缀后才有命中）；
+	 * 这里先把候选词在本地目录里试一遍，只有真能出结果的才做成可点建议，点了直接换关键词。
+	 */
+	const searchAlternatives = useMemo(() => {
+		if (catalog === null || visible.length > 0) return [];
+		const q = query.trim();
+		if (q === "") return [];
+		const seen = [];
+		const fruits = [q.replace(/^@[^/]+\//, ""), q.replace(/^@[^/]+\//, "").replace(/^dsh-/, "")];
+		for (const value of fruits) {
+			const word = value.trim();
+			if (word === "" || word.toLocaleLowerCase() === q.toLocaleLowerCase() || seen.some((item) => item.value === word)) continue;
+			const count = marketFilterItems(catalog, word, "all", sortBy).length;
+			if (count > 0) seen.push({ value: word, count });
+			if (seen.length >= 2) break;
+		}
+		return seen;
+	}, [catalog, query, visible.length, sortBy]);
 
 	useEffect(() => {
 		setPage(1);
@@ -2360,7 +2385,24 @@ function MarketPanel({ marketCatalog, marketInstall, busy, t, entries, initialQu
 			{catalog !== null && visible.length === 0 && !loadError ? (
 				<div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
 					<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketEmpty")}</p>
-					{marketNpmNameRe.test(query.trim()) ? (
+					{searchAlternatives.length > 0 ? (
+						<div data-market-alts style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+							<span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketTryInstead")}</span>
+							{searchAlternatives.map((alt) => (
+								<button key={alt.value} type="button" onClick={() => setQuery(alt.value)} style={chipStyle}>
+									{alt.value}（{alt.count}）
+								</button>
+							))}
+						</div>
+					) : null}
+					{installedNames.has(query.trim()) ? (
+						<p data-market-installed-hint style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
+							{t("marketEmptyInstalled").replace("{q}", query.trim())}
+						</p>
+					) : null}
+					{/* 已装的包仍给「从 npm 直装」（重装/换版是合理诉求）；只有管理器自身例外 —— 
+					    从 npm 装 dsh-drydock 等于把管理器换回 registry 上的旧版。 */}
+					{query.trim() !== SELF_PACKAGE_NAME && marketNpmNameRe.test(query.trim()) ? (
 						<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 							<span style={{ fontSize: 12, color: "var(--dsw-alias-label-secondary, var(--dsw-alias-label-primary))" }}>
 								{t("marketDirectNpmHint")} <code style={{ font: "inherit" }}>{query.trim()}</code>
@@ -3673,24 +3715,24 @@ const zh = {
 	shadowUpdateDone: "已更新",
 	shadowUpdateDoneHint: "更新指令已执行：逐包结果见列表上方进度块与反馈条；若宿主仍在后台执行，进度块会继续显示直至完成。",
 	shadowUpdateCombinedCount: "{n} 个包（组合预演）",
-	shadowUpdateStaleSpec: "上一次预演仍在进行且目标不同，这次拿到的结果不能代表本批包；稍后点「重试」重跑一次预演。",
-	shadowUpdateUpdateFailed: "更新没有返回结果（可能超时）：请在列表上方进度块或反馈条确认实际状态，必要时重试。",
-	shadowUpdateUnavailable: "当前宿主没有预演 RPC（modShadowTest），已跳过预演直接更新；升级宿主后可用「预演并更新」。",
+	shadowUpdateStaleSpec: "上一批预演还在跑且目标不同，本结果不可信；稍后重试。",
+	shadowUpdateUpdateFailed: "更新未返回结果，请看进度块后重试。",
+	shadowUpdateUnavailable: "宿主没有预演 RPC，已直接更新。",
 	shadowUpdateKeepInBackground: "收进后台",
-	shadowUpdateCloseWhileUpdating: "更新在后台继续，进度在列表上方显示；稍后可回到本页查看结果。",
+	shadowUpdateCloseWhileUpdating: "更新仍在后台跑，进度见列表上方。",
 	shadowTestTimeout: "预演超过 6 分钟仍未结束；可稍后重试或查看隔离日志。",
 	selectAllUpdatable: "全选可更新",
 	deselectAll: "取消全选",
 	batchSelected: "已选",
 	batchShadowUpdate: "预演并更新所选",
 	batchShadowUpdateHint: "先把所选包放进同一个隔离环境组合预演（一起装一遍、起一遍），通过后一键更新",
-	batchShadowUpdateLimit: "组合预演一次最多 {n} 个包：请减少勾选后再试（超出的包不会被预演，也就不会被更新）。",
-	batchShadowStaleSelect: "所选包已经没有待更新项（可能刚更新过），勾选已清空；请刷新后重新选择。",
+	batchShadowUpdateLimit: "组合预演最多 {n} 个包，请减少勾选。",
+	batchShadowStaleSelect: "所选包已无待更新项，勾选已清空。",
 	batchCancel: "取消选择",
 	progressRunning: "更新进行中",
 	progressDone: "更新完成",
 	progressFailed: "更新失败",
-	progressDismiss: "收起这条更新提示（不会自动消失；下次更新会再出现）",
+	progressDismiss: "收起（下次更新会再出现）",
 	upToDate: "已是最新版本",
 	notManaged: "随安装更新",
 	updateAvailable: "可更新",
@@ -3872,6 +3914,8 @@ const zh = {
 	marketHint: "目录来自 awesome-dsh-plugin 精选收录；带 npm 包名的优先走 npm registry 直装（预构建产物），GitHub 仓库走内置下载器。装完在管理列表可见，重启后生效。",
 	marketLoading: "加载目录中…",
 	marketLoadingFor: "正在按「{q}」加载市场目录…",
+	marketTryInstead: "换个词试试：",
+	marketEmptyInstalled: "「{q}」已经装在本机（在上面的列表里就能管理）；精选目录只收录它自己那一批插件。",
 	marketLoadingSlow: "（弱网最多等 45 秒；已不再受更新/卸载等长任务排队影响）",
 	marketEmpty: "没有匹配的插件。",
 	marketDirectNpmHint: "精选目录没有收录该关键词。如果它是 npm 上的 DSH 插件，可以直接安装：",
@@ -4009,24 +4053,24 @@ const en = {
 	shadowUpdateDone: "Updated",
 	shadowUpdateDoneHint: "Update dispatched: per-package results appear in the progress block and feedback bar above; if the host is still running it in the background, the progress block keeps reporting until done.",
 	shadowUpdateCombinedCount: "{n} packages (combined dry run)",
-	shadowUpdateStaleSpec: "A previous dry run with different targets is still running, so this result does not cover these packages; retry once it finishes.",
-	shadowUpdateUpdateFailed: "The update returned no result (it may have timed out): check the progress block or the feedback bar, then retry if needed.",
-	shadowUpdateUnavailable: "This host has no dry-run RPC (modShadowTest), so the update runs without a dry run; upgrade the host to use dry-run & update.",
+	shadowUpdateStaleSpec: "Another batch with different targets is still running; retry later.",
+	shadowUpdateUpdateFailed: "The update returned no result; check the progress block and retry.",
+	shadowUpdateUnavailable: "This host has no dry-run RPC; updated directly.",
 	shadowUpdateKeepInBackground: "Keep in background",
-	shadowUpdateCloseWhileUpdating: "The update keeps running in the background; progress stays visible above.",
+	shadowUpdateCloseWhileUpdating: "The update keeps running in the background; progress stays above.",
 	shadowTestTimeout: "Dry run exceeded 6 minutes; retry later or check the isolation log.",
 	selectAllUpdatable: "Select updatable",
 	deselectAll: "Deselect all",
 	batchSelected: "Selected",
 	batchShadowUpdate: "Dry-run & update selected",
 	batchShadowUpdateHint: "First installs and boots all selected packages together in one isolated environment, then updates them in one go",
-	batchShadowUpdateLimit: "A combined dry run covers at most {n} packages: reduce the selection and retry (packages beyond the cap are neither dry-run nor updated).",
-	batchShadowStaleSelect: "The selected packages have no pending updates anymore (they may have just been updated), so the selection was cleared.",
+	batchShadowUpdateLimit: "At most {n} packages per combined dry run; reduce the selection.",
+	batchShadowStaleSelect: "Nothing left to update in this selection; cleared.",
 	batchCancel: "Clear selection",
 	progressRunning: "Updating",
 	progressDone: "Update finished",
 	progressFailed: "Update failed",
-	progressDismiss: "Dismiss this update notice (it never auto-hides; the next update brings it back)",
+	progressDismiss: "Dismiss (returns on the next update)",
 	upToDate: "Already up to date",
 	notManaged: "ships with install",
 	updateAvailable: "updates",
@@ -4208,6 +4252,8 @@ const en = {
 	marketHint: "Catalog from awesome-dsh-plugin; entries with an npm name install from the npm registry (prebuilt), GitHub repos use the built-in downloader. Installed plugins appear in the management list after restart.",
 	marketLoading: "Loading catalog…",
 	marketLoadingFor: "Loading the market catalog for “{q}”…",
+	marketTryInstead: "Try instead:",
+	marketEmptyInstalled: "“{q}” is already installed (manage it in the list above); the curated catalog only lists its own set.",
 	marketLoadingSlow: "(up to 45s on a slow network; no longer queued behind long operations)",
 	marketEmpty: "No matching plugins.",
 	marketDirectNpmHint: "Not in the curated catalog. If it is a DSH plugin on npm, you can install it directly:",
@@ -4584,4 +4630,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, marketFilterItems, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };
+export { PluginManagerTab, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, marketFilterItems, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };
