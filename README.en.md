@@ -2,16 +2,16 @@
 
 # DSH engine drydock (dsh-drydock)
 
-> **When the engine won't start, it is still there.** A **boot-time reliability toolchain** for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): pre-boot self-check, broken-plugin quarantine and engine rescue (3081 / 3082) in separate processes and ports, plus a tidy plugin manager.
+> **The engine's spare drydock: dock when it stalls, repair when it breaks, roll back when a change goes wrong.**
 >
-> The official page and plugin markets handle **getting plugins in**; the drydock handles **what happens afterwards** — undo a bad install, rescue a dead engine. *It fixes this boot; we fix why the next one would break.*
+> When DSH won't start, an independent way in is still there: pre-boot self-check, broken-plugin quarantine, engine rescue (3081 / 3082) — plus a tidy plugin manager. The official page and markets handle **getting plugins in**; the drydock handles **what happens afterwards** — undo a bad install, rescue a dead engine.
 
 ![dsh](https://img.shields.io/badge/dsh-0.1.7+-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 ![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) ![npm](https://img.shields.io/npm/dt/dsh-drydock)
 
 > Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, deprecated on npm but not deleted) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows / macOS / Linux).
 >
-> **Current version: 1.1.7-desktop.1** (desktop channel preview; the stable release is still 1.1.7). Trust the badges, not this line: they are the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly. Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
+> **Current version: 1.2.0** (repository/local build, not yet on npm; npm `latest` is still 1.1.7). Trust the badges, not this line: they are the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly. Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
 
 ## Install (30 seconds)
 
@@ -39,6 +39,8 @@ Two entries after install: **3080 sidebar "Plugin manager"** (takes over the bui
 | **3081 fallback page + watchdog** | With the engine down you can still toggle / update / uninstall / restart; two consecutive failed health probes start the engine (unless you stopped it) | [USAGE](docs/USAGE.md) |
 | **Operations core** | `doctor` answers "which host, was it reviewed, which patches must be replayed"; reviewed-host gate; `verify` emits 30-day evidence | [兼容门禁](docs/兼容门禁-reviewed-hosts.md) · [补丁清点](docs/补丁清点与升级.md) |
 | **Desktop (three things)** | Only what the official app does not cover: offline read-only diagnostics, self-heal after official recovery, rescue-profile rebuild through the official channel | [能力总览](docs/能力总览.md) |
+| **1.2 rescue continuity** | Autostart self-heal (E2) + rescue layer externalized (E1: 3081 still starts after `~/.dsh` is gone) + last-good snapshot rollback (A1) + `/preview` rehearsal (A2) | [RESCUE](docs/RESCUE.md) |
+| **Crash attribution / data restore / install probe** | Crash-log signature attribution; read-only backup detection + a "data restore (external backup)" entry on the rescue page; isolated install probe (`probe`, off by default — **not a sandbox, no malware verdict**) | [崩溃归因](docs/崩溃归因.md) · [SECURITY](docs/SECURITY.md) |
 
 ## Upgrade check (pre-0.9.1 builds)
 

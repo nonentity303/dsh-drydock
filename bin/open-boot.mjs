@@ -82,6 +82,7 @@ import {
 	ENGINE_PORT, LAUNCHER_APP, bootWindowPlan, chdirStable, corsPreflightResponse, corsResponseHeaders, createSingleFlight, detectAvailableTerminals, engineHealth,
 	guardWriteRequest, isAlive, killTreeForce, launchViaCandidates, launcherHealth, looksLikeProfileDir, newApiToken, portOwner,
 	portOwnerProbe, probe, processImage, processImageProbe, readPidInfo, refreshEnginePid, resolveEngineCwd, startEngineWithQuarantine, stopEngine,
+	readEngineLog,
 	validateCliValue, validateIntegerValue, validatePortValue, waitForEngine, writeOriginPolicyFromEnv
 } from "../lib/enginectl.mjs";
 // 1.1.0（2026-11-28）：引擎"外灾"看门狗（纯函数；判定与状态收敛都可在假时钟下单测）。
@@ -97,6 +98,27 @@ import { captureEngineState, classifyDiff, diffEngineState, engineKeyOf, readBoo
 import { ensureHostProfile } from "../lib/host-profile.mjs";
 // 1.1.0：自更新提醒（只读状态；executing 永远在 bin/drydock-update.mjs 里，不在启动器里）。
 import { readState as readSelfUpdateState, resolveDshHome as resolveSelfUpdateHome } from "../lib/self-update.mjs";
+// 1.2.0 E2（§3.7.4）：自启自愈 —— 三项校验 / 防抖 / 连续失败停止 / 墓碑，全部在纯模块里判定，
+// 本文件只做接线与真实依赖注入（注册表探针、真实 fs、真实时钟）。
+import {
+	AUTOSTART_HEAL_DEFAULTS, emptyHealState, healStatus,
+	normalizeHealState, parseShimTarget, runHealCycle
+} from "../lib/autostart-heal.mjs";
+// 1.2.0 E1（§3.7.3）：救援层外部化 —— 外置副本的复制 / 三方比对 / 原子刷新 / 清理（fs 与时钟可注入）。
+import {
+	cleanupExternal, externalRootFor, externalShimPath, externalStatus,
+	profileNameOf, profilePathForName, readExternalMarker, refreshExternal, writeExternalMarker
+} from "../lib/rescue-external.mjs";
+// 1.2.0 A1（§3.1）：last-good 判定（纯模块；快照写不进只记日志，永不拦守护）。
+import { maybeCertify } from "../lib/last-good.mjs";
+// 1.2.0 A3（§3.3）：崩溃签名表（A1 的 R3 消费；未接 = 「无签名」fail-open）。
+import { matchSignatures } from "../lib/crash-signatures.mjs";
+// 1.2.0 E3/E4（§3.7.5/6）：备份能力只读探测 + 救援页「数据恢复（外部备份）」区块。
+import { detectBackupCapability } from "../lib/backup-detect.mjs";
+// 1.2.0 E5：profile 最小快照（4 文件 / 去重 / 20 份；fail-open，绝不阻断启停）。
+import { snapshotProfile } from "../lib/profile-snapshot.mjs";
+// 1.2.0 体验同步：卸载后置条件与 3080 host 共用同一套判定（目标条件 + 仅新问题才算失败）。
+import { collectUninstallBaseline, evaluateUninstall, formatUninstallOutcome, pnpmRemoveArgs } from "../lib/uninstall-verify.mjs";
 
 const PROFILE_DEFAULT = join(homedir(), ".dsh", "profiles", "web");
 const SELF = fileURLToPath(import.meta.url);
@@ -138,6 +160,11 @@ function readVersion() {
 const DRYDOCK_STATE_DIR = ".drydock";
 const ENGINE_INTENT_FILE = "engine-intent.json";
 const WATCHDOG_STATE_FILE = "watchdog.json";
+/** 1.2.0 E2：自启自愈状态（防抖 / 连续失败计数 / stopped）与安装标记。 */
+const AUTOSTART_HEAL_FILE = "autostart-heal.json";
+const AUTOSTART_MARKER_FILE = "autostart-installed.json";
+/** 1.2.0 E2：显式卸载墓碑（存在时自愈**不得**复活自启）。 */
+const AUTOSTART_TOMBSTONE = "autostart.disabled";
 
 function statePathOf(args, file) {
 	return join(args.profile, DRYDOCK_STATE_DIR, file);
@@ -237,7 +264,20 @@ const SWITCH_TABLE = [
 	{
 		name: "--profile", kind: "value",
 		validate: (raw) => validateCliValue(raw, { flag: "--profile", hint: "写法：--profile <目录> 或 --profile=<目录>" }),
-		apply: (args, value) => { args.profile = resolve(value.trim()); }
+		apply: (args, value) => { args.profile = resolve(value.trim()); args.profileExplicit = true; }
+	},
+	{
+		// 1.2.0 E1：外置 .vbs 只用 `--profile-name <名>`（ASCII）表达目标 profile，
+		// 运行时按 `DSH_HOME` 或 `~/.dsh` 解析 —— 正文因此不含任何非 ASCII 绝对路径（中文用户名不会乱码）。
+		name: "--profile-name", kind: "value",
+		validate: (raw) => validateProfileName(raw),
+		apply: (args, value) => { args.profileName = value.trim(); args.profile = profilePathForName(args.profileName); }
+	},
+	{
+		// 1.2.0 E1：救援层外置根逃生口（企业环境禁止写 %LOCALAPPDATA% 时用）。
+		name: "--external-dir", kind: "value",
+		validate: (raw) => validateCliValue(raw, { flag: "--external-dir", hint: "写法：--external-dir <目录> 或 --external-dir=<目录>" }),
+		apply: (args, value) => { args.externalDir = resolve(value.trim()); }
 	},
 	{
 		name: "--port", kind: "value",
@@ -336,6 +376,22 @@ function unknownSwitchMessage(token) {
 }
 
 /**
+ * `--profile-name` 的取值校验（E1）：只接受 ASCII 的 profile 片段。
+ * 它存在的唯一理由是「外置 .vbs 正文必须纯 ASCII，且不能写死非 ASCII 的用户目录」——
+ * 运行时由 `profilePathForName()` 按 DSH_HOME / ~/.dsh 解析，因此这里必须拒绝路径分隔符、
+ * 控制字符与 `..`（否则等于把任意路径塞进名字里）。
+ */
+function validateProfileName(raw) {
+	const text = typeof raw === "string" ? raw.trim() : "";
+	if (text === "") return "--profile-name 缺少取值（写法：--profile-name web）";
+	if (text.startsWith("-")) return "--profile-name 的取值不能以 - 开头（那是被吞掉的下一个开关）";
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(text) || text.includes("..")) {
+		return `--profile-name 只接受 ASCII 的 profile 名（字母/数字/._-，最长 64，不含路径分隔符与 ..）：${text}`;
+	}
+	return null;
+}
+
+/**
  * 位置参数策略（t20 起，t24 收窄为**只处理位置参数**：开关形态的未知 token 已在解析阶段一律拒绝）。
  *
  * 三个**全局子命令**（`--uninstall` / `--install-autostart` / `--uninstall-autostart`）会写或删
@@ -372,7 +428,9 @@ function parseArgs(argv) {
 		profile: PROFILE_DEFAULT, port: defaultLauncherPort, dsh: "dsh", cwd: null,
 		supervise: false, ensure: false, status: false, help: false,
 		interval: 60, heartbeatMin: 10, quiet: false, window: true, waitMs: 90000,
-		autostart: null, uninstall: false, usageError: null, unknown: [], modes: []
+		autostart: null, uninstall: false, usageError: null, unknown: [], modes: [],
+		// 1.2.0 E1 / E2：
+		profileName: null, profileExplicit: false, externalDir: null
 	};
 	/** 记录用法错误并立刻停止解析（不做任何后续动作）。 */
 	const fail = (message) => { args.usageError = message; return args; };
@@ -425,6 +483,10 @@ function parseArgs(argv) {
 			return fail(`互斥的子命令/模式同时出现：${chosen.map((item) => item.flag).join(" + ")}（一次只能选一个；用 --help 查看用法）`);
 		}
 	}
+	// ⑥ 1.2.0 E1：--profile 与 --profile-name 指向同一件事，同时给出只可能是笔误 → 用法错误（零副作用）
+	if (args.profileName !== null && args.profileExplicit === true) {
+		return fail("--profile 与 --profile-name 互斥（--profile-name 是「<DSH_HOME>/profiles/<名>」的 ASCII 简写，外置自启用它；二者只能选一个）");
+	}
 	return args;
 }
 
@@ -443,6 +505,8 @@ const HELP_TEXT = `浏览器启动器 / 3081 常驻入口（dsh-drydock 引擎�
 
 选项：
   --profile <dir>        profile 目录（默认 ~/.dsh/profiles/web）
+  --profile-name <名>    profile 名的 ASCII 简写（等价于 <DSH_HOME>/profiles/<名>；外置自启 .vbs 用它）
+  --external-dir <目录>  救援层外置根覆盖（默认 Windows %LOCALAPPDATA%\\dsh-drydock\\<版本>\\）
   --port <n>             启动器端口（默认 3081；被非本工具进程占用时直接报错，不再自动漂移）
   --dsh <cmd>            启动引擎的命令（默认 dsh；含空格的路径也可用）
   --cwd <dir>            引擎/启动器的稳定工作目录（默认用户主目录，避免锁住包目录）
@@ -461,6 +525,23 @@ const HELP_TEXT = `浏览器启动器 / 3081 常驻入口（dsh-drydock 引擎�
   DSH_DRYDOCK_DESKTOP_TOKEN=<48hex>   桌面版令牌（宿主用 mintDesktopToken() 生成，同时交给本服务与桌面页面）
   DSH_DRYDOCK_ALLOW_NULL_ORIGIN=1     桌面页面确实发 Origin: null 时再开（需同时开上面第一项；只认桌面令牌）
 守护单实例锁端口 = 启动器端口 + 1000（默认 3081 → 4081；--supervise 用它保证单实例）。
+
+救援层外部化（1.2.0 E1，方案 §3.7.3）：
+  --install-autostart 会额外把最小运行集（package.json + bin/ + lib/ + 运行期 node_modules/yaml）复制到外置根，
+  包装 .vbs 也写在外置根，Run 键**优先指向外置 .vbs** —— 这样整个 ~/.dsh 被删掉后 3081/3082 仍能启动。
+  外置 .vbs 正文是纯 ASCII：profile 用 --profile-name <名> 运行时解析，端口写数字，不写非 ASCII 绝对路径。
+  启动时三方比对（外置副本 / profile 内 / 自身 package.json）：版本或逐文件 sha256 不一致 → 原子刷新（临时目录 + rename），
+  失败只告警不阻断；外置副本缺失 → 回落 profile 内路径（保持 1.1.7 行为）。外置根可用 --external-dir 覆盖。
+  注册表处于测试作用域（DSH_PM_RUN_KEY 已设置）时跳过外置复制，避免测试污染真实 %LOCALAPPDATA%。
+
+自启自愈（1.2.0 E2，方案 §3.7.4）：
+  --supervise 每个心跳做三项校验：① Run 键存在；② 它指向的 .vbs 存在且能解析出可用的 open-boot.mjs；
+  ③ 锁端口（port+1000）持有者是自己。任一失败 → **进程内**重建自启（不 spawn 外部进程），
+  并在 <profile>/health.log 记一行 autostart-repaired（含原因/旧值/新值）。
+  防抖：同一原因 30 分钟内只修一次；连续失败 3 次停止自愈并告警（autostart-heal-gaveup）；
+  显式卸载（--uninstall-autostart，以及装过自启时的 --uninstall）会写墓碑 <profile>/autostart.disabled，
+  墓碑存在时**不得复活**，--install-autostart 会清除墓碑。
+  自愈只对「装过自启的 profile」（有安装标记）生效，绝不擅自替没装过的用户装自启。
 
 --uninstall 语义（冻结契约，供管理器卸载钩子调用）：
   1) 只停**本 profile 的**守护：依据 .open-boot.pid + 锁端口（--port+1000）+ 进程镜像三重校验；
@@ -1023,6 +1104,13 @@ async function supervise(args) {
 	for (;;) {
 		try {
 			const result = await ensureServer(args);
+			// 1.2.0 E2（§3.7.4）：每个心跳做三项自启校验（Run 键 / .vbs 与 open-boot.mjs / 锁端口归属），
+			// 任一失败 → 进程内重建自启（不 spawn 外部进程）。防抖/停止/墓碑全在 lib/autostart-heal.mjs 里判定。
+			try {
+				await maybeHealAutostart(args);
+			} catch (error) {
+				supLog(args, `【自启自愈】检查异常（不影响守护）：${error instanceof Error ? error.message : String(error)}`);
+			}
 			// 2026-11-28：守护除了"保证 3081 有服务"，现在也盯引擎健康（引擎掉线是本次事故的主症状）。
 			const engine = await engineHealth(ENGINE_PORT);
 			writeWatchdogState(args, applyHealthCheck(readWatchdogState(args), { now: Date.now(), engineOk: engine.ok }));
@@ -1031,6 +1119,32 @@ async function supervise(args) {
 				const refreshed = refreshEnginePid(args.profile, ENGINE_PORT);
 				if (refreshed.ok && refreshed.changed) {
 					supLog(args, `【看门狗】PID 文件陈旧：已刷新为端口主人 pid ${refreshed.pid}（原记录 ${refreshed.previousPid ?? "无"}）。`);
+				}
+				// ── 1.2.0 A1（§3.1）：last-good 判定 ─────────────────────────────────
+				// 每次心跳都调（稳定窗口需要后续心跳"过窗口"）；lib 内部幂等，不会 churn。
+				// 任何异常/写失败只记日志 —— 快照**永不**拦守护、不碰 profile。
+				try {
+					const lastGoodHome = typeof process.env.DSH_HOME === "string" && process.env.DSH_HOME.trim() !== ""
+						? process.env.DSH_HOME.trim()
+						: join(homedir(), ".dsh");
+					const enginePidInfo = readPidInfo(args.profile);
+					const startedRaw = enginePidInfo && typeof enginePidInfo.startedAt === "string" ? Date.parse(enginePidInfo.startedAt) : NaN;
+					const outcome = await maybeCertify({
+						dshHome: resolve(lastGoodHome),
+						profileDir: args.profile,
+						port: ENGINE_PORT,
+						health: engine,
+						pid: enginePidInfo && Number.isInteger(enginePidInfo.pid) ? enginePidInfo.pid : null,
+						bootStartedAt: Number.isFinite(startedRaw) ? startedRaw : null,
+						restarted: lastEngineOk === false,
+						bootAttempt: { source: "open-boot", waitedMs: null },
+						bootLogTail: readEngineLog(args.profile, 16 * 1024),
+						signatures: matchSignatures,
+						log: (line) => supLog(args, line)
+					});
+					if (outcome && outcome.certified) supLog(args, `【last-good】已认证新快照 ${outcome.snapshotId}（${outcome.files} 个文件，稳定 ${outcome.stableMs}ms）`);
+				} catch (error) {
+					supLog(args, `【last-good】判定异常（不影响守护）：${error instanceof Error ? error.message : String(error)}`);
 				}
 			} else if (lastEngineOk !== false) {
 				supLog(args, `【看门狗】引擎 ${ENGINE_PORT} 不健康（连续第 1 次）——继续观察（阈值 ${WATCHDOG_DEFAULTS.downThreshold} 次）。`);
@@ -1134,15 +1248,23 @@ function uiShimPath(args) { return join(args.profile, "open-boot-ui.vbs"); }
  * 中文用户名（C:\Users\张三\…）会被写成乱码。这里改为在运行时用 WScript.ScriptFullName
  * 推导自身所在目录（包装脚本就放在 profile 目录里），因此正文保持纯 ASCII。
  * node 可执行文件：能安全内嵌时内嵌（ASCII 路径），否则回退 %ProgramFiles%\nodejs\node.exe / PATH 上的 node。
+ *
+ * 1.2.0 E1（§3.7.3）外置版：同一套「运行时自解析」思路，只是 base = 外置根、脚本在 base\bin\open-boot.mjs、
+ * profile 用 `--profile-name <ASCII 名>` 表达。通过 options 注入而不复制一份实现：
+ *   - options.scriptRel：脚本相对 base 的路径（默认 profile 内 node_modules 形态）；
+ *   - options.profileToken：VBS 表达式片段（默认 `--profile """ & base & """`；外置版是 `--profile-name web`
+ *     或纯 ASCII 的绝对路径 `--profile ""C:\...""`）。
  */
-function buildShimLines(args, mode) {
+function buildShimLines(args, mode, options = {}) {
 	const execPath = process.execPath;
 	const asciiExec = /^[\x00-\x7F]*$/.test(execPath);
+	const scriptRel = options.scriptRel ?? "\\node_modules\\dsh-drydock\\bin\\open-boot.mjs";
+	const profileToken = options.profileToken ?? `--profile """ & base & """`;
 	const lines = [
 		"Set fso = CreateObject(\"Scripting.FileSystemObject\")",
 		"Set sh  = CreateObject(\"WScript.Shell\")",
 		"base   = fso.GetParentFolderName(WScript.ScriptFullName)",
-		"script = base & \"\\node_modules\\dsh-drydock\\bin\\open-boot.mjs\"",
+		`script = base & "${scriptRel}"`,
 		"If Not fso.FileExists(script) Then",
 		"  On Error Resume Next",
 		"  Set lf = fso.OpenTextFile(base & \"\\open-boot-autostart.error.log\", 8, True)",
@@ -1161,9 +1283,9 @@ function buildShimLines(args, mode) {
 	if (mode === "supervise") {
 		// VBS 里的引号要成对转义：`" """ ` = 空格 + 一个引号；`""" xxx """` = `" xxx "`。
 		// 目标命令行： "<node>" "<script>" --supervise --profile "<base>" --port <port> --quiet
-		lines.push(`sh.Run node & " """ & script & """ --supervise --profile """ & base & """ --port ${args.port} --quiet", 0, False`);
+		lines.push(`sh.Run node & " """ & script & """ --supervise ${profileToken} --port ${args.port} --quiet", 0, False`);
 	} else {
-		lines.push(`sh.Run node & " """ & script & """ --ensure --profile """ & base & """ --port ${args.port} --quiet", 0, True`);
+		lines.push(`sh.Run node & " """ & script & """ --ensure ${profileToken} --port ${args.port} --quiet", 0, True`);
 		lines.push(`sh.Run "http://127.0.0.1:${args.port}/", 1, False`);
 	}
 	return lines;
@@ -1370,13 +1492,18 @@ export function removeDsWebRunValues(args) {
 /**
  * `--autostart-status`（审计③ L3）：除了注册表值，还校验
  *   ① 包装脚本是否存在 ② 守护是否持有锁端口 ③ 3081 上是不是本启动器
+ * 1.2.0 E1/E2 增补：`external=ok|missing|stale` + `externalVersion`（§3.7.3 验收 2）、
+ * 自启墓碑 / 安装标记 / 自愈状态（防抖与放弃）。
+ * 探针全部可注入（测试用假注册表 + 假 fs + 假时钟，不碰真实注册表）。
  */
-async function autostartStatus(args) {
-	if (process.platform !== "win32") return { ok: false, message: "开机自启管理目前仅支持 Windows。" };
-	const query = regQuery(AUTOSTART_NAME);
-	const shimFromReg = /"([^"]+\.vbs)"/i.exec(query.value);
-	const shimPath = shimFromReg ? shimFromReg[1] : autostartShimPath(args);
-	const shimExists = existsSync(shimPath);
+async function autostartStatus(args, deps = {}) {
+	if ((deps.platform ?? process.platform) !== "win32") return { ok: false, message: "开机自启管理目前仅支持 Windows。" };
+	const fileExists = deps.fileExists ?? existsSync;
+	const query = deps.regQuery ? deps.regQuery() : regQuery(AUTOSTART_NAME);
+	const value = typeof query?.value === "string" ? query.value : "";
+	const shimFromReg = extractShimPath(value);
+	const shimPath = shimFromReg ?? autostartShimPath(args);
+	const shimExists = fileExists(shimPath);
 	const lines = [];
 	if (query.status !== 0) {
 		lines.push(`${AUTOSTART_NAME}：未安装`);
@@ -1387,19 +1514,386 @@ async function autostartStatus(args) {
 		lines.push(`  包装脚本：${shimPath} ${shimExists ? `✔ 存在（${statSync(shimPath).size} 字节）` : "✘ 不存在（自启会失败，请重新 --install-autostart）"}${shimFromReg ? "" : "（注册表未指向本工具的 vbs）"}`);
 	}
 	const lockPort = lockPortOf(args.port);
-	const lockOwner = lockPort === null ? null : portOwner(lockPort);
+	const lockOwner = deps.portOwner ? deps.portOwner(lockPort) : (lockPort === null ? null : portOwner(lockPort));
 	lines.push(`  守护进程：${lockPort === null ? `✘ 无法推导锁端口（启动器端口 ${args.port} + 1000 超过 65535）`
 		: lockOwner ? `✔ pid ${lockOwner} 持有锁端口 ${lockPort}` : `✘ 无进程持有锁端口 ${lockPort}（守护未运行；下次登录会由自启拉起）`}`);
-	const launcher = await launcherHealthWithRetry(args.port);
+	const checkLauncher = deps.launcherHealth ?? launcherHealthWithRetry;
+	const checkProbe = deps.probe ?? probe;
+	const launcher = await checkLauncher(args.port);
+	const portBusy = launcher.ok ? false : await checkProbe(args.port);
 	if (launcher.ok) lines.push(`  启动器（${args.port}）：✔ 在跑（${launcher.identity}）`);
-	else if (await probe(args.port)) lines.push(`  启动器（${args.port}）：✘ 端口被 pid ${portOwner(args.port) ?? "未知"} 占用，不是本启动器`);
+	else if (portBusy) lines.push(`  启动器（${args.port}）：✘ 端口被 pid ${(deps.portOwner ?? portOwner)(args.port) ?? "未知"} 占用，不是本启动器`);
 	else lines.push(`  启动器（${args.port}）：✘ 未运行`);
 	lines.push(`  最近心跳：${lastHeartbeat(args) || "（无）"}`);
-	return { ok: true, installed: query.status === 0, shimExists, message: lines.join("\n") };
+
+	// ── 1.2.0 E1：外置救援副本状态（external=ok|missing|stale + externalVersion）──
+	const externalRoot = externalRootOf(args, deps);
+	const statusOf = deps.externalStatus ?? ((opts) => externalStatus(opts));
+	const external = statusOf({ externalRoot, selfVersion: deps.version ?? rescueVersion(), sourceRoot: deps.sourceRoot ?? join(dirname(SELF), "..") });
+	const shimIsExternal = shimFromReg !== null && isInsideDir(shimFromReg, externalRoot);
+	lines.push(`  外置副本：external=${external.state} externalVersion=${external.version ?? "无"}（${external.reason}）`);
+	lines.push(`  外置路径：${externalRoot}${shimIsExternal ? "（Run 键正指向外置 .vbs ✔）" : shimFromReg ? "（Run 键指向 profile 内 .vbs）" : ""}`);
+
+	// ── 1.2.0 E2：墓碑 / 安装标记 / 自愈状态（只报不修；修在 --supervise 心跳里）──
+	const tombstoned = fileExists(autostartTombstonePath(args.profile));
+	const marker = readAutostartMarker(args.profile);
+	const heal = healStatus(deps.healState ?? readHealState(args));
+	lines.push(`  自启墓碑：${tombstoned ? "⚠ 存在 autostart.disabled（显式卸载过；自愈不会复活自启，重新安装用 --install-autostart）" : "无（自愈允许生效）"}`);
+	lines.push(`  安装标记：${marker ? `✔ ${autostartMarkerPath(args.profile)}（port ${marker.port ?? "?"}）` : "无（从未装过自启；自愈不会擅自安装）"}`);
+	lines.push(`  自愈状态：${heal.stopped ? "⚠ 已停止（连续修复失败后放弃）" : "启用"}；连续失败 ${heal.consecutiveFailures} 次；最近一次 ${heal.lastAttemptAt === null ? "无" : `${new Date(heal.lastAttemptAt).toISOString()} ${heal.lastAttemptOk ? "成功" : "失败"}（${heal.lastReason ?? "?"}）`}`);
+	return { ok: true, installed: query.status === 0, shimExists, external, tombstoned, marker, heal, message: lines.join("\n") };
 }
 
-function installAutostart(args) {
-	if (process.platform !== "win32") {
+// ---------------------------------------------------------------- 自启墓碑 / 安装标记（E2）
+/**
+ * 三个 profile 内文件（E1/E2 的状态全部落在 profile 里，不新增全局状态）：
+ *   - `.drydock/autostart-installed.json`：**安装标记**（自愈只对「装过自启」的 profile 生效，
+ *     绝不擅自给从没装过自启的用户装自启）；
+ *   - `.drydock/autostart-heal.json`：自愈状态（防抖 / 连续失败 / stopped）；
+ *   - `autostart.disabled`：显式卸载**墓碑**（存在时自愈不得复活自启）。
+ */
+function autostartMarkerPath(profileDir) { return join(profileDir, DRYDOCK_STATE_DIR, AUTOSTART_MARKER_FILE); }
+function autostartTombstonePath(profileDir) { return join(profileDir, AUTOSTART_TOMBSTONE); }
+function healStatePathOf(args) { return statePathOf(args, AUTOSTART_HEAL_FILE); }
+
+function readHealState(args) {
+	return normalizeHealState(readJsonFile(healStatePathOf(args)) ?? emptyHealState());
+}
+
+function writeHealState(args, state) {
+	return writeJsonAtomic(healStatePathOf(args), normalizeHealState(state));
+}
+
+/** 安装成功 / 重新安装时清空自愈状态（含 stopped：用户明确重装 = 重新允许自愈）。 */
+function resetHealState(args) {
+	return writeHealState(args, emptyHealState());
+}
+
+/** 读安装标记；坏 JSON / 缺 profile 字段 → null（当成"没装过"）。 */
+function readAutostartMarker(profileDir) {
+	const raw = readJsonFile(autostartMarkerPath(profileDir));
+	if (raw === null || typeof raw !== "object" || typeof raw.profile !== "string" || raw.profile === "") return null;
+	return raw;
+}
+
+function writeAutostartMarker(profileDir, value) {
+	const path = autostartMarkerPath(profileDir);
+	const ok = writeJsonAtomic(path, { schema: "drydock-autostart/1", ...value });
+	return { ok, path };
+}
+
+function clearAutostartMarker(profileDir) {
+	try {
+		const path = autostartMarkerPath(profileDir);
+		if (existsSync(path)) unlinkSync(path);
+		return { ok: true, path, removed: true };
+	} catch (error) {
+		return { ok: false, path: autostartMarkerPath(profileDir), removed: false, message: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+/** 写墓碑：显式卸载后自愈**不得**复活自启（2026-12-07 事故的"卸载后被复活"防护）。 */
+function writeAutostartTombstone(profileDir, reason) {
+	const path = autostartTombstonePath(profileDir);
+	try {
+		mkdirSync(profileDir, { recursive: true });
+		writeFileSync(path,
+			`# 自启已显式卸载（${new Date().toISOString()}）：${reason}\n`
+			+ "# 本文件存在时 --supervise 的自愈**不会**复活自启；重新安装用 --install-autostart（会自动删除本文件）。\n",
+			"utf8");
+		return { ok: true, path };
+	} catch (error) {
+		return { ok: false, path, message: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+/** 清墓碑：只有用户显式 `--install-autostart` 才允许——自愈自己绝不删它。 */
+function clearAutostartTombstone(profileDir) {
+	const path = autostartTombstonePath(profileDir);
+	try {
+		if (!existsSync(path)) return { ok: true, path, removed: false };
+		unlinkSync(path);
+		return { ok: true, path, removed: true };
+	} catch (error) {
+		return { ok: false, path, removed: false, message: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+// ---------------------------------------------------------------- 救援层外部化（E1）
+function rescueVersion() { return readVersion() ?? "0.0.0"; }
+
+/** 本次调用的外置根（`--external-dir` 优先；否则按平台默认）。 */
+function externalRootOf(args, deps = {}) {
+	return externalRootFor({
+		version: deps.version ?? rescueVersion(),
+		externalDir: deps.externalDir ?? args.externalDir ?? null,
+		platform: deps.platform ?? process.platform,
+		env: deps.env ?? process.env,
+		home: deps.home ?? homedir()
+	});
+}
+
+/**
+ * 外置 .vbs 里表达 profile 的片段（**必须纯 ASCII**）：
+ *   ① 显式 `--profile-name <名>` → 原样使用；
+ *   ② profile 就是 `<DSH_HOME>/profiles/<ASCII 名>` → 用 `--profile-name <名>`（运行时解析）；
+ *   ③ 否则是纯 ASCII 绝对路径 → 直接内嵌（VBS 里 `""` 表示一个引号）；
+ *   ④ 其它（非 ASCII 且非规范路径）→ 外置版无法安全表达，回落 profile 内 shim（1.1.7 行为）。
+ */
+function externalProfileArg(args, deps = {}) {
+	const env = deps.env ?? process.env;
+	const home = deps.home ?? homedir();
+	if (typeof args.profileName === "string" && args.profileName !== "") {
+		return { ok: true, token: `--profile-name ${args.profileName}`, name: args.profileName };
+	}
+	const canonical = profileNameOf(args.profile, { env, home });
+	if (canonical !== null) return { ok: true, token: `--profile-name ${canonical}`, name: canonical };
+	const text = String(args.profile ?? "");
+	if (text !== "" && /^[\x00-\x7F]*$/.test(text) && !/["\r\n]/.test(text)) {
+		return { ok: true, token: `--profile ""${text}""`, name: null, absolute: true };
+	}
+	return {
+		ok: false,
+		reason: `profile 路径既不是 <DSH_HOME>/profiles/<ASCII 名>，也不是纯 ASCII 绝对路径（${text}）：`
+			+ "外置 .vbs 正文不能写非 ASCII 绝对路径，已回落 profile 内包装脚本（1.1.7 行为）"
+	};
+}
+
+/**
+ * E1：安装自启前准备外置救援层 —— 复制最小运行集、写外置包装 .vbs、写外置安装标记。
+ * 复制失败/无法表达 profile 时**不阻断安装**：回落 profile 内 shim（1.1.7 行为），只告警。
+ * @returns {{ok:boolean, skipped:boolean, root:string|null, autostartShim:string|null, uiShim:string|null, reason?:string, version?:string, status?:string, refreshed?:string, markerOk?:boolean}}
+ */
+function prepareExternalRescue(args, deps = {}) {
+	const env = deps.env ?? process.env;
+	const platform = deps.platform ?? process.platform;
+	const version = deps.version ?? rescueVersion();
+	const sourceRoot = deps.sourceRoot ?? join(dirname(SELF), "..");
+	const externalDir = deps.externalDir ?? args.externalDir ?? null;
+	const home = deps.home ?? homedir();
+	const externalDeps = deps.externalDeps ?? {};
+	if (deps.skipExternal === true) {
+		return { ok: false, skipped: true, root: null, autostartShim: null, uiShim: null, reason: deps.skipReason ?? "跳过外置副本（调用方指定）" };
+	}
+	// 测试作用域（DSH_PM_RUN_KEY 指向测试专用键）不写全局外置根：避免跑测试污染真实 %LOCALAPPDATA%。
+	// 显式 --external-dir 时不跳过（测试正是用临时目录注入这个逃生口）。
+	if (externalDir === null && deps.allowTestScope !== true && typeof env.DSH_PM_RUN_KEY === "string" && env.DSH_PM_RUN_KEY.trim() !== "") {
+		return {
+			ok: false, skipped: true, root: null, autostartShim: null, uiShim: null,
+			reason: "注册表处于测试作用域（DSH_PM_RUN_KEY 已设置）：跳过外置副本，避免写入真实 %LOCALAPPDATA%"
+		};
+	}
+	const root = externalRootFor({ version, externalDir, platform, env, home });
+	const profileArg = externalProfileArg(args, { env, home });
+	if (!profileArg.ok) return { ok: false, skipped: true, root, autostartShim: null, uiShim: null, reason: profileArg.reason };
+	const status = deps.status ?? externalStatus({ externalRoot: root, selfVersion: version, sourceRoot, deps: externalDeps });
+	let refreshed = null;
+	if (status.state !== "ok") {
+		refreshed = deps.refresh
+			? deps.refresh({ sourceRoot, externalRoot: root, version, deps: externalDeps })
+			: refreshExternal({ sourceRoot, externalRoot: root, version, deps: externalDeps });
+		if (!refreshed.ok) {
+			return { ok: false, skipped: false, root, autostartShim: null, uiShim: null, reason: `复制外置副本失败（${refreshed.stage}）：${refreshed.error}` };
+		}
+	}
+	try {
+		const autostartShim = externalShimPath(root, "autostart");
+		const uiShim = externalShimPath(root, "ui");
+		const write = deps.writeShim ?? writeShim;
+		const autostartInfo = write(autostartShim, buildShimLines(args, "supervise", { scriptRel: "\\bin\\open-boot.mjs", profileToken: profileArg.token }));
+		write(uiShim, buildShimLines(args, "ensure", { scriptRel: "\\bin\\open-boot.mjs", profileToken: profileArg.token }));
+		const marker = writeExternalMarker({
+			externalRoot: root,
+			marker: {
+				profile: args.profile, port: args.port, version, profileName: profileArg.name,
+				shims: { autostart: autostartShim, ui: uiShim }, installedAt: new Date().toISOString()
+			},
+			deps: externalDeps
+		});
+		return {
+			ok: true, skipped: false, root, autostartShim, uiShim, version,
+			profileArg: profileArg.token, status: status.state, refreshed: refreshed?.stage ?? (status.state === "ok" ? "reused" : "refreshed"),
+			bytes: autostartInfo?.bytes ?? null, markerOk: marker.ok === true, marker
+		};
+	} catch (error) {
+		return { ok: false, skipped: false, root, autostartShim: null, uiShim: null, reason: `写外置包装脚本失败：${error instanceof Error ? error.message : String(error)}` };
+	}
+}
+
+/** profile 内 dsh-drydock 副本的版本（三方比对的第二方；缺失 → null）。 */
+function profileCopyVersion(profileDir) {
+	const raw = readJsonFile(join(profileDir, "node_modules", "dsh-drydock", "package.json"));
+	return raw !== null && typeof raw === "object" && typeof raw.version === "string" && raw.version !== "" ? raw.version : null;
+}
+
+/**
+ * E1：启动时三方比对（外置副本 / profile 内 / 自身 package.json）。
+ *   - 外置缺失 → 回落 profile 内路径（1.1.7 行为），不动任何文件；
+ *   - 外置版本或逐文件 sha256 与自身不一致 → 原子刷新（临时目录 + rename），失败只告警；
+ *   - profile 内版本与自身不一致 → 只告警（profile 的包由插件安装器管理，启动器不越权改它）。
+ * 绝不对启动失败负责：本函数内部吞掉所有异常。
+ */
+function syncExternalRescue(args, deps = {}) {
+	const version = deps.version ?? rescueVersion();
+	const sourceRoot = deps.sourceRoot ?? join(dirname(SELF), "..");
+	const home = deps.home ?? homedir();
+	const externalDeps = deps.externalDeps ?? {};
+	const profileVersion = profileCopyVersion(args.profile);
+	const base = { selfVersion: version, profileVersion, profileMismatch: profileVersion !== null && profileVersion !== version };
+	try {
+		const root = externalRootOf(args, { version, platform: deps.platform, env: deps.env, home, externalDir: deps.externalDir });
+		const status = deps.status ?? externalStatus({ externalRoot: root, selfVersion: version, sourceRoot, deps: externalDeps });
+		if (status.state === "missing") {
+			return { ...base, action: "fallback", state: "missing", externalVersion: null, root, message: `外置副本缺失（${root}）：回落 profile 内路径（1.1.7 行为）` };
+		}
+		if (status.state === "ok") {
+			return { ...base, action: "ok", state: "ok", externalVersion: status.version, root, message: status.reason };
+		}
+		const refreshed = deps.refresh
+			? deps.refresh({ sourceRoot, externalRoot: root, version, deps: externalDeps })
+			: refreshExternal({ sourceRoot, externalRoot: root, version, deps: externalDeps });
+		if (!refreshed.ok) {
+			return { ...base, action: "stale", state: "stale", externalVersion: status.version, root, message: `外置副本刷新失败（${refreshed.stage}）：${refreshed.error}` };
+		}
+		return {
+			...base, action: "refreshed", state: "ok", externalVersion: version, root,
+			previousVersion: status.version, message: `外置副本已刷新（${status.version ?? "?"} → ${version}，${refreshed.stage}；${refreshed.files} 个文件）`
+		};
+	} catch (error) {
+		return { ...base, action: "error", state: "unknown", externalVersion: null, root: null, message: `外置副本比对异常（不阻断启动）：${error instanceof Error ? error.message : String(error)}` };
+	}
+}
+
+/** 只清**属于本 profile** 的外置根（`--external-dir` 显式给出 or profile 内安装标记记录的那个）。 */
+function externalDirsForProfile(args) {
+	const dirs = [];
+	if (typeof args.externalDir === "string" && args.externalDir.trim() !== "") dirs.push(resolve(args.externalDir));
+	const marker = readAutostartMarker(args.profile);
+	if (marker !== null && typeof marker.externalRoot === "string" && marker.externalRoot.trim() !== "") dirs.push(resolve(marker.externalRoot));
+	const seen = new Set();
+	return dirs.filter((item) => {
+		const key = item.replace(/\\/g, "/").toLowerCase();
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
+/** 清理外置副本（第二重确认：外置根里的 external-install.json 必须属于本 profile，否则保留）。 */
+function cleanupExternalForProfile(args, deps = {}) {
+	const externalDeps = deps.externalDeps ?? {};
+	const home = deps.home ?? homedir();
+	const results = [];
+	for (const root of externalDirsForProfile(args)) {
+		const rootMarker = readExternalMarker({ externalRoot: root, deps: externalDeps });
+		if (rootMarker !== null && rootMarker.profile !== args.profile) {
+			results.push({ ok: true, removed: false, root, reason: `外置副本属于其它 profile（${rootMarker.profile}），保留` });
+			continue;
+		}
+		results.push(cleanupExternal({ externalRoot: root, deps: externalDeps, home }));
+	}
+	return results;
+}
+
+// ---------------------------------------------------------------- 自启自愈（E2）
+/** 读 .vbs 正文：生成的 shim 是纯 ASCII；兼容 writeShim 的 UTF-16LE+BOM 兜底分支。 */
+function readShimText(path) {
+	try {
+		const buffer = readFileSync(path);
+		if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.subarray(2).toString("utf16le");
+		return buffer.toString("ascii");
+	} catch { return ""; }
+}
+
+/** shim 里解析出的脚本目标 → 绝对路径（相对形态以 shim 所在目录为 base，正是 .vbs 运行时用的 base）。 */
+function resolveShimTargetPath(target, shimPath) {
+	if (target === null || typeof target !== "object") return null;
+	if (target.kind === "absolute") return target.value;
+	if (target.kind === "relative") return join(dirname(shimPath), target.value.replace(/^[\\/]+/, ""));
+	return null;
+}
+
+/**
+ * 采集 E2 三项校验的探针事实（真实路径：reg query + fs + netstat；测试全部注入）。
+ * 三项：Run 键 / .vbs 与可解析出的 open-boot.mjs / 锁端口归属。
+ */
+function probeAutostartForHeal(args, deps = {}) {
+	const query = deps.regQuery ? deps.regQuery() : regQuery(AUTOSTART_NAME);
+	const runValue = query && query.status === 0 && typeof query.value === "string" && query.value.trim() !== "" ? query.value.trim() : null;
+	const shimPath = runValue === null ? null : (deps.extractShimPath ? deps.extractShimPath(runValue) : extractShimPath(runValue));
+	const fileExists = deps.fileExists ?? existsSync;
+	const shimExists = shimPath !== null && fileExists(shimPath);
+	const shimText = shimExists ? (deps.readShimText ? deps.readShimText(shimPath) : readShimText(shimPath)) : "";
+	const shimTarget = shimExists ? parseShimTarget(shimText) : null;
+	const openBootPath = shimTarget === null ? null : resolveShimTargetPath(shimTarget, shimPath);
+	const openBootExists = openBootPath !== null && fileExists(openBootPath);
+	const lockPort = lockPortOf(args.port);
+	const lockOwner = deps.portOwner ? deps.portOwner(lockPort) : (lockPort === null ? null : portOwner(lockPort));
+	return {
+		runValue, shimPath, shimExists, shimTarget, openBootPath, openBootExists,
+		lockPort, lockOwner, selfPid: deps.selfPid ?? process.pid
+	};
+}
+
+/** 自愈的"重建动作"：进程内调用 installAutostart 的核心逻辑（**不 spawn 外部进程**）。 */
+function internalRepairAutostart(args, ctx = {}, deps = {}) {
+	const failures = ctx.check?.failures ?? [];
+	if (failures.length > 0) supLog(args, `【自启自愈】检测到：${failures.map((item) => item.reason).join(", ")} → 进程内重建自启`);
+	const result = installAutostart(args, { ...(deps.installDeps || {}), heal: true });
+	if (!result.ok) return { ok: false, message: result.message };
+	let newValue = result.value ?? null;
+	const query = deps.regQuery ? deps.regQuery() : regQuery(AUTOSTART_NAME);
+	if (query && query.status === 0 && typeof query.value === "string" && query.value !== "") newValue = query.value;
+	return { ok: true, newValue, message: result.message };
+}
+
+/** 每个心跳调用一次；一次只做「校验 → 判定 → 最多一次重建」，把结果写状态与 health.log。 */
+export async function maybeHealAutostart(args, deps = {}) {
+	const profileDir = args.profile;
+	const now = deps.now ?? Date.now();
+	const fileExists = deps.fileExists ?? existsSync;
+	const options = { ...AUTOSTART_HEAL_DEFAULTS, ...(deps.options || {}) };
+	const tombstoned = deps.tombstoned !== void 0 ? deps.tombstoned === true : fileExists(autostartTombstonePath(profileDir));
+	const marker = deps.marker !== void 0 ? deps.marker : readAutostartMarker(profileDir);
+	const installed = deps.installed !== void 0 ? deps.installed === true : marker !== null;
+	// 墓碑存在 / 从没装过自启 → 判定阶段就会 skip，不必 spawn reg.exe 探测（省一次子进程/心跳）。
+	const shouldProbe = !tombstoned && installed;
+	const state = deps.state !== void 0 ? deps.state : readHealState(args);
+	const probes = deps.probes ?? (shouldProbe ? probeAutostartForHeal(args, deps) : {});
+	const repair = deps.repair ?? ((ctx) => internalRepairAutostart(args, ctx, deps));
+	const append = deps.appendHealth ?? appendHealthLog;
+	let cycle;
+	try {
+		cycle = await runHealCycle({ now, state, probes, tombstoned, installed, repair, options });
+	} catch (error) {
+		return { action: "error", reason: "cycle-error", repaired: false, entries: [], detail: error instanceof Error ? error.message : String(error) };
+	}
+	if (cycle.entries.length > 0) {
+		if (deps.writeState !== false) writeHealState(args, cycle.state);
+		for (const entry of cycle.entries) {
+			try { append(profileDir, entry); } catch { /* 健康日志失败不影响守护 */ }
+		}
+	}
+	if (cycle.action === "repair") {
+		supLog(args, cycle.repaired
+			? `【自启自愈】已重建自启（原因 ${cycle.reason}；新值见 health.log）`
+			: `【自启自愈】重建失败（原因 ${cycle.reason}）：${String(cycle.result?.message ?? "").replace(/\s+/g, " ").slice(0, 300)}`);
+	}
+	if (cycle.gaveUp) {
+		supLog(args, `【自启自愈】⚠ 连续失败 ${options.maxConsecutiveFailures} 次，已停止自愈（health.log 记 autostart-heal-gaveup）；重装自启用 --install-autostart`);
+	} else if (cycle.action === "stopped" && !healStoppedLogged) {
+		healStoppedLogged = true;
+		supLog(args, `【自启自愈】自愈仍处于停止状态（连续失败 ${options.maxConsecutiveFailures} 次后停止）；重装自启用 --install-autostart`);
+	}
+	return cycle;
+}
+
+/** 只在进程内第一次看到"已停止"时打一行，避免每 60s 刷屏。 */
+let healStoppedLogged = false;
+
+function installAutostart(args, deps = {}) {
+	const platform = deps.platform ?? process.platform;
+	if (platform !== "win32") {
 		return { ok: false, message: "开机自启安装目前仅支持 Windows；其他平台请手动把 `node bin/open-boot.mjs --supervise` 加入系统自启。" };
 	}
 	// 同样是全局性动作（写 HKCU\...\Run\DSHWebFront）+ 往 profile 写 shim：目标必须像样的 profile（t14-F1）
@@ -1409,24 +1903,48 @@ function installAutostart(args) {
 	}
 	const shim = autostartShimPath(args);
 	const uiShim = uiShimPath(args);
+	// 用户显式安装 = 撤销墓碑（先清墓碑：安装流程一旦开始，用户意图就是"要自启"）
+	const tombstone = clearAutostartTombstone(args.profile);
+	const write = deps.writeShim ?? writeShim;
 	// 只调用 node，不使用隐藏 PowerShell——部分杀软（如火绒 AMSI）会拦截并删除该形态。
 	let shimInfo;
 	try {
-		shimInfo = writeShim(shim, buildShimLines(args, "supervise"));
-		writeShim(uiShim, buildShimLines(args, "ensure"));
+		shimInfo = write(shim, buildShimLines(args, "supervise"));
+		write(uiShim, buildShimLines(args, "ensure"));
 	} catch (error) { return { ok: false, message: `写入包装脚本失败：${error.message}` }; }
 
+	// 1.2.0 E1（§3.7.3）：救援层外部化 —— 复制最小运行集 + 外置 .vbs，Run 键**优先指向外置 .vbs**；
+	// 外置准备失败不阻断安装（回落 profile 内 shim，保持 1.1.7 行为），只告警。
+	const external = (deps.prepareExternal ?? prepareExternalRescue)(args, deps);
+	const runShim = external.ok ? external.autostartShim : shim;
 	const wscript = join(process.env.SystemRoot || "C:\\Windows", "System32", "wscript.exe");
-	const value = `"${wscript}" //nologo "${shim}"`;
-	const out = spawnSync("reg", ["add", RUN_KEY, "/v", AUTOSTART_NAME, "/t", "REG_SZ", "/d", value, "/f"], { windowsHide: true, encoding: "utf8", timeout: 10000 });
+	const value = `"${wscript}" //nologo "${runShim}"`;
+	const regAdd = deps.regAdd ?? ((regValue) => spawnSync("reg", ["add", RUN_KEY, "/v", AUTOSTART_NAME, "/t", "REG_SZ", "/d", regValue, "/f"], { windowsHide: true, encoding: "utf8", timeout: 10000 }));
+	const out = regAdd(value) ?? { status: 1 };
 	if (out.status !== 0) {
 		const detail = (out.stderr || out.stdout || (out.error ? `${out.error.code || ""} ${out.error.message}` : "")).trim();
 		return { ok: false, message: `写入注册表失败：${detail || "reg add 未返回任何输出（可能是安全策略/受限会话拦截了 reg.exe）"}` };
 	}
+	// 安装标记（自愈只对装过自启的 profile 生效）+ 清空自愈状态（含 stopped）
+	const marker = writeAutostartMarker(args.profile, {
+		profile: args.profile, port: args.port, value, shim: runShim,
+		externalRoot: external.ok ? external.root : null, version: rescueVersion(), installedAt: new Date().toISOString()
+	});
+	resetHealState(args);
+	const externalLine = external.ok
+		? `外置救援副本：✔ ${external.root}（${external.status === "ok" ? "已就绪" : external.refreshed}；外置 .vbs ${shimInfo?.bytes ?? "?"} 字节，正文纯 ASCII）`
+		: `外置救援副本：⚠ 未启用 —— ${external.reason}（Run 键回落 profile 内 .vbs，行为同 1.1.7）`;
 	return {
 		ok: true,
-		message: `开机自启已安装：${AUTOSTART_NAME} → ${shim}\n` +
+		value,
+		shim,
+		uiShim,
+		external,
+		marker: marker.ok ? marker.path : null,
+		message: `开机自启已安装：${AUTOSTART_NAME} → ${runShim}\n` +
+			`  ${externalLine}\n` +
 			`  包装脚本：${shimInfo.encoding} ${shimInfo.bytes} 字节（回读校验 ✔；路径在运行时自解析，中文用户名不会乱码）\n` +
+			`  ${tombstone.removed ? "已清除自启墓碑（autostart.disabled）\n  " : ""}` +
 			`  常驻守护（登录时静默启动）：node bin/open-boot.mjs --supervise\n` +
 			`  桌面快捷方式可指向：wscript //nologo "${uiShim}"（确保 ${args.port} 后打开浏览器）\n` +
 			`  当前会话立即可用：node bin/open-boot.mjs --supervise\n` +
@@ -1434,7 +1952,7 @@ function installAutostart(args) {
 	};
 }
 
-function uninstallAutostart(args) {
+function uninstallAutostart(args, deps = {}) {
 	// 删 DSHWeb* 是全局动作：目标必须像样的 profile（t14-F1），否则拒绝执行（不删注册表、不删 shim）
 	const target = looksLikeProfileDir(args.profile);
 	if (!target.ok) {
@@ -1442,7 +1960,7 @@ function uninstallAutostart(args) {
 	}
 	const shim = autostartShimPath(args);
 	const uiShim = uiShimPath(args);
-	const reg = removeProfileRunValues(args);
+	const reg = deps.removeRunValues ? deps.removeRunValues(args) : removeProfileRunValues(args);
 	const deleted = [];
 	const failed = [];
 	for (const file of [shim, uiShim]) {
@@ -1450,13 +1968,28 @@ function uninstallAutostart(args) {
 		try { unlinkSync(file); deleted.push(file); }
 		catch (error) { failed.push(`${file}（${error.message}）`); }
 	}
-	const ok = reg.ok && failed.length === 0;
+	// 1.2.0 E2：卸载 = 显式意图 —— 写墓碑（自愈不得复活）+ 清安装标记
+	const tombstone = (deps.writeTombstone ?? writeAutostartTombstone)(args.profile, "--uninstall-autostart");
+	// 1.2.0 E1：清理属于本 profile 的外置副本（第二重确认见 cleanupExternalForProfile）。
+	// 注意顺序：必须在 clearAutostartMarker 之前读标记，否则找不到外置根。
+	const external = cleanupExternalForProfile(args, deps);
+	clearAutostartMarker(args.profile);
+	const externalFailures = external.filter((item) => !item.ok);
+	const ok = reg.ok && failed.length === 0 && externalFailures.length === 0;
 	const parts = [reg.message];
 	parts.push(deleted.length > 0 ? `已删除包装脚本：${deleted.map((p) => p.split(/[\\/]/).pop()).join(", ")}` : "未发现包装脚本（open-boot-*.vbs）");
 	if (reg.failed.length > 0) parts.push(`注册表删除失败：${reg.failed.map((f) => `${f.name}（${f.message}）`).join("；")}`);
 	if (failed.length > 0) parts.push(`脚本删除失败：${failed.join("；")}`);
+	parts.push(tombstone.ok
+		? `已写自启墓碑：${tombstone.path}（--supervise 的自愈不会复活自启；--install-autostart 会清除）`
+		: `⚠ 自启墓碑写入失败：${tombstone.message}（自愈可能复活自启，请手工创建 ${autostartTombstonePath(args.profile)}）`);
+	if (external.length > 0) {
+		parts.push(`外置副本：${external.map((item) => `${item.removed ? "已删除" : "保留"} ${item.root}（${item.reason}）`).join("；")}`);
+	} else {
+		parts.push("外置副本：无可清理项（未用 --external-dir，且 profile 内没有外置安装标记）");
+	}
 	if (process.platform !== "win32") parts.push("（非 Windows：开机自启管理不适用）");
-	return { ok, message: parts.join("\n"), reg, deleted, failed };
+	return { ok, message: parts.join("\n"), reg, deleted, failed, tombstone, external };
 }
 
 // ---------------------------------------------------------------- 卸载闭环（R13）
@@ -1563,7 +2096,7 @@ async function stopOwnedPid(pid, { timeoutMs = 6000 } = {}) {
  * @param {object} probes 可注入探针（测试/受限环境模拟）：{ portOwner, processImage, isAlive }
  * @returns {Promise<{ok, exitCode, message, stopped, blocked, skipped, unverified, removedValues, deletedShims, pidCleared}>}
  */
-export async function uninstallLauncher(args, probes = {}) {
+export async function uninstallLauncher(args, probes = {}, deps = {}) {
 	const aliveOf = probes.isAlive ?? isAlive;
 	const lines = [];
 	const result = { ok: true, exitCode: 0, stopped: [], blocked: [], skipped: [], unverified: [], removedValues: [], deletedShims: [], pidCleared: false };
@@ -1623,7 +2156,7 @@ export async function uninstallLauncher(args, probes = {}) {
 	}
 
 	// 2) 按 profile 作用域清理 HKCU\...\Run 下的 DSHWeb* 值（t31/F6：只删属于本 profile 的 + 死指针）
-	const reg = removeProfileRunValues(args);
+	const reg = deps.removeRunValues ? deps.removeRunValues(args) : removeProfileRunValues(args);
 	result.removedValues = reg.removed;
 	result.keptRunValues = reg.kept;
 	result.registryBackup = reg.backup?.path ?? null;
@@ -1648,6 +2181,34 @@ export async function uninstallLauncher(args, probes = {}) {
 		? `3) 包装脚本：已删除 ${deleted.map((p) => p.split(/[\\/]/).pop()).join(", ")}`
 		: "3) 包装脚本：未发现 open-boot-autostart.vbs / open-boot-ui.vbs（无需删除）");
 	if (failedShims.length > 0) { result.ok = false; lines.push(`   ✘ 删除失败：${failedShims.join("；")}`); }
+
+	// 3b) 1.2.0 E2（§3.7.4）：写自启墓碑 —— 卸载后 `--supervise` 的自愈**不得**复活自启；顺带清安装标记。
+	// 只在「本来装过自启」（有安装标记）时才写：t20 的冻结契约要求裸跑 --uninstall 只做清理、不新建文件；
+	// 而"从没装过自启"的 profile 没有会被复活的现场，不需要墓碑。
+	const hadAutostartMarker = readAutostartMarker(args.profile) !== null;
+	const tombstone = hadAutostartMarker
+		? writeAutostartTombstone(args.profile, "--uninstall")
+		: { ok: true, path: autostartTombstonePath(args.profile), skipped: true };
+	// 3c) 1.2.0 E1（§3.7.3）：清理**属于本 profile 的**外置救援副本（第二重确认：外置根标记里的 profile 必须一致）。
+	// 顺序：先按 profile 内安装标记找到外置根并清理，再清标记（否则标记已删、外置根变成孤儿）。
+	const externalCleanups = cleanupExternalForProfile(args, deps);
+	clearAutostartMarker(args.profile);
+	result.tombstone = tombstone;
+	lines.push(tombstone.skipped
+		? "3b) 自启墓碑：本 profile 没有自启安装标记（从没装过自启，不新建文件）"
+		: tombstone.ok
+			? `3b) 自启墓碑：已写 ${tombstone.path}（自愈不会复活自启；重新安装用 --install-autostart，会清除墓碑）`
+			: `3b) 自启墓碑：⚠ 写入失败 —— ${tombstone.message}（自愈可能复活自启，请手工创建 ${autostartTombstonePath(args.profile)}）`);
+
+	result.externalCleanups = externalCleanups;
+	if (externalCleanups.length > 0) {
+		for (const item of externalCleanups) {
+			if (!item.ok) result.ok = false;
+			lines.push(`3c) 外置副本：${item.ok ? (item.removed ? "已删除" : "保留") : "✘ 清理失败"} ${item.root}（${item.reason}）`);
+		}
+	} else {
+		lines.push("3c) 外置副本：无可清理项（未用 --external-dir，且 profile 内没有外置安装标记）");
+	}
 
 	// 4) 清 pid 文件（日志默认保留）。注意：下面三种情况都要**保留** pid 文件 —— 它是用户手工收尾的唯一线索：
 	//    a) 归属未确认（探测不可用）：不知道守护是否还在，不能删线索、更不能报"完成"（F2）；
@@ -2011,6 +2572,9 @@ function setBundleEnabled(profile, name, enabled) {
 	const enabledList = [...(manifest?.dsh?.profile?.bundles ?? [])];
 	const before = enabledList.includes(name);
 	if (before === enabled) return { ok: true, changed: false, message: `${name} 已经是${enabled ? "启用" : "禁用"}状态，无需变更。`, ...listBundles(profile) };
+	// 1.2.0 E5：写 package.json 之前留最小快照（同内容不重复；失败只告警）。
+	try { snapshotProfile({ profileDir: profile, label: `setBundleEnabled:${name}` }); }
+	catch { /* fail-open：快照失败绝不阻断启停 */ }
 	backupProfileManifest(profile);
 	const next = enabled ? [...enabledList, name].sort() : enabledList.filter((b) => b !== name);
 	manifest.dsh = manifest.dsh || {};
@@ -2261,8 +2825,9 @@ async function uninstallPackageTransactional(args, pkgName) {
 			return { ok: false, error: "patch 备份失败，未做任何改动。", steps };
 		}
 	}
-	// 2) pnpm remove
-	const removed = await runPnpm(["remove", pkgName], { cwd: profile });
+	// 2) pnpm remove（1.2.0：补 --config.minimumReleaseAge=0，卸载不该被 24h 冷静期挡住）
+	const baseline = collectUninstallBaseline(profile);
+	const removed = await runPnpm(pnpmRemoveArgs(pkgName), { cwd: profile });
 	if (removed.code !== 0) {
 		step("pnpm-remove", "fail",
 			`exit ${removed.code}${removed.timedOut ? "（超时）" : ""}${removed.state === "unknown" ? "；超时杀树后仍探测到 pnpm 存活（state=unknown）" : ""}：${(removed.stderr || removed.stdout).slice(-400)}`, null);
@@ -2289,25 +2854,20 @@ async function uninstallPackageTransactional(args, pkgName) {
 	} else {
 		step("patch-cleanup", "ok", patch.detail ?? `cordis.patch.yml：移除 ${patch.removed}/${patch.total} 个条目块`, patchBackup);
 	}
-	// 5) 验证（rc.2 P2-2：四项后置条件逐一断言，而不是只看 pnpm ls）
+	// 5) 验证（1.2.0 体验同步：与 3080 共用 evaluateUninstall；只有目标条件/新问题才算失败）
 	const verify = await runPnpm(["ls", pkgName, "--depth", "0"], { cwd: profile, timeoutMs: 60000 });
-	const manifestNow = readProfileManifest(profile);
-	const depGone = !manifestNow || !(pkgName in (manifestNow.dependencies ?? {}));
-	const bundleGone = !manifestNow || !((manifestNow?.dsh?.profile?.bundles ?? []).includes(pkgName));
-	const patchGone = patch.total === 0 || patch.removed > 0;
-	const pnpmGone = verify.code === 0 && !verify.stdout.includes(pkgName);
-	const conditions = [
-		["dependencies", depGone],
-		["dsh.profile.bundles", bundleGone],
-		["cordis.patch.yml 条目", patchGone],
-		["pnpm ls", pnpmGone]
-	];
-	const failed = conditions.filter(([, passed]) => !passed).map(([label]) => label);
-	if (failed.length === 0) {
-		step("verify", "ok", "后置条件全部满足：dependencies / dsh.profile.bundles / cordis.patch.yml 均已无该包，pnpm ls 也不再列出", null);
+	const pnpmListed = !(verify.code === 0 && !verify.stdout.includes(pkgName));
+	const outcome = evaluateUninstall({
+		profileDir: profile,
+		packageName: pkgName,
+		baselineIssueNames: baseline.issueNames,
+		pnpmListed
+	});
+	if (outcome.ok) {
+		step("verify", "ok", formatUninstallOutcome(outcome), null);
 	} else {
 		step("verify", "warn",
-			`后置条件未全满足（${failed.join("、")} 仍含 ${pkgName}）：如异常请手工检查 node_modules / 清单 / patch（备份：${[manifestBackup, patchBackup].filter(Boolean).join("、") || "无"}）`, null);
+			`后置条件未全满足（${outcome.failures.map((item) => item.label).join("、")}）：${formatUninstallOutcome(outcome)}（备份：${[manifestBackup, patchBackup].filter(Boolean).join("、") || "无"}）`, null);
 	}
 	const isSelf = pkgName === MANAGER_SELF_NAME;
 	return {
@@ -3392,7 +3952,12 @@ function startServer(args) {
 	const flight = createSingleFlight("open-boot:boot");
 	// rc.2 P2-1：插件更新/卸载事务共用第二个单飞闸门（并发第二个请求 → 409，不再并行跑两条 pnpm）
 	const pluginsFlight = createSingleFlight("open-boot:plugins");
-	const rescueCtx = { profile: args.profile, dsh: args.dsh, cwd: args.cwd, port: args.port, flight };
+	// 1.2.0 E3/E4：启动时只读探测一次外部备份能力（缺目录属正常：不报错、不 spawn）。探测结果只做展示，
+	// 恢复动作永远由用户点击触发、只拉起外部程序（不代理、不解析归档）。
+	const backup = detectBackupCapability();
+	const rescueCtx = { profile: args.profile, dsh: args.dsh, cwd: args.cwd, port: args.port, flight, backup };
+	// A2：演习上下文 = 同一份 ctx + 服务端事实 previewOnly（不从 URL/header 读取，前端 disabled 只是体验层）。
+	const previewCtx = { ...rescueCtx, previewOnly: true };
 	const sendJson = (res, code, body) => {
 		// v1.1.0 M6（S6）：正式响应也要带 Access-Control-Allow-Origin + Vary（预检过了、正式响应没带
 		// 浏览器照样拦）；只回显被允许的 Origin（由 handler 入口按同一套白名单算好），来源不允许时为空。
@@ -3441,12 +4006,26 @@ function startServer(args) {
 			sendHtml(res, bootPageHtml({ token, enginePort: ENGINE_PORT }));
 			return;
 		}
+		// 1.2.0 A2（§3.2）：`/preview` 演习模式 —— 与真实救援页共用 UI 与只读检查，
+		// 但**服务端强制**不落盘（写接口 409 / fix 走 dryRun），不从 URL 打开写能力。
+		if (pathname === "/preview" || pathname === "/preview/") {
+			sendHtml(res, rescuePageHtml({
+				apiPrefix: "/preview", enginePort: ENGINE_PORT, entryUrl: `http://127.0.0.1:${args.port}/`, token, preview: true, backup
+			}));
+			return;
+		}
+		if (pathname === "/preview/api" || pathname.startsWith("/preview/api/")) {
+			const sub = pathname.slice("/preview".length) || "/api/status";
+			if (req.method === "POST" && rejectWrite(req, res)) return;
+			await handleRescueApi(sub, req.method, req, res, url, previewCtx);
+			return;
+		}
 		// R7：3081 = 唯一网页入口，且**自身提供完整救援能力**。
 		// 救援 API 复用 rescue-daemon 的 handleApi，挂在独立前缀 /rescue/api/* 下，
 		// 因此 `/api/status` 的身份语义（app=dsh-open-boot）不受影响（launcherHealth 照旧可用）。
 		if (pathname === "/rescue" || pathname === "/rescue/") {
 			sendHtml(res, rescuePageHtml({
-				apiPrefix: "/rescue", enginePort: ENGINE_PORT, entryUrl: `http://127.0.0.1:${args.port}/`, token
+				apiPrefix: "/rescue", enginePort: ENGINE_PORT, entryUrl: `http://127.0.0.1:${args.port}/`, token, backup
 			}));
 			return;
 		}
@@ -3607,9 +4186,18 @@ function startServer(args) {
 				watchdog: watchdogStatus(wd, { intent }),
 				engineIntent: intent,
 				window: args.window,
+				// 1.2.0 E3：数据备份能力（只读探测；只报目录/新鲜度，不读归档内容、不含凭据）
+				backup: {
+					detected: backup.detected,
+					dir: backup.dir,
+					lastArchiveAt: backup.lastArchiveAt,
+					ageHours: backup.ageHours,
+					scheduleHours: backup.scheduleHours,
+					reason: backup.reason
+				},
 				pluginsPage: "/plugins", pluginsApiPrefix: "/plugins/api",
 				dshLauncherCmd: launcherCmdPath,
-				rescuePage: "/rescue", rescueApiPrefix: "/rescue/api"
+				rescuePage: "/rescue", rescueApiPrefix: "/rescue/api", previewPage: "/preview", previewApiPrefix: "/preview/api"
 			});
 			return;
 		}
@@ -3676,6 +4264,20 @@ async function main(argv = process.argv.slice(2)) {
 	if (!lightRun) {
 		installCrashLogging(args);
 		chdirStable(args.cwd);
+	}
+
+	// 1.2.0 E1（§3.7.3）：启动时三方比对（外置副本 / profile 内 / 自身 package.json）。
+	// 不一致 → 原子刷新（临时目录 + rename）；失败只告警不阻断；外置副本缺失 → 回落 profile 内路径（1.1.7 行为）。
+	// 绝不对启动失败负责：syncExternalRescue 内部吞掉所有异常，最坏情况只是"外置副本这条救援线没刷新"。
+	if (!lightRun) {
+		const externalSync = syncExternalRescue(args);
+		if (externalSync.action === "refreshed" || externalSync.action === "stale" || externalSync.action === "error") {
+			console.log(`[open-boot] ${externalSync.action === "refreshed" ? "救援层外置化" : "⚠ 救援层外置化"}：${externalSync.message}`);
+		}
+		if (externalSync.profileMismatch) {
+			console.log(`[open-boot] ⚠ profile 内 dsh-drydock（v${externalSync.profileVersion}）与本次运行版本（v${externalSync.selfVersion}）不一致：`
+				+ "外置救援副本以本次运行版本为准；profile 内的包请用插件安装器升级（启动器不越权改它）。");
+		}
 	}
 
 	// 1.1.0：读一次官方 bundle 目录（PROTECTED_PLUGINS / HIDDEN_BUNDLES）——
@@ -3764,5 +4366,10 @@ export {
 	// 1.0.3 任务 C 测试面：Host 校验 / 安全响应头 / 有界缓冲 / updates 缓存
 	isAllowedHost, SECURITY_HEADERS, PNPM_OUTPUT_CAP, createBoundedBuffer, lockfileStamp, resetUpdatesCacheForTests,
 	// U1 测试面：兜底页 HTML 静态断言（test-ux.mjs）直接检查页面结构，不用起浏览器
-	pluginsPageHtml
+	pluginsPageHtml,
+	// 1.2.0 E1 测试面：外置救援副本的安装/比对/清理接线（fs 与探针全部可注入）
+	prepareExternalRescue, syncExternalRescue, externalRootOf, externalProfileArg, cleanupExternalForProfile,
+	autostartTombstonePath, autostartMarkerPath, readAutostartMarker, writeAutostartMarker, readHealState, writeHealState,
+	// 1.2.0 E2 测试面：自启三项校验探针（真实注册表/进程探针；测试一律传 deps 覆盖）
+	probeAutostartForHeal
 };

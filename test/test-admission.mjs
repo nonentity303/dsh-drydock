@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PluginManagerPro, RESCUE_SECURITY_HEADERS } from "../lib/index.js";
+import { detectDuplicateCore, probeRefusals } from "../lib/probe.mjs";
 
 const failures = [];
 const ok = (cond, label) => { if (cond) console.log("OK:", label); else { failures.push(label); console.error("FAIL:", label); } };
@@ -152,6 +153,66 @@ const req = (method = "GET", headers = { host: "127.0.0.1:33080" }) => ({ method
 	svc.serveRescue(req(), makeRes());
 	svc.serveLauncherInfo(req(), makeRes());
 	ok(infos.filter((m) => m.includes("host admission unavailable")).length === 1, "admission-unavailable warning logged once");
+}
+
+// 8) A4（独立纯函数断言，不依赖 lib/index.js 的门禁接线）：probe 门禁的放行/拒绝语义 + 双实例检测。
+//    全部注入（不联网、不装包、不起引擎）；lib/index.js 尚未接线时这些断言也必须成立。
+{
+	let probeCalls = 0;
+	const probeStub = async () => {
+		probeCalls += 1;
+		return { code: "install-probe-ok", verdict: "pass", phase: "done", evidence: null, duplicates: null };
+	};
+	const gateOff = await probeRefusals("install", [{ name: "dsh-x", version: "1.0.0" }], { env: {}, probeFn: probeStub });
+	ok(gateOff.enabled === false && gateOff.refused.length === 0 && gateOff.warnings.length === 0, "A4: probe 门禁默认关（不执行 probe、不拒绝）");
+	ok(probeCalls === 0, "A4: 默认关时 probe 一次都不跑（不花用户时间/网络）");
+
+	const evDir = mkdtempSync(join(tmpdir(), "pm-probe-evidence-"));
+	const evidencePath = join(evDir, "dsh-bad@1.0.0.json");
+	const failure = await probeRefusals("install", [{ name: "dsh-bad", version: "1.0.0" }], {
+		probe: true,
+		env: {},
+		probeFn: async () => ({
+			code: "install-probe-failed",
+			verdict: "fail",
+			phase: "plugin-load",
+			reason: "隔离试跑未通过",
+			classification: { matchedBy: "signature", id: "plugin-load-enoent", phase: "plugin-load", rootCause: "ENOENT", action: "先 3081 /plugins 禁用该插件观察", degraded: false },
+			evidence: { plugin: { name: "dsh-bad", version: "1.0.0" } }
+		}),
+		resolveFn: async () => ({ ok: true, kind: "registry", spec: "dsh-bad@1.0.0", installTarget: "dsh-bad@1.0.0", name: "dsh-bad", version: "1.0.0" }),
+		evidenceDir: evDir,
+		writeEvidence: (_evidence, { dir }) => ({ ok: true, file: join(dir, "dsh-bad@1.0.0.json") })
+	});
+	ok(failure.enabled === true && failure.refused.length === 1, "A4: probe 失败 → 拒绝 1 条");
+	ok(failure.refused[0].code === "install-probe-failed", "A4: 拒绝码 install-probe-failed");
+	ok(failure.refused[0].evidencePath === evidencePath, "A4: 拒绝结果带证据路径");
+	ok(String(failure.refused[0].message).includes(evidencePath), "A4: 拒绝 message 带证据路径");
+	ok(String(failure.refused[0].message).includes("先 3081 /plugins"), "A4: 拒绝 message 带归类处置");
+	rmSync(evDir, { recursive: true, force: true });
+
+	const timeout = await probeRefusals("install", [{ name: "dsh-slow", version: "1.0.0" }], {
+		probe: true,
+		env: {},
+		probeFn: async () => ({ code: "probe-timeout", verdict: "warn", phase: "boot", timeoutMs: 90000, evidence: null }),
+		resolveFn: async () => ({ ok: true, kind: "registry", spec: "dsh-slow@1.0.0", installTarget: "dsh-slow@1.0.0", name: "dsh-slow", version: "1.0.0" })
+	});
+	ok(timeout.refused.length === 0, "A4: probe 超时 → 放行（绝不把没测完当坏包）");
+	ok(timeout.warnings.length === 1 && timeout.warnings[0].code === "probe-timeout", "A4: probe 超时 → 只 warn（码 probe-timeout）");
+
+	const dupRoot = mkdtempSync(join(tmpdir(), "pm-duplicate-core-"));
+	const dupProfile = join(dupRoot, "profiles", "p1");
+	const vendored = join(dupProfile, "node_modules", "dsh-vendored", "node_modules", "@deepseek-ai", "cordis");
+	mkdirSync(vendored, { recursive: true });
+	writeFileSync(join(vendored, "package.json"), JSON.stringify({ name: "@deepseek-ai/cordis", version: "0.2.2-rc.5" }), "utf8");
+	const duplicated = detectDuplicateCore({ profileDir: dupProfile, packageName: "dsh-vendored" });
+	ok(duplicated.verdict === "warn", "A4: 嵌套核心包副本 → duplicate-core warn（不自动删）");
+	ok(duplicated.copies.length === 1 && duplicated.copies[0].package === "@deepseek-ai/cordis", "A4: copies 列出副本包名");
+	const cleanProfile = join(dupRoot, "profiles", "p2");
+	mkdirSync(join(cleanProfile, "node_modules", "dsh-clean"), { recursive: true });
+	writeFileSync(join(cleanProfile, "node_modules", "dsh-clean", "package.json"), JSON.stringify({ name: "dsh-clean", version: "1.0.0" }), "utf8");
+	ok(detectDuplicateCore({ profileDir: cleanProfile, packageName: "dsh-clean" }).verdict === "pass", "A4: 无副本 → 双实例检测 pass");
+	rmSync(dupRoot, { recursive: true, force: true });
 }
 
 rmSync(profileDir, { recursive: true, force: true });

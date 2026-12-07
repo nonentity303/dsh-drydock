@@ -2,7 +2,7 @@
 // 覆盖：事务化卸载/回滚/撤销、卸载影响预览（P1-4 三类体检）、操作历史、来源人工修正、场景方案（预览+应用）、
 //      侧车 v2 兼容、L9 卸载管理器自身前的开机自启清理。
 // 用法: node test-integration.mjs
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, copyFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, copyFileSync, renameSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative, dirname } from "node:path";
@@ -223,6 +223,8 @@ const entries = entryDefs.map((def) => {
 	return entry;
 });
 
+/** B1（1.2.0）：宿主日志收集（卸载流程里的备份包失败只记日志，不阻断）。 */
+const hostLogs = [];
 const ctx = {
 	loader: {
 		ctx: { baseUrl: pathToFileURL(profileDir + "/").href },
@@ -231,7 +233,8 @@ const ctx = {
 	},
 	on: () => {},
 	inject: (servs, okCb, failCb) => { if (typeof failCb === "function") failCb(); },
-	logger: { info: () => {} },
+	// B1：宿主日志收集（证明备份包失败只记日志、不静默、不阻断）
+	logger: { info: (message) => { hostLogs.push(String(message ?? "")); } },
 	// Service/cordis 注册所需的最小面
 	reflect: { provide: () => {} }
 };
@@ -305,6 +308,12 @@ const manifestAfter = JSON.parse(readFileSync(join(profileDir, "package.json"), 
 ok(manifestAfter.dependencies["dsh-v08-dep"] === undefined, "dep removed from manifest deps");
 ok(!manifestAfter.dsh.profile.bundles.includes("dsh-v08-dep"), "dep removed from bundles");
 ok(existsSync(unItem.backupPath), "backup file exists");
+// ---- 7b. B1（1.2.0）：卸载同时产出「自带零依赖救援控制台」的备份包 ----
+ok(typeof unItem.bundlePath === "string"
+	&& existsSync(join(unItem.bundlePath, "manifest.json"))
+	&& existsSync(join(unItem.bundlePath, "files"))
+	&& existsSync(join(unItem.bundlePath, "rescue", "rescue.mjs")),
+	`B1-01: 卸载产生备份包（manifest + files/ + rescue/rescue.mjs；${unItem.bundlePath ?? "null"}）`);
 const verifyAfterUn = svc.verifyProfile();
 ok(verifyAfterUn.ok === true, "verify ok after uninstall (bundles still resolve)");
 
@@ -368,6 +377,10 @@ rmSync(join(profileDir, "node_modules", "dsh-fake-full-env"), { recursive: true,
 // ---- 11. 卸载回滚路径：让备份丢失后卸载失败场景（模拟 pnpm 失败难；改验证 manifest 不存在时不崩）----
 const previewMissing = await svc.uninstallPreview(["not-a-pkg"]);
 ok(previewMissing.packages[0].canUninstall === false && previewMissing.packages[0].spec === null, "preview unknown pkg => not-managed");
+// B1（1.2.0）：未托管包走 not-managed 返回形状时必须同样带 bundlePath 字段（null），不制造 undefined。
+const notManaged = await svc.uninstallPackages(["not-a-pkg"]);
+ok(notManaged.items[0]?.status === "not-managed" && notManaged.items[0]?.bundlePath === null && notManaged.items[0]?.backupPath === null,
+	"B1: not-managed 返回形状含 bundlePath=null（所有返回形状字段口径一致）");
 
 // ---- 12. v0.8 联网更新：file: 安装包（非管理器）应为 managed（可联网更新）；link:/workspace: 除外 ----
 const snapManaged = svc.snapshot();
@@ -1090,6 +1103,23 @@ await new Promise((resolve) => stubServer.close(resolve));
 net.resetRefreshBudgetMs();
 net.resetNetworkState();
 rmSync(netProfileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+
+// ---- 18. B1（1.2.0）：备份包创建失败不阻断卸载（best-effort，B1-10）----
+// 手法：把 backups 目录临时换成同名**文件** → mkdir 必失败（不碰用户真实文件，测试后原样还原）。
+const b1BackupsPath = join(profileDir, ".plugin-manager", "backups");
+const b1ParkedPath = `${b1BackupsPath}.b1-parked`;
+const b1HadBackups = existsSync(b1BackupsPath);
+if (b1HadBackups) renameSync(b1BackupsPath, b1ParkedPath);
+writeFileSync(b1BackupsPath, "blocked by test", "utf8");
+hostLogs.length = 0;
+const b1Blocked = await svc.uninstallPackages(["dsh-p14-rival"], { cascade: false });
+const b1BlockedItem = b1Blocked.items[0];
+rmSync(b1BackupsPath, { force: true });
+if (b1HadBackups) renameSync(b1ParkedPath, b1BackupsPath);
+ok(b1BlockedItem?.status === "removed" && b1BlockedItem?.bundlePath === null,
+	`B1-10: 备份包创建失败仍完成卸载（status=${b1BlockedItem?.status}，bundlePath=${b1BlockedItem?.bundlePath ?? "null"}）`);
+ok(hostLogs.some((line) => line.includes("备份包未创建")),
+	"B1-10: 失败原因只记宿主日志、不阻断、不静默");
 
 // 超时分支的子进程刚被 kill：等它真正退出，否则它仍以 profile 为 cwd（Windows 会锁住目录，rm 报 EPERM）
 await sleep(600);

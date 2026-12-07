@@ -38,12 +38,14 @@
  *   默认 profile: ~/.dsh/profiles/web；默认端口 3082。
  * 零新依赖：node:http / node:net / node:fs / node:path / node:os / node:child_process + yaml（项目已有）。
  */
-import { appendFileSync, mkdirSync, realpathSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { verifyProfile, fixProfile, isolateFailedEntries } from "../lib/preflight.mjs";
+import { detectBackupCapability } from "../lib/backup-detect.mjs";
 import { entryUrlOf, launcherPortFromEnv, rescuePortFromEnv } from "../lib/ports.mjs";
 import {
 	ENGINE_PORT, RESCUE_APP, chdirStable, corsPreflightResponse, corsResponseHeaders, createSingleFlight, engineHealth, guardWriteRequest, isAlive,
@@ -179,6 +181,37 @@ function readBody(req, limit = 8192) {
  *   这样 open-boot 可以直接把它挂在 `/rescue/api/*` 下复用（审计③ R7）。
  *   写接口的 Origin/令牌检查由调用方在进入本函数前完成（两道服务器共用 enginectl 的 guard）。
  */
+/** 最小 HTML 转义（页面里出现的路径/原因都过一遍；服务端探测结果也不当信任边界）。 */
+export function escapeHtmlBasic(value) {
+	return String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+
+/**
+ * 1.2.0 E4：3081/3082「从备份恢复」入口 —— 只负责**拉起外部程序**，
+ * 不代理、不解析、不读取归档内容；目录只能来自服务端 E3 探测结果（绝不从请求体取）。
+ * @returns {{ok:boolean, command?:string, pid?:number, message?:string}}
+ */
+function launchBackupRestore({ dir } = {}) {
+	if (typeof dir !== "string" || dir.trim() === "") return { ok: false, message: "没有已探测到的备份目录" };
+	const bat = join(dir, "点我恢复.bat");
+	const rescue = join(dir, "rescue.mjs");
+	try {
+		if (process.platform === "win32" && existsSync(bat)) {
+			const child = spawn("cmd.exe", ["/c", "start", "", bat], { detached: true, stdio: "ignore", windowsHide: false });
+			child.unref();
+			return { ok: true, command: bat, pid: child.pid ?? null };
+		}
+		if (existsSync(rescue)) {
+			const child = spawn(process.execPath, [rescue], { detached: true, stdio: "ignore", windowsHide: false });
+			child.unref();
+			return { ok: true, command: `${process.execPath} ${rescue}`, pid: child.pid ?? null };
+		}
+		return { ok: false, message: `备份目录既没有「点我恢复.bat」也没有 rescue.mjs：${dir}` };
+	} catch (error) {
+		return { ok: false, message: `拉起外部恢复程序失败：${error instanceof Error ? error.message : String(error)}` };
+	}
+}
+
 async function handleApi(pathname, method, req, res, url, ctx = args) {
 	const json = (code, body) => {
 		// v1.1.0 M6（S6）：正式响应补 CORS 头（预检过了、正式响应没带 Access-Control-Allow-Origin 浏览器照样拦）。
@@ -191,6 +224,9 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 		return;
 	}
 	const flight = ctx.flight || null;
+	// 1.2.0 A2（3081 `/preview` 演习模式）：previewOnly 是**服务端事实**（由路由层写进 ctx），
+	// 不从 URL/header 读取；任何写分支都必须先看它，前端 disabled 只是体验层。
+	const previewOnly = ctx.previewOnly === true;
 	if (pathname === "/api/verify" && method === "GET") {
 		try {
 			const result = verifyProfile(ctx.profile);
@@ -204,14 +240,22 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 	}
 	if (pathname === "/api/fix" && method === "POST") {
 		try {
-			const result = fixProfile(ctx.profile);
-			json(200, { ok: true, ...result });
+			const result = fixProfile(ctx.profile, previewOnly ? { dryRun: true } : undefined);
+			if (previewOnly) {
+				json(200, { ok: true, preview: true, applied: false, ...result });
+			} else {
+				json(200, { ok: true, ...result });
+			}
 		} catch (error) {
 			json(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
 		}
 		return;
 	}
 	if (pathname === "/api/start" && method === "POST") {
+		if (previewOnly) {
+			json(409, { ok: false, code: "preview-noop", preview: true, error: "演习模式不启动引擎（未做任何改动）" });
+			return;
+		}
 		// 写接口防护③：单飞 —— 并发第二次 start 直接 409，不会重复拉起引擎
 		const entered = flight ? flight.tryEnter("rescue:/api/start") : { ok: true, entry: null };
 		if (!entered.ok) {
@@ -234,6 +278,10 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 		return;
 	}
 	if (pathname === "/api/stop" && method === "POST") {
+		if (previewOnly) {
+			json(409, { ok: false, code: "preview-noop", preview: true, error: "演习模式不停止引擎（未做任何改动）" });
+			return;
+		}
 		let force = url.searchParams.get("force") === "1";
 		try {
 			const body = JSON.parse((await readBody(req)) || "{}");
@@ -246,6 +294,23 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 		} catch (error) {
 			json(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
 		}
+		return;
+	}
+	if (pathname === "/api/backup-restore" && method === "POST") {
+		if (previewOnly) {
+			json(409, { ok: false, code: "preview-noop", preview: true, error: "演习模式不拉起外部恢复程序" });
+			return;
+		}
+		const backup = ctx.backup ?? null;
+		if (backup === null || backup.detected !== true) {
+			json(409, { ok: false, code: "backup-not-detected", error: "未探测到外部备份能力（不会读取任何目录，也不会拉起任何程序）" });
+			return;
+		}
+		const launch = typeof ctx.launchBackupRestore === "function" ? ctx.launchBackupRestore : launchBackupRestore;
+		let result;
+		try { result = launch({ dir: backup.dir }); }
+		catch (error) { result = { ok: false, message: `拉起外部恢复程序失败：${error instanceof Error ? error.message : String(error)}` }; }
+		json(result.ok ? 200 : 500, result);
 		return;
 	}
 	if (pathname === "/api/status" && method === "GET") {
@@ -276,10 +341,11 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
  *   - token：一次性令牌，注入 `<meta name="dsh-pm-token">`（**只进页面与请求头，不落盘、不落日志**）
  * 导出给 open-boot 复用（审计③ R7：3081 一个入口提供完整救援能力）。
  */
-function rescuePageHtml({ apiPrefix = "", enginePort = ENGINE_PORT, entryUrl = entryUrlOf(launcherPortFromEnv()), token = "__DSH_PM_TOKEN__" } = {}) {
+function rescuePageHtml({ apiPrefix = "", enginePort = ENGINE_PORT, entryUrl = entryUrlOf(launcherPortFromEnv()), token = "__DSH_PM_TOKEN__", preview = false, backup = null } = {}) {
 	return `<!doctype html>
-<html lang="zh"><head><meta charset="utf-8"><title>DSH 独立救援中心</title>${DRYDOCK_FAVICON_LINK}
+<html lang="zh"><head><meta charset="utf-8"><title>${preview ? "DSH 救援演习（只读）" : "DSH 独立救援中心"}</title>${DRYDOCK_FAVICON_LINK}
 <meta name="dsh-pm-token" content="${token}">
+${preview ? '<meta name="dsh-preview" content="1">' : ""}
 <style>
 body{font-family:system-ui,sans-serif;background:#0f1115;color:#e6e6e6;margin:0;padding:24px;display:flex;justify-content:center}
 .card{max-width:640px;width:100%;background:#1a1d24;border:1px solid #2a2e38;border-radius:12px;padding:24px}
@@ -293,19 +359,33 @@ button.primary{background:#1d4ed8;border-color:#2563eb}
 pre{background:#0b0d11;border:1px solid #2a2e38;border-radius:8px;padding:12px;font-size:12px;white-space:pre-wrap;max-height:320px;overflow:auto}
 .result{font-size:13px;white-space:pre-wrap}.ok{color:#4ade80}.bad{color:#f87171}.warn{color:#fbbf24}
 a{color:#60a5fa}
+.preview-banner{background:#422006;border:1px solid #a16207;color:#fde68a;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:16px;font-weight:600}
+.backup{border:1px solid #2a2e38;border-radius:8px;padding:12px;margin-bottom:16px;background:#151821}
+.backup-title{font-size:14px;font-weight:600;margin-bottom:6px}
+.backup-line{font-size:12px;color:#a7aebb;margin:2px 0}
+.backup code{color:#e6e6e6;word-break:break-all}
 </style></head><body><div class="card">
-<h1>${drydockLogoMarkSvg(22)} 🛟 DSH 独立救援中心</h1>
-<div class="sub">独立于主引擎的救援入口 · 引擎挂了这里依然可用 · 停止引擎前会校验 pid 与端口归属 · 写操作需同源 + 一次性令牌</div>
+<h1>${drydockLogoMarkSvg(22)} ${preview ? "🧪 DSH 救援演习（只读）" : "🛟 DSH 独立救援中心"}</h1>
+<div class="sub">${preview ? "演习模式：与真实救援页共用同一套只读检查与修复计划，但任何写操作都不会落盘（服务端强制）" : "独立于主引擎的救援入口 · 引擎挂了这里依然可用 · 停止引擎前会校验 pid 与端口归属 · 写操作需同源 + 一次性令牌"}</div>
+${preview ? '<div class="preview-banner">演习模式 · 不会写入任何配置 · 启动/停止引擎被服务端拒绝</div>' : ""}
+${backup && backup.detected === true ? `<div class="backup">
+<div class="backup-title">💾 数据恢复（外部备份）</div>
+<div class="backup-line">目录：<code>${escapeHtmlBasic(backup.dir)}</code></div>
+<div class="backup-line">最近备份：${backup.lastArchiveAt ? escapeHtmlBasic(backup.lastArchiveAt) : "未知"}${typeof backup.ageHours === "number" ? `（${backup.ageHours} 小时前）` : ""}${typeof backup.scheduleHours === "number" ? ` · 每 ${backup.scheduleHours} 小时自动` : ""}</div>
+<button class="danger" onclick="runBackupRestore(this)"${preview ? ' disabled title="演习模式不拉起外部程序"' : ""}>启动外部恢复程序</button>
+<div class="backup-line">页面只负责拉起外部程序，不读取备份内容、不接触任何凭据；恢复由外部插件完成。</div>
+</div>` : ""}
 <div class="row">
-<button class="primary" onclick="startAndOpen(this)">启动引擎并打开主界面</button>
+<button class="primary" onclick="startAndOpen(this)"${preview ? ' disabled title="演习模式不启动引擎"' : ""}>启动引擎并打开主界面</button>
 <button onclick="runVerify(this)">运行检查</button>
-<button class="danger" onclick="runFix(this)">修复引擎配置</button>
+<button class="danger" onclick="runFix(this)">${preview ? "预览修复计划（不写入）" : "修复引擎配置"}</button>
 <button onclick="runStatus(this)">状态</button>
-<button class="danger" onclick="runStop(this)">停止引擎</button>
+<button class="danger" onclick="runStop(this)"${preview ? ' disabled title="演习模式不停止引擎"' : ""}>停止引擎</button>
 </div>
-<div class="result" id="out">就绪。先点"运行检查"看 profile 是否健康。</div>
+<div class="result" id="out">就绪。${preview ? "演习模式：先点「运行检查」看真实检查结果；「预览修复计划」只返回计划，不会写入任何文件。" : '先点"运行检查"看 profile 是否健康。'}</div>
 <script>
 const API = ${JSON.stringify(apiPrefix)};
+const PREVIEW = ${preview ? "true" : "false"};
 const TOKEN = (document.querySelector('meta[name="dsh-pm-token"]') || {}).content || "";
 const out = document.getElementById("out");
 function show(html, cls){ out.innerHTML = html; out.className = "result " + (cls||""); }
@@ -345,12 +425,15 @@ async function runVerify(btn){
 	});
 }
 async function runFix(btn){
-	return withBusy(btn, "修复中…", async function(){
-		if(!confirm("确认执行修复？将隔离损坏的 bundle 并还原损坏的补丁文件（均带备份）。")) { show("已取消修复（未改动任何文件）。", "warn"); return; }
-		show("修复中…（隔离损坏 bundle → 还原补丁 → 逐项验证，均带备份）");
+	return withBusy(btn, PREVIEW ? "生成计划…" : "修复中…", async function(){
+		if(!PREVIEW && !confirm("确认执行修复？将隔离损坏的 bundle 并还原损坏的补丁文件（均带备份）。")) { show("已取消修复（未改动任何文件）。", "warn"); return; }
+		show(PREVIEW ? "演习中…（只计算修复计划，不会写入任何配置）" : "修复中…（隔离损坏 bundle → 还原补丁 → 逐项验证，均带备份）");
 		try {
 			const r = await api("/api/fix", "POST");
-			if (r.ok === true) show("✓ 修复完成\\n" + (r.message||""), "ok");
+			if (r.preview === true) {
+				const plan = Array.isArray(r.plan) ? r.plan : [];
+				show("✓ 演习完成（服务端未写入任何配置）\\n计划：" + (plan.length > 0 ? "\\n" + plan.map(function(p){ return "• " + (p.bundle ? ("隔离 " + p.bundle) : (p.action === "write-patch" ? "重写 cordis.patch.yml" : ("备份 " + (p.file || "?"))) ) + (p.reason ? "（" + p.reason + "）" : ""); }).join("\\n") : "\\n（无需修复，只读检查通过）") + "\\n\\n" + (r.message || ""), "warn");
+			} else if (r.ok === true) show("✓ 修复完成\\n" + (r.message||""), "ok");
 			else show("修复失败：" + (r.error || JSON.stringify(r)), "bad");
 		} catch(e){ show("请求失败：" + e.message, "bad"); }
 	});
@@ -369,6 +452,7 @@ async function runStatus(btn){
 	});
 }
 async function startAndOpen(btn){
+	if (PREVIEW) { show("演习模式：不会启动引擎，也不会写入任何配置。", "warn"); return; }
 	return withBusy(btn, "启动中…", async function(){
 		show("正在启动引擎（自检→启动→等待就绪）…启动期间本按钮保持禁用，避免重复拉起。");
 		try {
@@ -379,6 +463,7 @@ async function startAndOpen(btn){
 	});
 }
 async function runStop(btn){
+	if (PREVIEW) { show("演习模式：不会停止引擎，也不会写入任何配置。", "warn"); return; }
 	return withBusy(btn, "停止中…", async function(){
 		if(!confirm("确认停止引擎？会先校验 PID 与端口归属，校验不过会被拒绝。")) { show("已取消停止（引擎未被动过）。", "warn"); return; }
 		show("正在停止引擎（先校验 PID 与端口归属）…");
@@ -390,6 +475,16 @@ async function runStop(btn){
 				r = await api("/api/stop", "POST", { force: true });
 			}
 			show(r.message || JSON.stringify(r), r.ok ? "ok" : "bad");
+		} catch(e){ show("请求失败：" + e.message, "bad"); }
+	});
+}
+async function runBackupRestore(btn){
+	if (PREVIEW) { show("演习模式：不会拉起外部恢复程序，也不会写入任何配置。", "warn"); return; }
+	return withBusy(btn, "拉起中…", async function(){
+		if(!confirm("确认拉起外部备份的恢复程序？恢复过程由外部插件负责，drydock 只负责启动它。")) { show("已取消（未拉起任何程序）。", "warn"); return; }
+		try {
+			const r = await api("/api/backup-restore", "POST", {});
+			show(r.ok ? ("✓ 已拉起外部恢复程序：" + (r.command || "（无命令信息）")) : ("拉起失败：" + (r.error || r.message || JSON.stringify(r))), r.ok ? "ok" : "bad");
 		} catch(e){ show("请求失败：" + e.message, "bad"); }
 	});
 }
@@ -426,9 +521,11 @@ function main() {
 	// 固定来源；令牌照旧校验（桌面令牌由宿主经 DSH_DRYDOCK_DESKTOP_TOKEN 同时交给服务与桌面页面）。
 	const writeOriginPolicy = writeOriginPolicyFromEnv();
 	const flight = createSingleFlight("rescue-write");
-	const ctx = { profile: args.profile, dsh: args.dsh, cwd: args.cwd, port: args.port, flight };
+	// 1.2.0 E3/E4：启动时只读探测一次「外部备份能力」（缺目录是正常情况，不报错、不 spawn）。
+	const backup = detectBackupCapability();
+	const ctx = { profile: args.profile, dsh: args.dsh, cwd: args.cwd, port: args.port, flight, backup };
 	const entryUrl = entryUrlOf(launcherPortFromEnv()) || "http://127.0.0.1:3081/";
-	const pageHtml = rescuePageHtml({ apiPrefix: "", enginePort: ENGINE_PORT, entryUrl, token });
+	const pageHtml = rescuePageHtml({ apiPrefix: "", enginePort: ENGINE_PORT, entryUrl, token, backup });
 
 	process.on("uncaughtException", (error) => {
 		serverLog(`✗ 未捕获异常：${error && error.stack ? error.stack : String(error)}`);
@@ -531,4 +628,4 @@ if (isDirectRun()) {
 	if (code !== null) process.exit(code);
 }
 
-export { HELP_TEXT, PORT_DEFAULT, DRYDOCK_FAVICON_LINK, drydockLogoMarkSvg, handleApi, main, parseArgs, rescuePageHtml };
+export { HELP_TEXT, PORT_DEFAULT, DRYDOCK_FAVICON_LINK, drydockLogoMarkSvg, handleApi, launchBackupRestore, main, parseArgs, rescuePageHtml };

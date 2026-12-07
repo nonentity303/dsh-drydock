@@ -1,0 +1,6 @@
+[crash] 2026-12-01T08:12:44.512Z host
+[plugin-load] loading bundle dsh-example
+Error: ENOENT: no such file or directory, open 'C:\Users\demo-user\.dsh\profiles\web\node_modules\dsh-example\package.json'
+    at Object.openSync (node:fs:561:3)
+    at readPackage (file:///C:/Users/demo-user/.dsh/profiles/web/node_modules/dsh-example/lib/index.js:12:9)
+[plugin-load] 1 plugin failed to load, bundle skipped

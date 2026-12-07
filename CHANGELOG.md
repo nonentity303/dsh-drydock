@@ -12,6 +12,52 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.2.0] - 2026-12-07
+
+> 状态：本地完工，尚未发布、尚未安装到 3080。 本说明是 1.2.0 的发布说明草稿 + 测试证据表； 是否发布（npm / GitHub tag / Release）与是否装 3080，由用户复核后决定（见工作区复核包）。 通道口径：`1.2.0` 无后缀 = `latest`（web）；本次不新增桌面/next 轨道。 定位：把「引擎起不来 / 配置改坏了 / 数据没了」从“人工猜”变成“有证据、可演习、可回滚、可恢复”。 2026-12-07 本机 `~/.dsh` 被破坏后暴露三处结构性问题：救援层…
+
+### Added · 新增
+
+- 只认证「**真的跑通**」的启动：R1 引擎健康（HTTP 握手 + dsh 身份指纹）→ R2 稳定窗口（默认 20s 内没有重启/新增失败）→ R3 无崩溃签名（吃 `lib/crash-signatures.mjs` 的正式表）→ R4 快照可写（fail-open）。
+- 三条「不认账」规则：进程数为 0、120s 内未通过握手、快照得到 0 个文件 —— 一律**不刷新** last-good。
+- 快照槽 `<DSH_HOME>/.drydock/last-good/<profileKey>/`，白名单只含 `package.json` / `cordis.patch.yml` / `cordis.yml` / `pnpm-lock.yaml` / `pnpm-workspace.yaml` / `plugin-manager.json` / `.plugin-manager/boot-snapshot.json`；**绝不含** `node_modules`、`.env`、`.credentials.yaml`、`sessions/`。
+- 认证快照保留 5 份；回滚前自动 `pre-rollback-<ts>`（10 份）；`--diff` 给出 added/removed/changed 三类；`--rollback` 必须 `--yes` 两步确认，且要求引擎已停（未停 → exit 2，**不动任何文件**）；回滚后自动起引擎并等健康，失败 → exit 1 + 保留现场。
+- 接线：`bin/open-boot.mjs --supervise` 每个心跳调用（lib 内幂等，同一次启动不 churn）；任何异常/写失败只记日志，**永不拦引擎**。
+- `/preview` 与 `/rescue` 共用同一套 UI 与只读检查；顶部常驻横幅「演习模式 · 不会写入任何配置 · 启动/停止引擎被服务端拒绝」，页面注入 `<meta name="dsh-preview">`。
+- **服务端强制**：`fixProfile(dir, { dryRun: true })` 只算计划（`plan` 动作序列）不落盘；`POST /preview/api/start|stop` → 409 `preview-noop`；令牌/Origin 判定与真实救援页完全一致（缺令牌 401，不因演习降级）；`?apply=1` 不能打开写能力。
+- 计划与真修共用同一份判定 —— 演习看到的动作不会与真修漂移（`test-preview` 用同一 profile 副本对比）。
+- 正式签名 6 条（每条带脱敏样例与 sha256）：插件加载 / 启动握手 / 运行中三类；裸 `ENOENT` **不命中**，`ENOENT … package.json` 归 `plugin-load-enoent`。
+- `doctor --json` 顶层新增 `crashAttribution`（available/scanned/matched/unknown/byPhase/entries）与 `presetDangling`；未匹配行进 `unknown` 桶并保留前 3 条脱敏原文，**绝不静默丢弃**。
+- `PROVISIONAL` 候选签名（来自同行清单的二手转述）**不进 doctor 输出**，只在文档里列「待核验」。
+- preset 悬空：配置层（dump-config 可注入 / `DSH_DRYDOCK_DUMP_CONFIG`）与会话层（可读则计数，zstd 不可用/格式不符 → `unavailable`），只读不修。
+- 每次卸载在 legacy `.rescue-bak-*` 之后、删除之前产出一个备份包：`<profile>/.plugin-manager/backups/<id>/`，含 `manifest.json`（`drydock-backup/1`、逐文件 sha256）+ `files/`（白名单 5 个配置）+ `rescue/rescue.mjs` + `rescue/如何恢复.md` + `README.txt`。
+- `rescue.mjs` **零依赖、自包含**（只用 Node 内置模块、不 import drydock）：`--list / --check / --restore --dry-run / --restore --apply / --help`；恢复前强制 dry-run 预览、覆盖前留 `.pre-restore-<ts>`、重复 apply 幂等报 `noop`；Node < 20 给手动复制说明（exit 2）。
+- 凭据文件与会话数据**永不入包**（`sk-` / `API_KEY=` / `.credentials` 字节扫描 0 命中）；备份失败只记日志、不阻断卸载。
+- `--install-autostart` 把最小运行集（`package.json` + `bin/` + `lib/` + `node_modules/yaml`，约 3.9 MB）复制到外置根（默认 `%LOCALAPPDATA%\dsh-drydock\<version>\`，`--external-dir` 覆盖），外置 `.vbs` 也落外置根、Run 键指向它；`--profile-name` 让外置 `.vbs` 正文保持纯 ASCII（中文用户名不乱码）。
+- 启动时三方比对（外置副本 vs 自身包 vs 源副本）逐文件 sha256，不一致**原子刷新**（临时目录 + rename，失败只告警）；外置缺失 → 回落 profile 内路径（1.1.7 行为）。
+- `--autostart-status` 增 `external=ok|missing|stale` + `externalVersion`；`--uninstall` 只清理「归属标记 = 本 profile」的外置副本。
+- `--supervise` 每个心跳做三项校验（Run 键存在 / `.vbs` 存在且能解析出 open-boot.mjs / 锁端口持有者是自己），任一失败 → **进程内**重建自启（不 spawn 外部进程），`health.log` 记 `autostart-repaired`（原因 / 旧值 / 新值）。
+- 30 分钟同因防抖；连续失败 3 次停止并告警；`autostart.disabled` 墓碑存在时**不复活**；只对装过自启的 profile 生效（不擅自给手工 `--supervise` 的 profile 装自启）。
+- 只读探测：候选目录（`DSH_BACKUP_DIR` → 常见默认）→ marker 契约（`rescue.mjs` + `auto.json` 或 `*.tar.gz.sha256`）→ 新鲜度/周期；`/api/status`、doctor JSON、救援页都显示「最近 X 小时前 / 每 N 小时」。
+- `doctor --json` 新增 `backup` 段；`GET /rescue` 仅在命中时渲染「数据恢复（外部备份）」区块；`POST /rescue/api/backup-restore` 只**拉起**外部程序（Windows 优先 `点我恢复.bat`，否则 `node rescue.mjs`），目录只能来自服务端探测，请求体不能指定路径；未命中 409、演习模式 409。
+- 边界：不 import 对方代码、不解析归档、不读凭据、不纳入 drydock 事务回滚。
+- `drydock-verify` 支持本地 tgz / `name@version` / `github:owner/repo#ref`；`--install` 在隔离 home + 空闲端口真装一次，产出 `evidence/<name>@<version>.json`（`install-probe` / `boot-smoke`，30 天 TTL，沿用 evidence-v1 不升 schema）。
+- 安装门禁（`hostGateRefusals` 之后）默认**关**：`DSH_DRYDOCK_PROBE=1` 才启用；probe 失败 → 拒绝（`install-probe-failed`，带证据路径）；超时/不可用 → 放行 + warn；`detectDuplicateCore` 检查 `@deepseek-ai/*` 核心包双实例（warn/pass）。
+- **安全边界（README / SECURITY / UI 三处一致）：probe 会以当前用户权限执行第三方插件代码，不是沙箱，不做恶意代码判定。**
+- 更新流程改为：phase 0 活跃 turn 探测（`active` / `unknown` fail-closed，`--force-restart` 才继续并记 bypass）→ phase 1 shadow boot（隔离 home/端口起新版本，失败**不停正式引擎**）→ 停引擎 → 装 → 起+健康 → 回执；`--skip-shadow` 显式跳过。
+- `lib/active-turn.mjs`：只读接口 / 会话 zstd 事件重算，读不到一律 `unknown`（绝不当作 idle）。
+- 回执 `drydock-update-receipt/1` 落 `<DSH_HOME>/.drydock/self-update/receipts/<id>.json`（原子写、保留 20 份；from/to/downtimeMs/shadow/steps/rollback/exitCode，不含凭据与绝对家目录）；3080 自更新卡片与 `--status` 可见。
+- 状态 schema 升 2，`readState` 兼容 1（旧状态迁移为「无预演记录」）。
+
+### Changed · 变更
+
+- 安装门禁多一道可选的 probe（默认关，行为与 1.1.7 一致）。
+- 救援页与 3081 兜底页新增「演习」「数据恢复（外部备份）」入口；`/api/status` 新增 `backup` 字段与 `previewPage/previewApiPrefix`。
+- `doctor --json` 只增字段（`crashAttribution` / `presetDangling` / `lastGood` / `backup`），不改既有字段。
+- 仓库新增 `assets/`（随 npm 包发布：`files` 加 `"assets"`）；新增两个 bin：`dsh-drydock-last-good`。
+
+> 完整发布说明：[`docs/releases/1.2.0.md`](docs/releases/1.2.0.md)
+
 ## [1.1.7-desktop.1] - 2026-12-05（预发布·桌面通道）
 
 > 发布记录（2026-12-05 20:59 完成） - 通道：`desktop`（预发布）；tag `v1.1.7-desktop.1` → CI OIDC 发布（release run `47522005262`，success），带 attestation（`GET /-/npm/v1/attestations/dsh-drydock@1.1.7-desktop.1` = 200，2 条）。 - registry：`dsh-drydock@1.1.7-desktop.1`；dist-tags：`lates…

@@ -14,11 +14,15 @@
  * 用法：node test-self-update.mjs
  * 退出码：0 = 全绿；1 = 有 FAIL。
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	DEFAULT_SHADOW_TIMEOUT_MS,
 	NPM_REGISTRY,
+	PHASES,
+	RECEIPT_KEEP,
+	RECEIPT_SCHEMA,
 	SELF_UPDATE_SCHEMA,
 	canSelfApply,
 	checkForUpdate,
@@ -28,15 +32,25 @@ import {
 	engineDeps,
 	isStaleState,
 	localCandidate,
+	nowPreflight,
 	profileNameOf,
 	promptText,
+	readLatestReceipt,
+	readReceipts,
+	readSelfUpdateStatus,
 	readState,
+	receiptId,
+	receiptSummary,
+	receiptsDir,
 	runWorker,
+	scrubReceipt,
 	stageCandidate,
 	statePath,
 	statusText,
+	writeReceipt,
 	writeState
 } from "../lib/self-update.mjs";
+import { parseArgs } from "../bin/drydock-update.mjs";
 
 const results = [];
 async function verify(name, fn) {
@@ -213,7 +227,15 @@ await verify("本地 tgz 文件名带通道后缀也能解出完整版本；解�
 });
 
 // ── ⑥ worker 状态机 ───────────────────────────────────────
-function makeRecorder({ failInstall = false, unhealthy = false, startThrows = false } = {}) {
+/**
+ * 1.2.0（B2）：runWorker 新增 phase 0（活跃 turn 探测）与 phase 1（shadow boot），
+ * 两者默认都走真实实现（读会话目录 / 起隔离引擎）。单测一律注入，保证：
+ *   · 不 spawn 真引擎、不联网、不读真实 ~/.dsh；
+ *   · 顺序断言里能看到 `turn` / `shadow` 调用（shadow 必须在 stop 之前）。
+ */
+const idleTurn = () => ({ state: "idle", sessions: [], staleSessions: [], reason: null, available: true, source: "sessions" });
+const okShadow = (over = {}) => ({ ok: true, phase: "done", ms: 120, port: 33091, cleanup: { ok: true, leftovers: [], kept: false }, reason: null, ...over });
+function makeRecorder({ failInstall = false, unhealthy = false, startThrows = false, turn = idleTurn(), shadowResult = null, shadowThrows = false } = {}) {
 	const calls = [];
 	const run = async (cmd, args) => {
 		calls.push({ kind: "run", cmd, args: [...args] });
@@ -224,6 +246,15 @@ function makeRecorder({ failInstall = false, unhealthy = false, startThrows = fa
 	};
 	const deps = {
 		run,
+		detectActiveTurns: async () => {
+			calls.push({ kind: "turn" });
+			return turn;
+		},
+		shadowBoot: async () => {
+			calls.push({ kind: "shadow" });
+			if (shadowThrows) throw new Error("预演炸了");
+			return shadowResult ?? okShadow();
+		},
 		stopEngine: async () => {
 			calls.push({ kind: "stop" });
 			return { ok: true, message: "已停" };
@@ -249,6 +280,7 @@ function makeRecorder({ failInstall = false, unhealthy = false, startThrows = fa
 const baseState = (over = {}) => ({
 	phase: "pending",
 	form: "web",
+	channel: "latest",
 	currentVersion: "1.1.0-desktop.1",
 	targetVersion: "1.2.0",
 	stagedFile: join(TMP, "dsh-drydock-1.2.0.tgz"),
@@ -298,7 +330,9 @@ await verify("回滚本身也失败 → 如实落 failed（不谎报已回滚）
 			return { ok: false, code: 1 };
 		},
 		health: async () => ({ ok: true }),
-		stopEngine: async () => ({ ok: true })
+		stopEngine: async () => ({ ok: true }),
+		detectActiveTurns: async () => idleTurn(),
+		shadowBoot: async () => okShadow()
 	};
 	const r = await runWorker({ state: readState({ dshHome: DSH_HOME }), dshHome: DSH_HOME, profileDir: join(DSH_HOME, "profiles", "web"), deps });
 	eq([r.ok, r.code], [false, "install-failed"], "结论");
@@ -333,7 +367,9 @@ await verify("安装失败时把子进程输出尾部写进步骤 detail（不�
 	const deps = {
 		run: async () => ({ ok: false, code: 1, output: 'dsh: invalid profile name "C:\\Users\\x\\profiles\\web"' }),
 		health: async () => ({ ok: true }),
-		stopEngine: async () => ({ ok: true })
+		stopEngine: async () => ({ ok: true }),
+		detectActiveTurns: async () => idleTurn(),
+		shadowBoot: async () => okShadow()
 	};
 	await runWorker({ state: readState({ dshHome: DSH_HOME }), dshHome: DSH_HOME, profileDir: join(DSH_HOME, "profiles", "web"), deps });
 	const state = readState({ dshHome: DSH_HOME });
@@ -461,6 +497,317 @@ await verify("engineDeps：位置 profileDir → 引擎启动的选项对象；�
 	const noRestart = engineDeps({ startEngine: async () => {}, stopEngine: async () => {}, waitForEngine: async () => {}, engineHealth: async () => {}, noRestart: true });
 	eq([typeof noRestart.startEngine, typeof noRestart.waitForEngine, typeof noRestart.stopEngine], ["undefined", "undefined", "function"], "noRestart 只保留停引擎");
 	return "签名适配 + 端口透传 + noRestart";
+});
+
+// ── ⑩ B2（1.2.0）：活跃 turn 探测 → shadow boot → 停/装/起 → 回执 ─────────────
+// 约定：本组断言全部注入（turn / shadow / now / writeReceipt），不 spawn 真引擎、不联网、不读真实 ~/.dsh。
+const RECEIPT_FIELDS = ["schema", "id", "from", "to", "channel", "form", "startedAt", "finishedAt", "downtimeMs", "activeTurn", "bypass", "shadow", "steps", "rollback", "evidence", "exitCode"];
+const clearReceipts = () => {
+	try {
+		rmSync(receiptsDir(DSH_HOME), { recursive: true, force: true });
+	} catch {
+		/* 不存在即可 */
+	}
+};
+const receiptFiles = () => {
+	try {
+		return readdirSync(receiptsDir(DSH_HOME)).filter((name) => name.endsWith(".json"));
+	} catch {
+		return [];
+	}
+};
+const runWithState = async (deps, stateOver = {}) => {
+	writeState(baseState(stateOver), { dshHome: DSH_HOME });
+	return await runWorker({ state: readState({ dshHome: DSH_HOME }), dshHome: DSH_HOME, profileDir: join(DSH_HOME, "profiles", "web"), deps });
+};
+
+await verify("B2-02：shadow 成功前不调用 stopEngine（调用顺序 turn → health → shadow → stop → install → start）", async () => {
+	clearReceipts();
+	const { calls, deps } = makeRecorder();
+	const r = await runWithState(deps);
+	eq(r.ok, true, "ok");
+	const order = calls.map((c) => c.kind);
+	const iTurn = order.indexOf("turn");
+	const iShadow = order.indexOf("shadow");
+	const iStop = order.indexOf("stop");
+	const iRun = order.indexOf("run");
+	const iStart = order.indexOf("start");
+	if (!(iTurn >= 0 && iTurn < iShadow && iShadow < iStop && iStop < iRun && iRun < iStart)) {
+		throw new Error(`顺序不对：${order.join(" → ")}`);
+	}
+	return order.join(" → ");
+});
+
+await verify("B2-01：shadow 失败 → 正式引擎未被碰（无 stop/install/start），状态 failed，回执记 shadow.ok=false", async () => {
+	clearReceipts();
+	const { calls, deps } = makeRecorder({ shadowResult: { ok: false, phase: "install", reason: "装包失败（退出码 1）", ms: 8000, port: 33090, cleanup: { ok: true, leftovers: [], kept: false } } });
+	const r = await runWithState(deps);
+	eq([r.ok, r.code], [false, "shadow-failed"], "结论");
+	const kinds = calls.map((c) => c.kind);
+	if (kinds.includes("stop") || kinds.includes("run") || kinds.includes("start")) throw new Error(`预演失败后不应碰正式引擎：${kinds.join(" → ")}`);
+	const state = readState({ dshHome: DSH_HOME });
+	eq([state.phase, typeof state.lastError], ["failed", "string"], "状态 failed + 有原因");
+	eq([r.receipt.shadow.ok, r.receipt.exitCode], [false, 1], "回执");
+});
+
+await verify("shadow 抛错也按失败收尾（不把异常漏出去、不停引擎）", async () => {
+	const { calls, deps } = makeRecorder({ shadowThrows: true });
+	const r = await runWithState(deps);
+	eq([r.ok, r.code], [false, "shadow-failed"], "结论");
+	if (calls.some((c) => c.kind === "stop")) throw new Error("抛错也不该停引擎");
+});
+
+await verify("B2-09：shadow 超时（假时钟）→ code shadow-timeout、状态 failed、正式引擎未停", async () => {
+	clearReceipts();
+	let clock = 1_000_000;
+	const now = () => (clock += 50);
+	const { calls, deps } = makeRecorder({ shadowResult: { ok: false, timedOut: true, reason: "预演预算已用尽", ms: 90_000, port: null, cleanup: { ok: true, leftovers: [], kept: false } } });
+	const r = await runWithState({ ...deps, now });
+	eq([r.ok, r.code], [false, "shadow-timeout"], "结论");
+	if (calls.some((c) => c.kind === "stop")) throw new Error("预演超时也不能停正式引擎");
+	const state = readState({ dshHome: DSH_HOME });
+	eq(state.phase, "failed", "状态 failed");
+	if (!String(state.lastError ?? "").includes("预演超时")) throw new Error(`lastError 要写明超时：${state.lastError}`);
+	if (!(DEFAULT_SHADOW_TIMEOUT_MS >= 90_000 && DEFAULT_SHADOW_TIMEOUT_MS <= 180_000)) throw new Error(`shadow 默认预算不合理：${DEFAULT_SHADOW_TIMEOUT_MS}`);
+});
+
+await verify("B2-10：预演清理结果进回执（removed / kept / leftover）；成功预演默认清理", async () => {
+	const clean = await runWithState(makeRecorder({ shadowResult: okShadow({ cleanup: { ok: true, leftovers: [], kept: false } }) }).deps);
+	eq(clean.receipt.shadow.cleanup, "removed", "成功 → removed");
+	const kept = await runWithState(makeRecorder({ shadowResult: { ok: false, reason: "起不来", cleanup: { ok: true, leftovers: ["<profile>"], kept: true } } }).deps);
+	eq(kept.receipt.shadow.cleanup, "kept", "失败保留 → kept");
+	const leftover = await runWithState(makeRecorder({ shadowResult: { ok: false, reason: "起不来", cleanup: { ok: false, leftovers: ["<profile>"], kept: false } } }).deps);
+	eq(leftover.receipt.shadow.cleanup, "leftover", "清不掉 → leftover");
+});
+
+await verify("--skip-shadow：显式跳过预演（不调 shadow），回执记 cleanup=skipped，升级照常完成", async () => {
+	clearReceipts();
+	let shadowCalls = 0;
+	const { calls, deps } = makeRecorder();
+	deps.shadowBoot = async () => {
+		shadowCalls += 1;
+		throw new Error("跳过了不该被调用");
+	};
+	const r = await runWithState({ ...deps, skipShadow: true });
+	eq([r.ok, shadowCalls], [true, 0], "跳过后仍成功且没调预演");
+	eq([r.receipt.shadow.cleanup, r.receipt.shadow.ok], ["skipped", null], "回执记 skipped");
+	if (!calls.some((c) => c.kind === "stop")) throw new Error("跳过后应继续停引擎安装");
+});
+
+await verify("B2-03：active + 无 --force-restart → 拒绝（active-turn），不接受任何引擎动作，状态 failed", async () => {
+	clearReceipts();
+	const activeTurn = { state: "active", sessions: [{ id: "s-1", openTurnStartSeq: 7, lastEventAt: "2026-12-07T12:00:00.000Z" }], reason: null };
+	const { calls, deps } = makeRecorder({ turn: activeTurn });
+	const r = await runWithState(deps);
+	eq([r.ok, r.code], [false, "active-turn"], "结论");
+	const kinds = calls.map((c) => c.kind);
+	if (kinds.includes("stop") || kinds.includes("run") || kinds.includes("start") || kinds.includes("shadow")) throw new Error(`拒绝时不该有引擎动作：${kinds.join(" → ")}`);
+	eq(readState({ dshHome: DSH_HOME }).phase, "failed", "状态");
+	eq([r.receipt.activeTurn.state, r.receipt.bypass, r.receipt.exitCode], ["active", null, 1], "回执记录 turn 状态");
+	// --now 的前置判定（纯函数）：拒绝时没有任何「要写进状态的东西」
+	eq(nowPreflight({ turn: activeTurn }), { ok: false, code: "active-turn", bypass: null }, "nowPreflight");
+});
+
+await verify("B2-04：turn 未知（缺 zstd / 读不到）→ 拒绝（turn-unknown），绝不按 idle 继续", async () => {
+	const unknownTurn = { state: "unknown", sessions: [], reason: "会话目录不存在：<profile>/sessions（读不到 → 按 unknown 处理）" };
+	const { calls, deps } = makeRecorder({ turn: unknownTurn });
+	const r = await runWithState(deps);
+	eq([r.ok, r.code], [false, "turn-unknown"], "结论");
+	if (calls.some((c) => c.kind === "stop")) throw new Error("unknown 不能继续到停引擎");
+	eq(nowPreflight({ turn: unknownTurn }).code, "turn-unknown", "nowPreflight");
+	eq(nowPreflight({ turn: undefined }).code, "turn-unknown", "没有探测结果也必须按 unknown 拒绝");
+});
+
+await verify("B2-05：--force-restart + active → 继续升级，回执写 bypass=active-turn", async () => {
+	clearReceipts();
+	const { calls, deps } = makeRecorder({ turn: { state: "active", sessions: [{ id: "s-1", openTurnStartSeq: 3, lastEventAt: null }], reason: null } });
+	const r = await runWithState({ ...deps, forceRestart: true });
+	eq([r.ok, r.receipt.bypass], [true, "active-turn"], "继续 + bypass");
+	if (!calls.some((c) => c.kind === "stop")) throw new Error("强制后应继续停引擎");
+	eq(nowPreflight({ turn: { state: "active" }, forceRestart: true }), { ok: true, code: "forced", bypass: "active-turn" }, "nowPreflight forced");
+});
+
+await verify("--force-restart + unknown → 继续并写 bypass=turn-unknown", async () => {
+	const { deps } = makeRecorder({ turn: { state: "unknown", sessions: [], reason: "读不到" } });
+	const r = await runWithState({ ...deps, forceRestart: true });
+	eq([r.ok, r.receipt.bypass], [true, "turn-unknown"], "继续 + bypass");
+});
+
+await verify("B2-06：成功回执字段集合与方案一致（from/to/downtimeMs/shadow/steps/rollback…）", async () => {
+	clearReceipts();
+	let clock = 5_000_000;
+	const now = () => (clock += 100);
+	const { deps } = makeRecorder();
+	const r = await runWithState({ ...deps, now });
+	const receipt = r.receipt;
+	eq(Object.keys(receipt).sort(), [...RECEIPT_FIELDS].sort(), "回执字段集合");
+	eq([receipt.schema, receipt.from, receipt.to, receipt.channel, receipt.form], [RECEIPT_SCHEMA, "1.1.0-desktop.1", "1.2.0", "latest", "web"], "基本字段");
+	if (!Number.isInteger(receipt.downtimeMs) || receipt.downtimeMs <= 0) throw new Error(`停机时长应为正数：${receipt.downtimeMs}`);
+	eq([receipt.shadow.ok, receipt.shadow.cleanup], [true, "removed"], "shadow");
+	if (!Array.isArray(receipt.steps) || receipt.steps.length < 5) throw new Error(`steps 太少：${JSON.stringify(receipt.steps)}`);
+	for (const step of receipt.steps) {
+		eq(Object.keys(step).sort(), ["at", "name", "ok"], `步骤字段：${JSON.stringify(step)}`);
+	}
+	eq(receipt.rollback, { applied: false, to: null, ok: null }, "未回滚");
+	eq([receipt.evidence, receipt.exitCode], [null, 0], "evidence/exitCode");
+	// 磁盘上的那份与内存一致（原子写）
+	const latest = readLatestReceipt({ dshHome: DSH_HOME });
+	eq(latest.id, receipt.id, "落盘回执 id");
+});
+
+await verify("B2-07：失败回滚时回执 rollback.applied=true 且 to=当前版本", async () => {
+	clearReceipts();
+	const { deps } = makeRecorder({ failInstall: true });
+	const r = await runWithState(deps);
+	eq([r.ok, r.receipt.exitCode], [false, 1], "失败");
+	eq(r.receipt.rollback, { applied: true, to: "1.1.0-desktop.1", ok: true }, "回执回滚点");
+	eq(readState({ dshHome: DSH_HOME }).rollback?.ok, true, "状态里也记了回滚成功");
+});
+
+await verify("B2-08：回执原子写（不产生半截 JSON / 不留 .tmp）", () => {
+	clearReceipts();
+	writeReceipt({ schema: RECEIPT_SCHEMA, id: "20261206T000000Z-1", from: "1.0.0", to: "1.1.0" }, { dshHome: DSH_HOME });
+	const names = readdirSync(receiptsDir(DSH_HOME));
+	if (names.some((name) => name.includes(".tmp"))) throw new Error(`不应留 .tmp：${names.join(",")}`);
+	const parsed = JSON.parse(readFileSync(join(receiptsDir(DSH_HOME), "20261206T000000Z-1.json"), "utf8"));
+	eq([parsed.schema, parsed.from, parsed.to], [RECEIPT_SCHEMA, "1.0.0", "1.1.0"], "内容完整");
+	// 半截/坏文件不影响「最新一份」的读取
+	writeFileSync(join(receiptsDir(DSH_HOME), "99991231T000000Z-9.json"), "{ 坏掉");
+	eq(readLatestReceipt({ dshHome: DSH_HOME }).id, "20261206T000000Z-1", "坏文件被跳过");
+});
+
+await verify("B2-11：回执不含凭据与绝对家目录（路径用 <profile>，token 打码）", () => {
+	clearReceipts();
+	const home = join(TMP, "user-home");
+	const dshHome = join(home, ".dsh");
+	const tokenText = `token=${"a".repeat(24)}`;
+	const receipt = {
+		schema: RECEIPT_SCHEMA,
+		id: "20261206T000001Z-2",
+		from: "1.0.0",
+		to: "1.1.0",
+		activeTurn: { state: "unknown", reason: `读 ${join(dshHome, "sessions")} 失败 ${tokenText}` },
+		steps: [{ name: `安装（${join(dshHome, "profiles", "web")}）`, ok: true, at: "2026-12-06T00:00:00.000Z" }]
+	};
+	const written = writeReceipt(receipt, { dshHome });
+	eq(written.ok, true, "写入");
+	const raw = readFileSync(written.file, "utf8");
+	if (raw.includes(dshHome) || raw.includes(home)) throw new Error("回执里出现了绝对家目录");
+	if (raw.includes("aaaaaaaaaaaaaaaaaaaaaaaa")) throw new Error("回执里出现了 token 原文");
+	if (!raw.includes("<profile>")) throw new Error("路径应写成 <profile> 形式");
+	if (!raw.includes("<redacted>")) throw new Error("token 应打码");
+	const scrubbed = scrubReceipt({ path: join(dshHome, "x") }, { dshHome });
+	if (!scrubbed.path.startsWith("<profile>") || scrubbed.path.includes(dshHome)) throw new Error(`scrubReceipt 前缀替换失败：${scrubbed.path}`);
+});
+
+await verify(`回执只保留最近 ${RECEIPT_KEEP} 份（多写的旧回执被删）`, () => {
+	clearReceipts();
+	for (let i = 0; i < RECEIPT_KEEP + 5; i += 1) {
+		const stamp = String(i).padStart(2, "0");
+		writeReceipt({ schema: RECEIPT_SCHEMA, id: `20261206T0000${stamp}Z-1`, from: "1.0.0", to: "1.1.0" }, { dshHome: DSH_HOME });
+	}
+	eq(receiptFiles().length, RECEIPT_KEEP, "保留份数");
+	const all = readReceipts({ dshHome: DSH_HOME });
+	if (all.length !== RECEIPT_KEEP) throw new Error(`readReceipts 数量 ${all.length}`);
+	if (all[0].id !== `20261206T0000${String(RECEIPT_KEEP + 4).padStart(2, "0")}Z-1`) throw new Error(`最新一份应是 ${all[0].id}`);
+	return `${RECEIPT_KEEP} 份，旧的最先被删`;
+});
+
+await verify("readLatestReceipt / readSelfUpdateStatus().receipt：3080 自更新栏与 --status 读到同一份回执", () => {
+	clearReceipts();
+	const written = writeReceipt({ schema: RECEIPT_SCHEMA, id: "20261206T010000Z-77", from: "1.1.4", to: "1.2.0", channel: "latest", form: "web", downtimeMs: 12400, shadow: { ok: true, ms: 41300, port: 33093, cleanup: "removed" }, steps: [], rollback: { applied: false, to: null, ok: null }, activeTurn: { state: "idle", reason: null }, bypass: null, evidence: null, exitCode: 0 }, { dshHome: DSH_HOME });
+	eq(written.ok, true, "写入");
+	writeState({ ...baseState(), phase: "applied", targetVersion: "1.2.0" }, { dshHome: DSH_HOME });
+	const status = readSelfUpdateStatus({ dshHome: DSH_HOME, currentVersion: "1.2.0", form: "web" });
+	eq(status.receipt.id, "20261206T010000Z-77", "状态里带回执");
+	if (!receiptSummary(status.receipt).includes("1.1.4 → 1.2.0") || !receiptSummary(status.receipt).includes("停机 12.4s")) {
+		throw new Error(`回执摘要不对：${receiptSummary(status.receipt)}`);
+	}
+	if (!statusText(status.state, { receipt: status.receipt }).includes("上次升级")) throw new Error("--status 人读文案缺回执行");
+});
+
+await verify("schema v1 兼容：旧 running 无 shadow → 迁移 + --status 显示「旧版流程，无预演记录」（不误判）", () => {
+	const legacy = { schema: 1, phase: "running", form: "web", currentVersion: "1.1.4", targetVersion: "1.2.0", channel: "latest", stagedFile: join(TMP, "x.tgz"), startedAt: new Date().toISOString() };
+	writeFileSync(statePath(DSH_HOME), JSON.stringify(legacy));
+	const migrated = readState({ dshHome: DSH_HOME });
+	eq([migrated.schema, migrated.phase, migrated.legacyProcess], [SELF_UPDATE_SCHEMA, "running", true], "迁移结果");
+	eq(migrated.shadow, null, "v1 迁移为无 shadow 字段");
+	if (!statusText(migrated).includes("旧版流程，无预演记录")) throw new Error(`--status 没提示旧流程：${statusText(migrated)}`);
+	// v1 的 pending 也要能读（不能因为 schema 升版把 1.1.4 留下的 pending 弄丢）
+	writeFileSync(statePath(DSH_HOME), JSON.stringify({ ...legacy, phase: "pending" }));
+	eq(readState({ dshHome: DSH_HOME }).phase, "pending", "v1 pending 可读");
+	// schema 2 的 shadowing 阶段必须被接受（否则 UI 会卡在中间态）
+	writeState({ ...baseState(), phase: "shadowing" }, { dshHome: DSH_HOME });
+	eq(readState({ dshHome: DSH_HOME }).phase, "shadowing", "shadowing 可读");
+	if (!PHASES.includes("shadowing")) throw new Error("PHASES 缺 shadowing");
+	// 不认识的 schema 仍然自愈为 null
+	writeFileSync(statePath(DSH_HOME), JSON.stringify({ schema: 99, phase: "pending", targetVersion: "9.9.9" }));
+	eq(readState({ dshHome: DSH_HOME }), null, "未知 schema 自愈");
+});
+
+await verify("B2 前置判定纯函数：idle 放行 / active 与 unknown 拒绝 / force 放行并给 bypass", () => {
+	eq(nowPreflight({ turn: { state: "idle" } }), { ok: true, code: "idle", bypass: null }, "idle");
+	eq(nowPreflight({ turn: { state: "active" } }), { ok: false, code: "active-turn", bypass: null }, "active");
+	eq(nowPreflight({ turn: { state: "unknown" } }), { ok: false, code: "turn-unknown", bypass: null }, "unknown");
+	eq(nowPreflight({ turn: { state: "unknown" }, forceRestart: true }), { ok: true, code: "forced", bypass: "turn-unknown" }, "unknown + force");
+	eq(nowPreflight({ turn: null }), { ok: false, code: "turn-unknown", bypass: null }, "null 按 unknown");
+});
+
+await verify("bin 参数：--skip-shadow / --force-restart 被识别（且不落进 unknown）", () => {
+	const parsed = parseArgs(["--now", "--skip-shadow", "--force-restart", "--home", "C:\\tmp\\h"]);
+	eq([parsed.now, parsed.skipShadow, parsed.forceRestart, parsed.home, parsed.unknown], [true, true, true, "C:\\tmp\\h", []], "新开关");
+	eq(parseArgs(["--now"]).skipShadow, false, "默认不跳过");
+	const bad = parseArgs(["--now", "--nope"]);
+	eq(bad.unknown, ["--nope"], "未知参数仍被抓");
+});
+
+await verify("回执写失败只记日志，不影响升级结论（方案 §3.5.4 阶段 5）", async () => {
+	const { deps } = makeRecorder();
+	const lines = [];
+	const r = await runWorker({
+		state: baseState(),
+		dshHome: DSH_HOME,
+		profileDir: join(DSH_HOME, "profiles", "web"),
+		deps: { ...deps, writeReceipt: async () => ({ ok: false, error: "磁盘满" }) },
+		log: (line) => lines.push(String(line))
+	});
+	eq([r.ok, readState({ dshHome: DSH_HOME }).phase], [true, "applied"], "回执失败不改变 applied");
+	if (!lines.some((line) => line.includes("回执写失败"))) throw new Error(`应记一条回执写失败日志：${lines.join(" | ")}`);
+});
+
+await verify("receiptMode=none（--rollback 救援路径）不写回执文件，但内存结果仍带 receipt", async () => {
+	clearReceipts();
+	const { deps } = makeRecorder();
+	const r = await runWorker({
+		state: baseState(),
+		dshHome: DSH_HOME,
+		profileDir: join(DSH_HOME, "profiles", "web"),
+		deps: { ...deps, receiptMode: "none" }
+	});
+	eq(r.ok, true, "ok");
+	eq(receiptFiles().length, 0, "不落回执文件");
+	if (!r.receipt || r.receipt.schema !== RECEIPT_SCHEMA) throw new Error("内存里仍应有回执对象");
+});
+
+await verify("回执摘要人话：版本 / 停机 / 回滚点；已回滚时说明回滚目标", () => {
+	const line = receiptSummary({ from: "1.1.4", to: "1.2.0", downtimeMs: 12400, rollback: { applied: false }, shadow: { ok: true } });
+	if (!line.includes("1.1.4 → 1.2.0") || !line.includes("停机 12.4s") || !line.includes("回滚点 1.1.4") || !line.includes("预演通过")) {
+		throw new Error(`摘要不对：${line}`);
+	}
+	const rolled = receiptSummary({ from: "1.1.4", to: "1.2.0", downtimeMs: 0, rollback: { applied: true, to: "1.1.4" }, shadow: { ok: false }, bypass: "turn-unknown" });
+	if (!rolled.includes("已回滚到 1.1.4") || !rolled.includes("预演未通过") || !rolled.includes("bypass=turn-unknown")) throw new Error(`回滚摘要不对：${rolled}`);
+	eq(receiptSummary(null), null, "null 回执");
+});
+
+await verify("临时 home 清理：所有测试产物都在 mkdtemp 目录下（回执/状态与 DSH_HOME 同源，退出时整树删除）", () => {
+	const inside = (p) => p.toLowerCase().startsWith(TMP.toLowerCase());
+	if (!inside(DSH_HOME) || !inside(statePath(DSH_HOME)) || !inside(receiptsDir(DSH_HOME))) throw new Error("产物必须落在临时 DSH_HOME 下");
+	eq(receiptId(0).endsWith(`-${process.pid}`), true, "回执 id 带 pid");
+	// 写一份回执后删掉目录，证明清理路径可复用（进程退出时 process.on('exit') 也走 rmSync 整树）
+	writeReceipt({ schema: RECEIPT_SCHEMA, id: "20261206T020000Z-3", from: "1.0.0", to: "1.1.0" }, { dshHome: DSH_HOME });
+	const dir = receiptsDir(DSH_HOME);
+	rmSync(dir, { recursive: true, force: true });
+	eq(existsSync(dir), false, "目录已清理");
 });
 
 // ── 汇总 ──────────────────────────────────────────────────

@@ -2,16 +2,16 @@
 
 # DSH 引擎船坞（dsh-drydock）
 
-> **当引擎起不来的时候，它还在。** 为 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 提供**启动期可靠性工具链**：独立进程、独立端口的启动前自检、坏插件隔离、引擎拉起与救援（3081 / 3082），外加一个顺手的插件管理台。
+> **引擎的备用船坞：熄火时能靠岸，坏了能修，改错了能退。**
 >
-> 官方与插件市场负责「装进来」；引擎船坞负责「装完之后」——**装坏了能撤，引擎崩了能救**。它修这次启动，我们修下一次为什么还会坏。
+> DSH 起不来时，独立入口仍然在：启动前自检、坏插件隔离、引擎拉起与救援（3081 / 3082），以及一个顺手的插件管理台。官方与插件市场负责「装进来」；船坞负责「装完之后」——**装坏了能撤，引擎崩了能救**。
 
 ![dsh](https://img.shields.io/badge/dsh-0.1.7+-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 ![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) ![npm](https://img.shields.io/npm/dt/dsh-drydock)
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
 >
-> **本页对应版本：1.1.7-desktop.1**（桌面通道预览；正式版仍是 1.1.7）。以徽章为准：三个徽章是实时的 `latest` / `desktop` / `next` —— npm 页面或第三方目录（ADP 等）里的文档快照可能滞后。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
+> **本页对应版本：1.2.0**（本地/仓库版，尚未发 npm；npm `latest` 仍是 1.1.7）。以徽章为准：三个徽章是实时的 `latest` / `desktop` / `next` —— npm 页面或第三方目录（ADP 等）里的文档快照可能滞后。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
 
 ## 安装（30 秒）
 
@@ -29,7 +29,7 @@ dsh plugin --profile desktop add dsh-drydock@desktop
 dsh plugin --profile web add ./dsh-drydock-<版本>.tgz
 
 # 回退上一个发布版
-dsh plugin --profile web add dsh-drydock@1.1.6
+dsh plugin --profile web add dsh-drydock@1.1.7
 
 # 重启 web 生效（客户端 bundle 只在引擎启动时加载）
 dsh web
@@ -51,6 +51,8 @@ dsh web
 | **3081 兜底页 + 看门狗** | 引擎挂了也能启停 / 更新 / 卸载 / 体检 / 重启；连续 2 次不健康自动拉起（你点「停止引擎」它不动手） | [USAGE](docs/USAGE.md) · [RESCUE](docs/RESCUE.md) |
 | **运维内核** | `doctor` 回答“我在什么宿主、复核过没有、哪些补丁要重放”；装/更新过复核门禁；`verify` 产出 30 天有效证据 | [兼容门禁](docs/兼容门禁-reviewed-hosts.md) · [补丁清点](docs/补丁清点与升级.md) |
 | **桌面版（三件事）** | 只做官方覆盖不到的：离线只读诊断、官方恢复后自愈、走官方通道重建救援 profile（不接管、不自启） | [能力总览](docs/能力总览.md) |
+| **1.2 救援连续性** | 自启自愈（E2）+ 救援层外置（E1：`~/.dsh` 被删后 3081 仍能起来）+ last-good 快照回滚（A1）+ `/preview` 演习（A2） | [RESCUE](docs/RESCUE.md) |
+| **崩溃归因 / 数据恢复 / 隔离试跑** | 崩溃日志按签名归类；备份能力只读探测 + 救援页「数据恢复（外部备份）」入口；隔离试跑 `probe`（默认关，**不是沙箱，不做恶意代码判定**） | [崩溃归因](docs/崩溃归因.md) · [SECURITY](docs/SECURITY.md) |
 
 ## 升级自查（0.9.1 之前的老用户）
 
@@ -58,7 +60,7 @@ dsh web
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro   # 移除旧包（保留 profile 备份）
-dsh plugin --profile web add dsh-drydock@^1.1.7          # 安装唯一推荐入口
+dsh plugin --profile web add dsh-drydock@^1.2.0          # 安装唯一推荐入口
 dsh web                                                   # 重启生效
 ```
 

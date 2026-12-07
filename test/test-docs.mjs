@@ -95,8 +95,9 @@ check("README.md 前 80 行含「升级」引导", () => {
 	if (!head.includes("升级")) throw new Error("前 80 行没有升级 / 弃用引导（0.9.1 之前老用户必须看得到）");
 	return "含「升级自查」引导";
 });
-check("README.md 含 hero 定位句「当引擎起不来的时候，它还在」", () => {
-	if (!readme.includes("当引擎起不来的时候，它还在")) throw new Error("缺少 hero 定位句");
+check("README.md 含 hero 定位句「引擎的备用船坞」", () => {
+	if (!readme.includes("引擎的备用船坞")) throw new Error("缺少 hero 定位句");
+	if (!readme.includes("熄火时能靠岸，坏了能修，改错了能退")) throw new Error("hero 句缺少人话解释");
 	return "hero 句在位";
 });
 check("README.md 有「功能总览」且核心能力齐全", () => {

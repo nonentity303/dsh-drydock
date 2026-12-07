@@ -853,6 +853,21 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 								? `${selfUpdate.data.pending.currentVersion} → ${selfUpdate.data.pending.targetVersion}（${selfUpdate.data.pending.channel}）`
 								: t("selfUpdateUpToDate").replace("{v}", selfUpdate.data.currentVersion)}
 						</span>
+						{/* 1.2.0（B2）：shadow boot 是正式流程的一步 —— 预演期间正式引擎还没停，必须让人看得懂 */}
+						{selfUpdate.data.pending !== null && selfUpdate.data.pending.phase === "shadowing" ? (
+							<span data-self-update-shadowing style={{ color: "var(--dsw-alias-state-business-primary, #4f8cff)" }}>{t("selfUpdateShadowing")}</span>
+						) : null}
+						{/* 1.2.0（B2）：最近一次升级回执（版本 / 停机 / 回滚点 / 预演）；旧宿主没有该字段 → 不渲染。
+						    同时把关键数值挂成 data-* 属性：文案走 i18n，机器断言（test-render）用属性，不靠翻译文本。 */}
+						{selfUpdate.data.receipt ? (
+							<span
+								data-self-update-receipt
+								data-from={typeof selfUpdate.data.receipt.from === "string" ? selfUpdate.data.receipt.from : ""}
+								data-to={typeof selfUpdate.data.receipt.to === "string" ? selfUpdate.data.receipt.to : ""}
+								data-downtime-ms={typeof selfUpdate.data.receipt.downtimeMs === "number" ? String(selfUpdate.data.receipt.downtimeMs) : ""}
+								style={{ color: "var(--dsw-alias-label-tertiary)" }}
+							>{selfUpdateReceiptText(selfUpdate.data.receipt, t)}</span>
+						) : null}
 						{selfUpdate.data.pending !== null && selfUpdate.data.pending.phase === "running" ? (
 							<span style={{ color: "var(--dsw-alias-label-secondary)" }}>{t("selfUpdateRunning")}</span>
 						) : selfUpdate.data.pending !== null ? (
@@ -2584,6 +2599,31 @@ function SourcesPanel({ sources, save, busy, t }) {
 	);
 }
 
+/**
+ * 1.2.0（B2）：把自更新回执压成一行人话。
+ * 字段全部按「有就显示、没有就跳过」处理：宿主可能来自旧版本（旧宿主根本没有 receipt 字段），
+ * 也可能回执是旧 schema（字段不全）。这里**不抛**，缺字段只影响那一句。
+ */
+function selfUpdateReceiptText(receipt, t) {
+	if (!receipt || typeof receipt !== "object") return "";
+	const from = typeof receipt.from === "string" ? receipt.from : "?";
+	const to = typeof receipt.to === "string" ? receipt.to : "?";
+	const parts = [t("selfUpdateReceiptLine").replace("{from}", from).replace("{to}", to)];
+	if (typeof receipt.downtimeMs === "number" && Number.isFinite(receipt.downtimeMs)) {
+		parts.push(t("selfUpdateReceiptDowntime").replace("{s}", (receipt.downtimeMs / 1000).toFixed(1)));
+	}
+	const rollback = receipt.rollback && typeof receipt.rollback === "object" ? receipt.rollback : null;
+	if (rollback && rollback.applied === true) parts.push(t("selfUpdateReceiptRolledBack").replace("{to}", String(rollback.to ?? from)));
+	else parts.push(t("selfUpdateReceiptRollbackPoint").replace("{v}", from));
+	if (receipt.shadow && typeof receipt.shadow === "object") {
+		if (receipt.shadow.cleanup === "skipped") parts.push(t("selfUpdateReceiptShadowSkipped"));
+		else if (receipt.shadow.ok === true) parts.push(t("selfUpdateReceiptShadowPassed"));
+		else if (receipt.shadow.ok === false) parts.push(t("selfUpdateReceiptShadowFailed"));
+	}
+	if (typeof receipt.bypass === "string" && receipt.bypass !== "") parts.push(t("selfUpdateReceiptBypass").replace("{why}", receipt.bypass));
+	return parts.join(" · ");
+}
+
 const buttonStyle = {
 	border: "1px solid var(--dsw-alias-border-l2)",
 	color: "var(--dsw-alias-label-primary)",
@@ -3451,8 +3491,11 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 			setMessage(prepared?.message ?? t("selfUpdateStaged"));
 			const decided = await selfUpdateDecide("now");
 			if (!alive.current) return;
-			setPhase("done");
+			// 1.2.0（B2）：`--now` 可能被「活跃 turn / turn 未知」拒绝（ok=false + 人话 message）。
+			// 这不是装成功，不能显示「已安装」——按出错态展示原因与重试。
+			setPhase(decided?.ok === false ? "error" : "done");
 			setMessage(decided?.message ?? t("selfUpdateRestarting"));
+			if (decided?.ok === false) return;
 			if (typeof onAfterInstall === "function") onAfterInstall(decided);
 		} catch (error) {
 			if (!alive.current) return;
@@ -3478,6 +3521,8 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 	const pass = phase === "pass";
 	const busyTesting = phase === "testing";
 	const closed = phase === "done" || phase === "error";
+	// 1.2.0（B2）：`--now` 的活跃 turn 拒绝（CLI 原文含 active-turn / turn-unknown）→ 给专门的提示与出路
+	const turnRejected = typeof message === "string" && /turn-unknown|active-turn|进行中的 turn|活跃 turn/i.test(message);
 
 	const stateColor = pass ? "var(--dsw-alias-state-success-primary, #22c55e)" : phase === "fail" || phase === "error" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-state-business-primary, #4f8cff)";
 
@@ -3519,6 +3564,10 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 					<p data-self-update-reason role="alert" style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-state-error-primary)", whiteSpace: "pre-wrap" }}>{test.reason}</p>
 				) : null}
 				{message !== null ? <p role="status" style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-secondary)" }}>{message}</p> : null}
+				{/* 1.2.0（B2）：被活跃 turn 拦下时说清「不是坏了，是怕打断」+ 出路（--force-restart） */}
+				{turnRejected ? (
+					<p data-self-update-turn-hint role="note" style={{ margin: 0, fontSize: 12, lineHeight: "18px", color: "var(--dsw-alias-state-warning-primary, #d97706)" }}>{t("selfUpdateTurnHint")}</p>
+				) : null}
 				{typeof test?.logTail === "string" && test.logTail !== "" ? (
 					<details>
 						<summary style={{ cursor: "pointer", fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateTestLog")}</summary>
@@ -3886,6 +3935,17 @@ const zh = {
 	selfUpdateTestPhase: "阶段",
 	selfUpdateTestLog: "查看预演日志",
 	selfUpdateTestNote: "在隔离目录与临时端口把目标版本完整装一遍、起一遍，跑完即清理；全程不碰当前引擎。通过只代表「能装上、能起来」，不代表升级一定无缝。",
+	// 1.2.0（B2）：shadow 进正式更新流程（预演阶段）+ 回执 + 活跃 turn 提示
+	selfUpdateShadowing: "预演中：新版本正在隔离环境启动，正式引擎未动",
+	selfUpdateReceiptLine: "上次升级：{from} → {to}",
+	selfUpdateReceiptDowntime: "停机 {s}s",
+	selfUpdateReceiptRollbackPoint: "回滚点 {v}",
+	selfUpdateReceiptRolledBack: "已回滚到 {to}",
+	selfUpdateReceiptShadowPassed: "预演通过",
+	selfUpdateReceiptShadowFailed: "预演未通过",
+	selfUpdateReceiptShadowSkipped: "预演已跳过",
+	selfUpdateReceiptBypass: "bypass={why}",
+	selfUpdateTurnHint: "有任务正在跑（或无法确认）：默认不升级以免打断。等它结束再试；确认要打断时用 CLI 加 --force-restart（会记录 bypass）。",
 	// A4：渐进渲染的「显示更多」按钮（{n} = 该分区剩余未渲染的行数）
 	showMoreRows: "显示更多（剩余 {n}）",
 	expandAll: "全部展开",
@@ -4232,6 +4292,17 @@ const en = {
 	selfUpdateTestPhase: "phase",
 	selfUpdateTestLog: "Show dry-run log",
 	selfUpdateTestNote: "Installs the target version into an isolated home and boots it on a temporary port, then cleans up. The running engine is never touched. Passing means “it installs and boots”, not “the upgrade is seamlessly safe”.",
+	// 1.2.0 (B2): shadow boot in the real update flow + receipt + active-turn notice
+	selfUpdateShadowing: "Dry run in progress: the new version is booting in isolation; the live engine is untouched",
+	selfUpdateReceiptLine: "Last update: {from} → {to}",
+	selfUpdateReceiptDowntime: "downtime {s}s",
+	selfUpdateReceiptRollbackPoint: "rollback point {v}",
+	selfUpdateReceiptRolledBack: "rolled back to {to}",
+	selfUpdateReceiptShadowPassed: "dry run passed",
+	selfUpdateReceiptShadowFailed: "dry run failed",
+	selfUpdateReceiptShadowSkipped: "dry run skipped",
+	selfUpdateReceiptBypass: "bypass={why}",
+	selfUpdateTurnHint: "A turn is running (or cannot be confirmed): the update is refused by default so it does not interrupt it. Retry once it ends; to interrupt anyway, run the CLI with --force-restart (the bypass is recorded).",
 	// A4: progressive rendering "show more" button ({n} = remaining rows in this section)
 	showMoreRows: "Show more ({n} remaining)",
 	expandAll: "Expand all",
