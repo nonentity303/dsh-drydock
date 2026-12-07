@@ -175,7 +175,11 @@
 | `*.rescue-bak-<ts>` | 本包 | 事务与修复的备份（可回溯） |
 | `.rescue-daemon.pid` / `.open-boot.pid` | 本包 | 引擎 / 启动器的 pid + 归属信息（JSON） |
 | `rescue-daemon.log` / `open-boot-supervisor.log` / `health.log` | 本包 | 引擎日志、守护日志、自检留痕（`health.log` 轮转 7 天 / 1000 行） |
-| `open-boot-autostart.vbs` / `open-boot-ui.vbs` | 本包 | 开机自启包装脚本（仅 `--install-autostart` 写） |
+| `open-boot-autostart.vbs` / `open-boot-ui.vbs` | 本包 | 开机自启包装脚本（仅 `--install-autostart` 写；1.2.0 起另复制一份到外置根） |
+| `.drydock/last-good/<profileKey>/` | 本包（1.2.0 A1） | last-good 快照槽（`state.json` + `snapshots/<seq>-<ts>/`；白名单配置，绝不含凭据/会话） |
+| `.plugin-manager/backups/<id>/` | 本包（1.2.0 B1） | 卸载备份包：`manifest.json` + `files/` + `rescue/rescue.mjs`（零依赖救援控制台） |
+| `.plugin-manager/snapshots/<ts>/` | 本包（1.2.0 E5） | profile 最小快照（4 个配置面文件；同内容去重、保留 20 份、fail-open） |
+| `.drydock/autostart-installed.json` / `.drydock/autostart-heal.json` / `autostart.disabled` | 本包（1.2.0 E2） | 自启安装标记 / 自愈防抖状态 / 卸载墓碑（墓碑存在时自愈不得复活） |
 | `vendor/downloads/*.tgz` | 本包 | 归档暂存（仍被依赖引用的不删） |
 
 **仓库模块**
@@ -186,6 +190,7 @@
 | `lib/remote.js` | Typert 远程契约（客户端 ↔ host 的方法与载荷） |
 | `lib/client.js` | 客户端 bundle（由 `src/client.jsx` 经 `node build.mjs` 打包生成，**不手改**） |
 | `lib/preflight.mjs` | standalone 自检/修复/隔离（无引擎依赖） |
+| `lib/uninstall-verify.mjs` | **卸载口径同步（1.2.0）**：3080 host 与 3081 open-boot 共用的后置条件（依赖 / bundles / patch 残留 / 仅新增问题才失败；残留只 warning）+ `pnpmRemoveArgs`（卸载排除 24h 冷静期） |
 | `lib/enginectl.mjs` | 引擎探测/拉起/停止、PID 文件、写接口防护共享件 |
 | `bin/open-boot.mjs` / `bin/dsh-boot.mjs` / `bin/rescue-daemon.mjs` | 三个命令行入口（见 [LAUNCHER.md](LAUNCHER.md)） |
 | `lib/capabilities.mjs` | 形态能力表（web / desktop 各一张，键集合一致 + 每项一句中文理由）—— **唯一的能力开关事实来源** |
@@ -204,7 +209,16 @@
 | `lib/bundles-official.mjs` | 官方 bundle 目录（保护集 / 隐藏集 / 模板）：纯函数 + 静态回落副本，host 侧唯一允许新增的静态依赖 |
 | `lib/official-cache.mjs` | **官方内置清单缓存（1.1.5）**：内存 Map + 单飞 + stale-while-revalidate（TTL 60s）+ 写操作后失效；不写盘、不发网络。宿主 `ctx.inject(["pluginManager"])` 注入引擎服务，四条快 RPC（`officialBundles` / `officialBundlesRefresh` / `officialSetBundleEnabled` / `officialSetVersionExemption`）把 UI 与引擎 `listBundles()` 的 ~650ms 隔开 |
 | `lib/shadow-boot.mjs` | **自更新预演（1.1.5）**：隔离 `DSH_HOME` + 临时端口建 profile → 装目标版本 → 起引擎 → 就绪判据 → 停进程树 → 清理；端口守卫（拒绝 3080/3081/33080）与 `~/.dsh` 守卫、`keep` 保留现场、日志脱敏；`drydock-update --test` 与「管理器自身」卡片的「测试」按钮共用 |
-| `lib/diagnostics.mjs` | 离线只读诊断报告（不写盘、不碰锁、不启停进程） |
+| `lib/diagnostics.mjs` | 离线只读诊断报告（不写盘、不碰锁、不启停进程）；1.2.0 A3 增 `crashAttribution` / `presetDangling`，A1 增 `lastGood` 只读段，E3 增 `backup` 探测段 |
+| `lib/crash-signatures.mjs` | **崩溃归因签名表（1.2.0 A3）**：正式签名每条带脱敏样例与 sha256，`PROVISIONAL` 候选不进 doctor；裸 `ENOENT` 不命中 |
+| `lib/last-good.mjs` + `bin/drydock-last-good.mjs` | **last-good 快照与回滚（1.2.0 A1）**：R1 健康 / R2 稳定窗口 / R3 崩溃签名 / R4 fail-open；`--status` / `--diff` / `--rollback --yes` |
+| `lib/autostart-heal.mjs` | **自启自愈判定（1.2.0 E2）**：三项校验、30 分钟防抖、连续失败 3 次停止、墓碑不复活（纯函数） |
+| `lib/rescue-external.mjs` | **救援层外置（1.2.0 E1）**：最小运行集复制 / 三方 sha256 比对 / 原子刷新 / 归属清理 |
+| `lib/backup-bundle.mjs` + `assets/rescue.mjs` | **备份包与零依赖救援控制台（1.2.0 B1）**：白名单 5 文件 + sha256 + `.pre-restore-<ts>`；脚本只 import Node 内置模块 |
+| `lib/profile-snapshot.mjs` | **profile 最小快照（1.2.0 E5）**：写前留 4 文件快照、同内容去重、保留 20 份、fail-open（宿主与 3081 启停/卸载/重置前接线） |
+| `lib/backup-detect.mjs` | **备份能力探测与外部快照联动（1.2.0 E3）**：只读 marker 契约 + 新鲜度；外部进程失败不阻断 |
+| `lib/probe.mjs` + `bin/drydock-verify.mjs --install` | **隔离试跑（1.2.0 A4）**：registry / github / 本地 tgz → 隔离 home + 端口真装一次 → 证据；**不是沙箱，不做恶意代码判定**；门禁默认关 |
+| `lib/active-turn.mjs` | **活跃 turn 探测（1.2.0 B2）**：只读接口 / 会话 zstd 事件重算；读不到一律 `unknown`（绝不当作 idle） |
 | `lib/rescue-profile.mjs` | 走官方通道重建救援 profile + 官方恢复后的自愈（**桌面形态整体剥离**，见 [环境自适应与剥离.md](环境自适应与剥离.md)） |
 | `bin/drydock-doctor.mjs` / `bin/drydock-modules.mjs` | 诊断报告 CLI；环境剥离审计 CLI（`--audit` / `--json` / `--refresh` / `--load`） |
 | `release/channels.json` | 发布通道单一事实来源（dist-tag / 预发布标识 / 安装命令），见 [版本与轨道.md](版本与轨道.md) |

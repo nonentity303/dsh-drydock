@@ -97,6 +97,18 @@ function group(name, fn) {
 	}
 }
 
+/** 异步组（A4 --install 走 async 入口；断言/计数与 group 同口径）。 */
+async function groupAsync(name, fn) {
+	try {
+		await fn();
+		passed++;
+		console.log(`RESULT: PASS - ${name}`);
+	} catch (error) {
+		failed++;
+		console.error(`RESULT: FAIL - ${name}\n   ${error && error.stack ? error.stack.split("\n").slice(0, 5).join("\n   ") : error}`);
+	}
+}
+
 function capture() {
 	const chunks = [];
 	return { write: (text) => chunks.push(String(text)), text: () => chunks.join("") };
@@ -160,6 +172,73 @@ function pluginEntries(name, version, { bundle = true, includePatch = true, patc
 	if (bundle && includePatch) entries.push(["package/cordis.patch.yml", "- id: drydock-fixture\n  name: drydock-fixture\n"]);
 	if (bundle && includePatch !== true) entries.push(["package/README.md", "fixture\n"]);
 	return entries;
+}
+
+// ---------------------------------------------------------------- A4 --install 注入件（registry 下载/探针，不联网）
+
+/** registry 单版本 manifest（摘要是假的：下载器被注入，不执行真实校验）。 */
+function installManifest(name, version, tarball) {
+	return {
+		name,
+		version,
+		dist: {
+			tarball: tarball ?? `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`,
+			integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+			shasum: "a".repeat(40)
+		}
+	};
+}
+
+/** 假 registry JSON：单版本端点 + packument 端点。 */
+function installRegistryJson(manifest) {
+	return async (url) => {
+		const single = `https://registry.npmjs.org/${manifest.name}/${manifest.version}`;
+		const packument = `https://registry.npmjs.org/${manifest.name}`;
+		if (url === single) return manifest;
+		if (url === packument) return { name: manifest.name, "dist-tags": { latest: manifest.version }, versions: { [manifest.version]: manifest } };
+		throw new Error(`registry 注入器收到未预期 URL：${url}`);
+	};
+}
+
+/** 假下载器：把预置 tgz 原样返回（sha512 在 probe 侧真算）。 */
+function installDownload(file, content) {
+	return async () => {
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, content);
+		return { status: "downloaded", file, code: "ok", message: "注入下载" };
+	};
+}
+
+/** 假探针依赖：init/add/起引擎全成功、bind 0 端口、时钟递增。 */
+function installProbeDeps(port = 34133) {
+	let tick = NOW.getTime();
+	return {
+		run: async () => ({ ok: true, code: 0 }),
+		boot: async () => ({ ok: true, status: 200, stopped: true, timedOut: false }),
+		allocatePort: async () => ({ port, release: async () => true }),
+		isPortFree: async () => true,
+		clock: () => (tick += 5)
+	};
+}
+
+/** 进程内跑一次 registry --install，返回 { code, payload, err }。 */
+async function runRegistryInstall(root, name = "drydock-install-fixture", version = "0.0.1") {
+	const outDir = join(root, "evidence");
+	const tgz = writeTgz(join(root, `${name}-${version}.tgz`), pluginEntries(name, version));
+	const out = capture();
+	const err = capture();
+	const code = await verifyMain([`${name}@${version}`, "--install", "--json", "--out", outDir, "--base-home", join(root, "probe-home")], {
+		out,
+		err,
+		now: NOW,
+		hostFacts: HOST_FACTS,
+		table: TABLE_WEB,
+		tool: TOOL,
+		fetchJson: installRegistryJson(installManifest(name, version, tgz)),
+		download: installDownload(tgz, readFileSync(tgz)),
+		probeDeps: installProbeDeps()
+	});
+	return { code, out, err, outDir, name, version };
 }
 
 /** 给矩阵/徽章测试直接落一份合法证据。 */
@@ -432,6 +511,48 @@ group("drydock-verify 幂等：同 spec 两次 checks 一致；同 now 两次证
 	assertDeepEq(third.checks, firstEvidence.checks, "换时间后 checks 仍逐项一致");
 	assert(third.testedAt !== firstEvidence.testedAt, "testedAt 应变化");
 	assert(third.evidenceHash !== firstEvidence.evidenceHash, "hash 应随 testedAt 变化");
+});
+
+// ---------------------------------------------------------------- 2bis. --install（registry spec 证据）
+
+await groupAsync("drydock-verify --install（registry spec，注入下载/探针）：证据含 install-probe/boot-smoke、30 天 TTL", async () => {
+	const root = tmpRoot("verify-install");
+	const run = await runRegistryInstall(root);
+	assertEq(run.code, 0, `registry --install 成功必须 exit 0（stderr=${run.err.text()}）`);
+	const payload = JSON.parse(run.out.text());
+	assertEq(payload.code, "install-probe-ok", "机读码 install-probe-ok");
+	assertEq(payload.verdict, "pass", "结论 pass");
+	assert(existsSync(payload.evidenceFile), "证据必须落盘");
+	const evidence = JSON.parse(readFileSync(payload.evidenceFile, "utf8"));
+	assertEq(evidence.profile.name, "drydock-probe", "真跑隔离 profile");
+	assertDeepEq(
+		evidence.checks.map((item) => item.id),
+		["spec-parse", "package-name", "loadable-declaration", "host-requirements", "reproducible", "install-probe", "boot-smoke"],
+		"浅档 5 项 + probe 2 项 id 固定"
+	);
+	assertEq(evidence.checks.find((item) => item.id === "install-probe").ok, true, "install-probe 通过");
+	assertEq(evidence.checks.find((item) => item.id === "boot-smoke").ok, true, "boot-smoke 通过");
+	assertEq(Date.parse(evidence.expiresAt) - Date.parse(evidence.testedAt), 30 * 24 * 60 * 60 * 1000, "证据 TTL 30 天");
+	assertEq(validateEvidence(evidence).ok, true, "落盘证据必须通过 evidence-v1 自校");
+});
+
+await groupAsync("registry --install 产出的证据可被 drydock-matrix 与 drydock-badge 消费", async () => {
+	const root = tmpRoot("verify-install-consume");
+	const run = await runRegistryInstall(root);
+	assertEq(run.code, 0, "先产出一份 registry 证据");
+	const matrixFile = join(root, "matrix.json");
+	assertEq(matrixMain(["--write", "--evidence-dir", run.outDir, "--out", matrixFile], { out: capture(), err: capture(), now: NOW }), 0, "matrix --write 可消费");
+	const matrix = JSON.parse(readFileSync(matrixFile, "utf8"));
+	assertEq(matrix.entries.length, 1, "矩阵收录 1 条 registry 证据");
+	assertEq(matrix.entries[0].plugin.name, "drydock-install-fixture", "矩阵插件名");
+	assertEq(matrix.entries[0].verdict, "pass", "矩阵结论来自证据");
+	const badgeOut = capture();
+	assertEq(badgeMain(["drydock-install-fixture", "--json", "--evidence-dir", run.outDir], { out: badgeOut, err: capture(), now: NOW }), 0, "badge --json 可消费");
+	const badge = JSON.parse(badgeOut.text());
+	assertEq(badge.schema, "drydock-badge/1", "badge schema");
+	assertDeepEq(badge.plugin, { name: "drydock-install-fixture", version: "0.0.1" }, "badge 插件标识");
+	assertEq(badge.verdict, "pass", "badge verdict 来自证据");
+	assertEq(badge.hostRange, "web/0.2.2-rc.5", "badge hostRange 是实测宿主标识");
 });
 
 // ---------------------------------------------------------------- 3. matrix CLI

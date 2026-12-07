@@ -1126,6 +1126,75 @@ try {
 	if (banner16.textContent.includes("selfUpdateNow")) throw new Error("桌面形态不应出现「现在升级」按钮");
 	if (!banner16.textContent.includes("selfUpdateDesktopOnly")) throw new Error("桌面形态缺提示文案");
 	console.log("RESULT: PASS - self-update banner（桌面形态只提示、不自动装）");
+
+	// 1.2.0（B2）：预演阶段 + 回执。bundle 需先 `node build.mjs`（lib/client.js 是构建产物）。
+	const shadowingSelf = {
+		...pendingSelf,
+		pending: { ...pendingSelf.pending, phase: "shadowing" }
+	};
+	const root17 = document.createElement("div");
+	document.body.appendChild(root17);
+	const root17Instance = createRoot(root17);
+	await act(async () => {
+		root17Instance.render(React.createElement(PluginManagerTab, { ...api, t, selfUpdateStatus: async () => shadowingSelf }));
+	});
+	await settle(20);
+	const banner17 = root17.querySelector("[data-self-update-banner]");
+	if (banner17 === null) throw new Error("shadowing 态 banner 缺失");
+	const shadowing17 = banner17.querySelector("[data-self-update-shadowing]");
+	if (shadowing17 === null) throw new Error("B2：phase=shadowing 时必须显示「预演中」标记（data-self-update-shadowing）——若本次未构建 lib/client.js，请先 node build.mjs");
+	if (!shadowing17.textContent.includes("selfUpdateShadowing")) throw new Error(`预演标记文案缺失：${shadowing17.textContent}`);
+
+	// 回执：版本 / 停机 / 回滚点；旧宿主没有 receipt 字段 → 不渲染（向后兼容）
+	const receiptData = {
+		...pendingSelf,
+		pending: null,
+		receipt: {
+			schema: "drydock-update-receipt/1",
+			id: "20261206T010000Z-1",
+			from: "1.1.4",
+			to: "1.2.0",
+			channel: "latest",
+			form: "web",
+			startedAt: "2026-12-06T01:00:00.000Z",
+			finishedAt: "2026-12-06T01:00:13.000Z",
+			downtimeMs: 12400,
+			activeTurn: { state: "idle", reason: null },
+			bypass: null,
+			shadow: { ok: true, ms: 41300, port: 33093, cleanup: "removed" },
+			steps: [],
+			rollback: { applied: false, to: null, ok: null },
+			evidence: null,
+			exitCode: 0
+		}
+	};
+	const root18 = document.createElement("div");
+	document.body.appendChild(root18);
+	const root18Instance = createRoot(root18);
+	await act(async () => {
+		root18Instance.render(React.createElement(PluginManagerTab, { ...api, t, selfUpdateStatus: async () => receiptData }));
+	});
+	await settle(20);
+	const receiptEl = root18.querySelector("[data-self-update-receipt]");
+	if (receiptEl === null) throw new Error("B2：有回执时必须渲染 data-self-update-receipt（若本次未构建 lib/client.js，请先 node build.mjs）");
+	// 数值走 data-* 属性（测试里的 t 是恒等 `t(k) => k`，翻译文案里的 {from}/{to} 不会被替换）
+	if (receiptEl.getAttribute("data-from") !== "1.1.4") throw new Error(`回执 data-from 不对：${receiptEl.getAttribute("data-from")}`);
+	if (receiptEl.getAttribute("data-to") !== "1.2.0") throw new Error(`回执 data-to 不对：${receiptEl.getAttribute("data-to")}`);
+	if (receiptEl.getAttribute("data-downtime-ms") !== "12400") throw new Error(`回执 data-downtime-ms 不对：${receiptEl.getAttribute("data-downtime-ms")}`);
+	const receiptText = receiptEl.textContent;
+	if (!receiptText.includes("selfUpdateReceiptLine")) throw new Error(`回执没写版本对比：${receiptText}`);
+	if (!receiptText.includes("selfUpdateReceiptDowntime")) throw new Error(`回执没写停机时长字段：${receiptText}`);
+	if (!receiptText.includes("selfUpdateReceiptRollbackPoint")) throw new Error(`回执没写回滚点：${receiptText}`);
+	if (!receiptText.includes("selfUpdateReceiptShadowPassed")) throw new Error(`回执没写预演结果：${receiptText}`);
+	const root18b = document.createElement("div");
+	document.body.appendChild(root18b);
+	const root18bInstance = createRoot(root18b);
+	await act(async () => {
+		root18bInstance.render(React.createElement(PluginManagerTab, { ...api, t, selfUpdateStatus: async () => pendingSelf }));
+	});
+	await settle(20);
+	if (root18b.querySelector("[data-self-update-receipt]") !== null) throw new Error("没有 receipt 字段时不应渲染回执行（旧宿主兼容）");
+	console.log("RESULT: PASS - self-update banner（shadowing 阶段 + 回执展示 + 旧宿主无回执不渲染）");
 } catch (error) {
 	selfUpdateError = error;
 	console.error("SELF-UPDATE BANNER ERROR:", error && error.stack ? error.stack : error);
@@ -1254,6 +1323,31 @@ try {
 	const hintC2 = hostC2.querySelector("[data-self-update-no-pending-hint]");
 	if (hintC2 === null) throw new Error("没有待更新时应给一句预期说明（否则用户会把 registry 404 当成坏了）");
 	if (!hintC2.textContent.includes("selfUpdateNoPendingHint")) throw new Error("预期说明文案缺失");
+
+	// C3. 1.2.0（B2）：`--now` 被活跃 turn 拒绝（CLI 人话含 turn-unknown）→ 不显示「已安装」，给专门提示 + 重试
+	const hostC3 = document.createElement("div");
+	document.body.appendChild(hostC3);
+	const instC3 = createRoot(hostC3);
+	await act(async () => {
+		instC3.render(React.createElement(SelfUpdateDialog, makeProps({
+			selfUpdatePrepare: async () => ({ ok: true, message: "已暂存" }),
+			selfUpdateDecide: async () => ({ ok: false, message: "turn-unknown：无法确认当前是否有活跃 turn；确认没有任务时加 --force-restart" })
+		})));
+	});
+	await settle(80);
+	const installBtnC3 = hostC3.querySelector("[data-self-update-install]");
+	if (installBtnC3 === null) throw new Error("预演通过后应有安装按钮");
+	await act(async () => {
+		installBtnC3.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(80);
+	const dialogStateC3 = hostC3.querySelector("[data-self-update-dialog-state]");
+	if (dialogStateC3 === null || dialogStateC3.textContent.includes("selfUpdateDone")) throw new Error("被 turn 拒绝时不能显示「已安装」");
+	const turnHint = hostC3.querySelector("[data-self-update-turn-hint]");
+	if (turnHint === null) throw new Error("B2：被活跃 turn 拒绝时应显示 data-self-update-turn-hint（若本次未构建 lib/client.js，请先 node build.mjs）");
+	if (!turnHint.textContent.includes("selfUpdateTurnHint")) throw new Error(`turn 提示文案缺失：${turnHint.textContent}`);
+	if (hostC3.querySelector("[data-self-update-retry]") === null) throw new Error("被 turn 拒绝后应给「重试」");
+	console.log("RESULT: PASS - self-update turn-rejected（拒绝时不显示已安装 + turn 提示 + 重试）");
 
 	// D. banner 的「预演并更新」能把弹窗打开（不直接升级）
 	const hostD = document.createElement("div");

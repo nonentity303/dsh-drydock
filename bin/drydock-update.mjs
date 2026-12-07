@@ -38,6 +38,7 @@ import {
 	distTagForForm,
 	isStaleState,
 	localCandidate,
+	nowPreflight,
 	promptText,
 	readSelfUpdateStatus,
 	readState,
@@ -49,6 +50,7 @@ import {
 	writeState
 } from "../lib/self-update.mjs";
 import { runWorker, engineDeps } from "../lib/self-update.mjs";
+import { detectActiveTurns, formatTurnState } from "../lib/active-turn.mjs";
 import { engineHealth, readPidInfo, startEngine, stopEngine, waitForEngine } from "../lib/enginectl.mjs";
 import { readHostProfile, resolveHostForm } from "../lib/host-profile.mjs";
 import { runShadowBoot, summarizeShadowBoot, SHADOW_PHASE_LABELS } from "../lib/shadow-boot.mjs";
@@ -62,9 +64,11 @@ const HELP = `用法: dsh-drydock-update [选项]
   --fetch                 下载 + 校验 + 落暂存，打印「现在 / 稍后」提示
   --accept-local <tgz>    用本地 tgz（必须显式确认来源；记录 sha512，标注未经权威源比对）
   --prompt                输出待处理更新的提示文本（没有则退出码 0、空白）
-  --now                   现在升级（起 detached worker：停引擎 → 装 → 健康检查 → 重启；失败回滚）
+  --now                   现在升级（起 detached worker：活跃 turn 探测 → 隔离预演 → 停引擎 → 装 → 健康检查 → 重启；失败回滚）
+  --skip-shadow           跳过隔离预演（显式选择：直接停引擎安装，快但没先证明新版本能启动）
+  --force-restart         有活跃 turn / turn 状态未知时仍继续（会打断正在进行的回答；回执记录 bypass）
   --later                 稍后（保留 pending，下次启动再提示）
-  --status [--json]       查看状态（只读）
+  --status [--json]       查看状态（只读；含最近一次升级回执）
   --rollback              按状态里记录的 currentVersion 手动回滚
   --worker                内部 worker 本体（由 --now 拉起）
 
@@ -87,7 +91,8 @@ const HELP = `用法: dsh-drydock-update [选项]
   --help, -h              本帮助
 
 状态文件：<DSH_HOME>/.drydock/self-update.json（原子写；坏数据自愈为"无待处理更新"）
-暂存目录：<DSH_HOME>/.drydock/self-update/`;
+暂存目录：<DSH_HOME>/.drydock/self-update/
+回执目录：<DSH_HOME>/.drydock/self-update/receipts/（每次升级一份，保留最近 20 份）`;
 
 function parseArgs(argv) {
 	const opt = (name, fallback = null) => {
@@ -104,6 +109,8 @@ function parseArgs(argv) {
 		acceptLocal: opt("--accept-local", null),
 		prompt: has("--prompt"),
 		now: has("--now"),
+		skipShadow: has("--skip-shadow"),
+		forceRestart: has("--force-restart"),
 		later: has("--later"),
 		status: has("--status"),
 		rollback: has("--rollback"),
@@ -123,7 +130,7 @@ function parseArgs(argv) {
 		unknown: argv.filter((a, i) => a.startsWith("-") && !HELP_FLAGS.has(a) && !(i > 0 && HELP_FLAGS_WITH_VALUE.has(argv[i - 1])))
 	};
 }
-const HELP_FLAGS = new Set(["--help", "-h", "--check", "--fetch", "--prompt", "--now", "--later", "--status", "--rollback", "--worker", "--test", "--spec", "--timeout", "--keep", "--json", "--no-restart", "--force", "--accept-local", "--home", "--profile", "--form", "--dsh", "--registry"]);
+const HELP_FLAGS = new Set(["--help", "-h", "--check", "--fetch", "--prompt", "--now", "--skip-shadow", "--force-restart", "--later", "--status", "--rollback", "--worker", "--test", "--spec", "--timeout", "--keep", "--json", "--no-restart", "--force", "--accept-local", "--home", "--profile", "--form", "--dsh", "--registry"]);
 const HELP_FLAGS_WITH_VALUE = new Set(["--accept-local", "--home", "--profile", "--form", "--dsh", "--registry", "--spec", "--timeout"]);
 
 /** 目标 profile 目录：名字 → `<DSH_HOME>/profiles/<名字>`；给绝对路径则原样用。 */
@@ -251,11 +258,12 @@ async function main(argv = process.argv.slice(2)) {
 	// ── --status（只读）──────────────────────────────────────
 	if (args.status) {
 		// 1.1.4（A1）：状态读取逻辑收到 lib/self-update.mjs —— CLI 与 host 的进程内读取共用同一份实现。
+		// 1.2.0（B2）：`readSelfUpdateStatus()` 额外带回最近一份升级回执（receipt），`--status --json` 直接可见。
 		const status = readSelfUpdateStatus({ dshHome, currentVersion, form });
 		out(
 			args.json,
 			{ ...status, profileDir, formSource },
-			statusText(status.state)
+			statusText(status.state, { receipt: status.receipt })
 		);
 		return 0;
 	}
@@ -305,7 +313,18 @@ async function main(argv = process.argv.slice(2)) {
 			console.error(d.message);
 			return 1;
 		}
-		const running = { ...d.state, phase: "running", startedAt: new Date().toISOString(), dshHome, profileDir, form, dshCmd: args.dsh, noRestart: args.noRestart === true };
+		// B2 phase 0：活跃 turn 探测放在**写状态之前** —— 拒绝时状态文件一个字节都不动（B2-03/B2-04）。
+		// 探测结果只用于「现在能不能停引擎」：active/unknown 默认拒绝，--force-restart 才继续并记 bypass。
+		const turn = await detectActiveTurns({ dshHome });
+		const pre = nowPreflight({ turn, forceRestart: args.forceRestart === true });
+		if (!pre.ok) {
+			const advice = formatTurnState(turn, { forceRestart: args.forceRestart === true });
+			if (args.json) console.log(JSON.stringify({ ok: false, code: pre.code, message: advice.message, activeTurn: turn }, null, 2));
+			else console.error(advice.message);
+			return 1;
+		}
+		const bypassNote = pre.bypass === null ? "" : `；已按 --force-restart 继续（bypass=${pre.bypass}，本次会打断正在进行的回答）`;
+		const running = { ...d.state, phase: "running", startedAt: new Date().toISOString(), dshHome, profileDir, form, dshCmd: args.dsh, noRestart: args.noRestart === true, skipShadow: args.skipShadow === true, forceRestart: args.forceRestart === true, bypass: pre.bypass };
 		writeState(running, { dshHome });
 		const spawned = spawnDetachedWorker({ selfPath: SELF, dshHome, logFile: join(dshHome, ".drydock", "self-update-worker.log") });
 		if (!spawned.ok) {
@@ -314,12 +333,14 @@ async function main(argv = process.argv.slice(2)) {
 			return 1;
 		}
 		writeState({ ...running, workerPid: spawned.pid }, { dshHome });
+		const workerLog = join(dshHome, ".drydock", "self-update-worker.log");
+		const what = args.skipShadow === true
+			? "已显式跳过隔离预演（--skip-shadow）"
+			: "先在隔离环境预演新版本（正式引擎此时不停，预演失败/超时就不会停引擎）";
 		console.log(
-			args.noRestart
-				? `已开始升级到 ${state.targetVersion}：只装不重启（你稍后自己重启引擎生效）；日志：${join(dshHome, ".drydock", "self-update-worker.log")}`
-				: `已开始升级到 ${state.targetVersion}：引擎会短暂重启（日志：${join(dshHome, ".drydock", "self-update-worker.log")}）`
+			`已开始升级到 ${state.targetVersion}：${what}${bypassNote}；${args.noRestart ? "只装不重启（你稍后自己重启引擎生效）" : "通过后停引擎安装并重启（3080 会短暂不可用）"}；日志：${workerLog}`
 		);
-		console.log("进度：dsh-drydock-update --status");
+		console.log("进度：dsh-drydock-update --status（结束后可见回执：版本 / 停机时长 / 回滚点）");
 		return 0;
 	}
 
@@ -334,7 +355,8 @@ async function main(argv = process.argv.slice(2)) {
 			dshHome,
 			profileDir: rollbackProfileDir,
 			dshCmd: args.dsh,
-			deps: engineDeps({ startEngine, stopEngine, waitForEngine, engineHealth, port: resolveEnginePort(rollbackProfileDir) }),
+			// 回滚是**救援**路径：不预演、不等 turn、不写升级回执（否则会覆盖「上次升级」的证据）
+			deps: { ...engineDeps({ startEngine, stopEngine, waitForEngine, engineHealth, port: resolveEnginePort(rollbackProfileDir) }), skipShadow: true, forceRestart: true, receiptMode: "none" },
 			log: (line) => console.log(line)
 		});
 		console.log(r.ok ? `已回滚到 ${version}` : `回滚失败：${r.message}`);
@@ -358,10 +380,16 @@ async function main(argv = process.argv.slice(2)) {
 			dshHome,
 			profileDir: workerProfileDir,
 			dshCmd: state.dshCmd ?? args.dsh,
-			deps: engineDeps({ startEngine, stopEngine, waitForEngine, engineHealth, noRestart: args.noRestart || state.noRestart === true, port: resolveEnginePort(workerProfileDir) }),
+			deps: {
+				...engineDeps({ startEngine, stopEngine, waitForEngine, engineHealth, noRestart: args.noRestart || state.noRestart === true, port: resolveEnginePort(workerProfileDir) }),
+				// B2：--now 把决策写进状态，detached worker 只能从这里读（进程边界）
+				skipShadow: args.skipShadow || state.skipShadow === true,
+				forceRestart: args.forceRestart || state.forceRestart === true
+			},
 			log: (line) => console.log(line)
 		});
 		console.log(r.ok ? `✓ ${r.message}` : `✘ ${r.message}`);
+		if (r.receipt) console.log(`回执：${r.receipt.from} → ${r.receipt.to}，停机 ${(Number(r.receipt.downtimeMs ?? 0) / 1000).toFixed(1)}s，回滚点 ${r.receipt.rollback?.applied ? r.receipt.rollback.to : r.receipt.from}（${r.receipt.id}）`);
 		return r.ok ? 0 : 1;
 	}
 
@@ -442,9 +470,23 @@ async function main(argv = process.argv.slice(2)) {
 	return 0;
 }
 
-main()
-	.then((code) => process.exit(code))
-	.catch((error) => {
-		console.error(`自更新失败：${error instanceof Error ? error.stack ?? error.message : String(error)}`);
-		process.exit(1);
-	});
+// 仅在被直接执行时跑 main()：`test/test-self-update.mjs` 会 import 本文件的 `parseArgs` 做参数断言，
+// 被 import 时**不能**执行任何命令、不能 exit。
+export { parseArgs };
+
+const invokedDirectly = (() => {
+	try {
+		return resolve(process.argv[1] ?? "") === resolve(fileURLToPath(import.meta.url));
+	} catch {
+		return true;
+	}
+})();
+
+if (invokedDirectly) {
+	main()
+		.then((code) => process.exit(code))
+		.catch((error) => {
+			console.error(`自更新失败：${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+			process.exit(1);
+		});
+}

@@ -35,7 +35,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE_TOKEN = "sk-abcdef123456";
 const FAKE_EMAIL = "someone@example.com";
 
-const { collectDiagnostics, renderReport, detectHomeCandidates, parseCrashFilename, SCHEMA } = await import("../lib/diagnostics.mjs");
+const { attributeCrashes, checkPresetDangling, collectDiagnostics, renderReport, detectHomeCandidates, parseCrashFilename, SCHEMA } = await import("../lib/diagnostics.mjs");
 const { HELP_TEXT } = await import("../bin/drydock-doctor.mjs");
 const PACKAGE = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
@@ -964,6 +964,233 @@ await check("C-37 `C:\\apps\\node22\\resources` 类误导候选不再出现在�
 	ok(!probed.some((d) => /node22|nodejs/i.test(d)), `不该探查 node 安装目录：${JSON.stringify(probed)}`);
 	eq(diag.desktopHost.found, false, "没有桌面版时应如实报 found=false");
 	return "报告里无 node 安装目录候选";
+});
+
+// ------------------------------------------------------------------ A3 崩溃归因 + preset 悬空（1.2.0）
+// 数据源：仓库内 test/fixtures/crash/ 的脱敏样例（签名表 evidence 指向它们）。
+// 全部离线：不 spawn dsh、不联网；zstd / 会话目录 / dump-config 全部注入。
+
+const REPO_CRASH_DIR = join(ROOT, "test", "fixtures", "crash");
+const REPO_CRASH_FILES = readdirSync(REPO_CRASH_DIR)
+	.filter((name) => /\.log$/i.test(name))
+	.sort();
+
+await check("D-01 A3-08 --json 顶层 crashAttribution：字段集合固定 + 计数自洽", () => {
+	const result = runCli(["--json", "--home", fixtureHome, "--profile", "web"], { env: fixtureEnv });
+	eq(result.code, 0, `--json 应退出 0（实际 ${result.code}：${result.stderr.trim()}）`);
+	const parsed = JSON.parse(result.stdout);
+	ok(parsed.crashAttribution, "--json 顶层必须有 crashAttribution");
+	eq(
+		Object.keys(parsed.crashAttribution).sort().join(","),
+		["available", "byPhase", "entries", "matched", "reason", "scanned", "unknown", "unknownLines"].join(","),
+		"crashAttribution 字段集合必须固定（A3-08）"
+	);
+	eq(Object.keys(parsed.crashAttribution.byPhase).sort().join(","), "boot-handshake,plugin-load,runtime,unknown", "byPhase 必须四键齐全");
+	eq(parsed.crashAttribution.scanned, parsed.crashAttribution.matched + parsed.crashAttribution.unknown, "unknown 必须等于 scanned - matched");
+	eq(parsed.crashAttribution.available, true, "fixture 有崩溃报告时应 available");
+	eq(parsed.crashAttribution.scanned, 18, `最新 3 份崩溃报告 × 6 行 = 18 行（实际 ${parsed.crashAttribution.scanned}）`);
+	eq(parsed.crashAttribution.matched, 3, "每份报告的 EADDRINUSE 各命中 1 行");
+	eq(parsed.crashAttribution.entries[0]?.id, "boot-port-in-use", `应归到端口占用签名：${JSON.stringify(parsed.crashAttribution.entries[0])}`);
+	return `18 行 / 命中 ${parsed.crashAttribution.matched} / unknown ${parsed.crashAttribution.unknown}`;
+});
+
+await check("D-02 崩溃段有人读归因项；unknown 样本进报告且已脱敏", () => {
+	const section = sectionOf(diag, "crash");
+	const attributionItem = section.items.find((item) => item.k.includes("崩溃归因"));
+	ok(attributionItem, "崩溃段缺归因项");
+	ok(/命中 \d+ 行/.test(attributionItem.v), `归因项文案不对：${attributionItem.v}`);
+	const unknownItem = section.items.find((item) => item.k === "崩溃归因 / unknown 样本");
+	ok(unknownItem, "unknown 桶必须有样本项");
+	ok(unknownItem.v.includes("backend ready: false"), `unknown 样本应保留原文：${unknownItem.v}`);
+	const human = renderReport(diag);
+	ok(human.includes("崩溃归因（A3 正式签名表"), "人读报告应含归因段");
+	ok(!human.includes(FAKE_TOKEN) && !human.includes(FAKE_EMAIL), "归因段不得泄露 fixture 里的假凭据");
+	return "归因项 + unknown 样本 + 脱敏";
+});
+
+await check("D-03 A3-06 unknown 桶保留前 3 条脱敏原文（绝不静默丢弃）", () => {
+	const attribution = attributeCrashes({
+		reports: [
+			{
+				file: "crash-unknown.log",
+				text: [
+					`[crash] token=${FAKE_TOKEN}`,
+					`无法归因的行 A（家目录 C:\\Users\\demo-user\\x）`,
+					`无法归因的行 B（邮箱 ${FAKE_EMAIL}）`,
+					"无法归因的行 C",
+					"无法归因的行 D"
+				].join("\n")
+			}
+		],
+		homeDir: join(tmpRoot, "fake-home")
+	});
+	eq(attribution.scanned, 5, "scanned 应为 5");
+	eq(attribution.matched, 0, "这批文本不应命中签名");
+	eq(attribution.unknown, 5, "unknown 必须等于未匹配行数");
+	eq(attribution.unknownLines.length, 3, "最多保留前 3 条（A3-06）");
+	const joined = attribution.unknownLines.join("\n");
+	ok(!joined.includes(FAKE_TOKEN), "unknown 样本里出现明文 token");
+	ok(!joined.includes(FAKE_EMAIL), "unknown 样本里出现明文邮箱");
+	ok(!joined.includes("demo-user"), "unknown 样本里出现用户名");
+	ok(joined.includes("<用户>") || joined.includes("<邮箱已脱敏>"), "应能看到脱敏标记");
+	return "5 行 unknown / 保留 3 条 / 已脱敏";
+});
+
+await check("D-04 A3-07 doctor 跑完仓库 crash fixture 目录一字节不变（只读）", () => {
+	const beforeCrash = snapshot(REPO_CRASH_DIR);
+	const result = runCli(["--json", "--home", fixtureHome, "--profile", "web"], {
+		env: { ...fixtureEnv, DSH_DESKTOP_USER_DATA_DIR: REPO_CRASH_DIR }
+	});
+	eq(result.code, 0, `隔离 fixture 目录跑 doctor 应退出 0（实际 ${result.code}：${result.stderr.trim()}）`);
+	const parsed = JSON.parse(result.stdout);
+	eq(parsed.crashAttribution.available, true, "指向 crash fixture 目录时应能归因（方案 §3.3.7）");
+	eq(parsed.stats.crashReportsFound, REPO_CRASH_FILES.length, "应找到全部 crash 样例");
+	const afterCrash = snapshot(REPO_CRASH_DIR);
+	eq(afterCrash.length, beforeCrash.length, "fixture 条目数变了");
+	for (let index = 0; index < beforeCrash.length; index += 1) {
+		eq(afterCrash[index].rel, beforeCrash[index].rel, "fixture 路径变了");
+		if (beforeCrash[index].type !== "file") continue;
+		eq(afterCrash[index].size, beforeCrash[index].size, `${beforeCrash[index].rel} 大小变了`);
+		eq(afterCrash[index].mtimeMs, beforeCrash[index].mtimeMs, `${beforeCrash[index].rel} mtime 变了（只读被破坏）`);
+		eq(afterCrash[index].sha256, beforeCrash[index].sha256, `${beforeCrash[index].rel} 内容哈希变了（只读被破坏）`);
+	}
+	return `${REPO_CRASH_FILES.length} 个样例 mtime+哈希不变`;
+});
+
+await check("D-05 A3-05 归因与人工标注逐项一致（8 个样例：35 行 / 6 命中 / 29 unknown）", () => {
+	const reports = REPO_CRASH_FILES.map((name) => ({ file: name, text: readFileSync(join(REPO_CRASH_DIR, name), "utf8") }));
+	const attribution = attributeCrashes({ reports, homeDir: join(tmpRoot, "fake-home") });
+	eq(attribution.scanned, 35, `非空行总数应为 35（实际 ${attribution.scanned}）`);
+	eq(attribution.matched, 6, `命中行数应为 6（实际 ${attribution.matched}）`);
+	eq(attribution.unknown, 29, `未匹配行数应为 29（实际 ${attribution.unknown}）`);
+	eq(attribution.byPhase["plugin-load"], 2, "plugin-load 应命中 2 行");
+	eq(attribution.byPhase["boot-handshake"], 2, "boot-handshake 应命中 2 行");
+	eq(attribution.byPhase.runtime, 2, "runtime 应命中 2 行");
+	eq(attribution.byPhase.unknown, 29, "unknown 应等于未匹配行数");
+	const byId = Object.fromEntries(attribution.entries.map((entry) => [entry.id, entry.count]));
+	eq(
+		JSON.stringify(Object.keys(byId).sort()),
+		JSON.stringify([
+			"boot-handshake-timeout",
+			"boot-port-in-use",
+			"plugin-load-enoent",
+			"plugin-load-missing-module",
+			"runtime-heap-oom",
+			"runtime-uncaught"
+		]),
+		"命中的签名集合与人工标注不一致"
+	);
+	for (const [id, count] of Object.entries(byId)) eq(count, 1, `${id} 在样例里应恰好出现 1 次`);
+	return "6 个签名各 1 次 / 阶段计数全对";
+});
+
+await check("D-06 A3-09 配置层 preset 悬空：default 指向不存在 id → preset-dangling", async () => {
+	const focused = await collect({
+		presetConfig: { defined: ["web", "desktop"], default: "gone-preset", selectedDefault: "web" }
+	});
+	eq(focused.presetDangling.code, "preset-dangling", `总体 code 应为 preset-dangling：${JSON.stringify(focused.presetDangling.config)}`);
+	eq(focused.presetDangling.config.code, "preset-dangling", "配置层 code 应为 preset-dangling");
+	eq(focused.presetDangling.config.default, "gone-preset", "default 应原样报出");
+	ok(focused.presetDangling.config.dangling.includes("gone-preset"), `dangling 应含 gone-preset：${focused.presetDangling.config.dangling.join(",")}`);
+	eq(sectionOf(focused, "profiles").status, "warning", "悬空应让 profile 段变 warning");
+	ok(focused.warnings.some((message) => message.includes("preset 悬空")), "warnings 应说明 preset 悬空");
+	return "preset-dangling + warning";
+});
+
+await check("D-07 配置层正常 → preset-ok；会话层读不到 → unavailable（不猜）", async () => {
+	const focused = await collect({ presetConfig: { defined: ["web", "desktop"], default: "web", selectedDefault: "desktop" } });
+	eq(focused.presetDangling.code, "preset-ok", "配置层正常时总体应为 preset-ok");
+	eq(focused.presetDangling.config.code, "preset-ok", "配置层应为 preset-ok");
+	eq(focused.presetDangling.session, "unavailable", "fixture 没有 sessions 目录 → 会话层 unavailable");
+	ok(/[\u4e00-\u9fff]/.test(focused.presetDangling.sessionReason), "unavailable 必须有中文原因");
+	return "preset-ok / session unavailable";
+});
+
+await check("D-08 A3-10 会话层 zstd 不可用 → session=unavailable + 原因", async () => {
+	const sessionsDir = join(tmpRoot, "zstd-sessions");
+	const sessionDir = join(sessionsDir, "--workspace--", "session-1");
+	mkdirSync(sessionDir, { recursive: true });
+	writeFileSync(join(sessionDir, "frame.zstd"), Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x01, 0x02, 0x03]));
+	const focused = await collect({
+		presetConfig: { defined: ["web", "desktop"], default: "web" },
+		sessionsDir,
+		zstd: null
+	});
+	eq(focused.presetDangling.session, "unavailable", `缺 zstd 时应 unavailable（实际 ${focused.presetDangling.session}）`);
+	ok(/zstd/.test(focused.presetDangling.sessionReason), `原因应说明 zstd：${focused.presetDangling.sessionReason}`);
+	return "unavailable + zstd 原因";
+});
+
+await check("D-09 会话层可读则计数：plain JSONL 里引用不存在的 preset → dangling=1", async () => {
+	const sessionsDir = join(tmpRoot, "plain-sessions");
+	const sessionDir = join(sessionsDir, "--workspace--", "session-plain");
+	mkdirSync(sessionDir, { recursive: true });
+	writeFileSync(
+		join(sessionDir, "events.jsonl"),
+		`${JSON.stringify({ type: "agent-preset/selected", data: { preset: "ghost-preset" } })}\n${JSON.stringify({ type: "message", text: "hi" })}\n`,
+		"utf8"
+	);
+	const focused = await collect({ presetConfig: { defined: ["web", "desktop"], default: "web" }, sessionsDir });
+	eq(focused.presetDangling.session, "preset-dangling", `会话层应报悬空（实际 ${focused.presetDangling.session}：${focused.presetDangling.sessionReason ?? ""}）`);
+	eq(focused.presetDangling.sessionScanned, 1, "应扫到 1 个会话");
+	eq(focused.presetDangling.sessionDanglingCount, 1, "应有 1 个会话引用悬空 preset");
+	eq(focused.presetDangling.sessions[0]?.preset, "ghost-preset", "应报出悬空的 preset 名");
+	eq(focused.presetDangling.code, "preset-dangling", "总体 code 应为 preset-dangling");
+	return "1 个会话 / 悬空 1";
+});
+
+await check("D-10 会话层格式不符（marker 不是 JSON 行）→ unavailable，不猜", async () => {
+	const sessionsDir = join(tmpRoot, "bad-sessions");
+	const sessionDir = join(sessionsDir, "--workspace--", "session-bad");
+	mkdirSync(sessionDir, { recursive: true });
+	writeFileSync(join(sessionDir, "events.jsonl"), '{"type":"agent-preset/selected", "data":\n', "utf8");
+	const focused = await collect({ presetConfig: { defined: ["web"], default: "web" }, sessionsDir });
+	eq(focused.presetDangling.session, "unavailable", "格式不符应 unavailable");
+	ok(/格式/.test(focused.presetDangling.sessionReason), `原因应说明格式不符：${focused.presetDangling.sessionReason}`);
+	eq(focused.presetDangling.config.code, "preset-ok", "配置层本身仍应可判");
+	return "unavailable + 格式原因";
+});
+
+await check("D-11 A3-11 归因/preset 段不出现绝对家目录/凭据；CLI 可用环境变量注入 dump-config", () => {
+	const dumpFile = join(tmpRoot, "preset-dump", "dump-config.txt");
+	put(dumpFile, ["presets:", "  - id: web", "  - id: desktop", "default: gone-preset", "selectedDefault: web", ""].join("\n"));
+	const result = runCli(["--json", "--home", fixtureHome, "--profile", "web"], {
+		env: { ...fixtureEnv, DSH_DRYDOCK_DUMP_CONFIG: dumpFile }
+	});
+	eq(result.code, 0, `注入 dump-config 后应退出 0（实际 ${result.code}：${result.stderr.trim()}）`);
+	const parsed = JSON.parse(result.stdout);
+	eq(parsed.presetDangling.config.code, "preset-dangling", "环境变量注入的 dump 应被判为悬空");
+	eq(parsed.presetDangling.config.default, "gone-preset", "default 应被解析出来");
+	// 只断言 A3 新增的两段（doctor 的 hostStrip 等段是既有文件、不属于 A3 范围）：
+	const a3 = JSON.stringify({ crashAttribution: parsed.crashAttribution, presetDangling: parsed.presetDangling });
+	ok(!a3.includes(homedir()), "A3 段里出现真实用户主目录");
+	ok(!a3.includes(FAKE_TOKEN), "A3 段里出现明文 token");
+	ok(!a3.includes(tmpRoot), "A3 段里出现临时绝对路径");
+	ok(!a3.includes(tmpRoot.replace(/\\/g, "\\\\")), "A3 段里出现转义后的临时绝对路径");
+	return "preset-dangling / 无家目录与凭据";
+});
+
+await check("D-12 preset + 归因检查全程只读：注入目录 mtime+哈希不变", async () => {
+	const root = join(tmpRoot, "readonly-check");
+	const dumpFile = join(root, "dump.txt");
+	put(dumpFile, ["presets:", "  - id: web", "default: web", ""].join("\n"));
+	const sessionsDir = join(root, "sessions");
+	const sessionDir = join(sessionsDir, "--workspace--", "session-ro");
+	mkdirSync(sessionDir, { recursive: true });
+	writeFileSync(join(sessionDir, "events.jsonl"), `${JSON.stringify({ type: "agent-preset/selected", data: { preset: "web" } })}\n`, "utf8");
+	const beforePreset = snapshot(root);
+	await collect({ presetConfigPath: dumpFile, sessionsDir });
+	await collect({ presetConfigPath: dumpFile, sessionsDir, zstd: null });
+	checkPresetDangling({ presetConfigPath: dumpFile, sessionsDir, homeDir: join(tmpRoot, "fake-home"), zstd: null });
+	const afterPreset = snapshot(root);
+	eq(afterPreset.length, beforePreset.length, "preset fixture 条目数变了");
+	for (let index = 0; index < beforePreset.length; index += 1) {
+		eq(afterPreset[index].rel, beforePreset[index].rel, "preset fixture 路径变了");
+		if (beforePreset[index].type !== "file") continue;
+		eq(afterPreset[index].mtimeMs, beforePreset[index].mtimeMs, `${beforePreset[index].rel} mtime 变了（只读被破坏）`);
+		eq(afterPreset[index].sha256, beforePreset[index].sha256, `${beforePreset[index].rel} 内容哈希变了（只读被破坏）`);
+	}
+	return `${beforePreset.filter((row) => row.type === "file").length} 个文件不变`;
 });
 
 // ------------------------------------------------------------------ 汇总
