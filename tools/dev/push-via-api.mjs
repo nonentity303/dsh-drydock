@@ -20,11 +20,14 @@ async function apiReq(method, path, body) {
 	return text ? JSON.parse(text) : null;
 }
 
-// 1) 本地 tree 全量
-const treeLines = execSync(`git ls-tree -r ${commitSha}`, { encoding: "utf8" }).split("\n").filter(Boolean);
-const entries = treeLines.map((line) => {
-	const [meta, type, sha, ...rest] = line.split(/\s+/);
-	return { path: rest.join(" "), mode: meta, type, sha };
+// 1) 本地 tree 全量（-z + core.quotepath=false：中文路径不能被 git 转义成 "\345..." 再当字面路径上传）
+const treeRaw = execSync(`git -c core.quotepath=false ls-tree -r -z ${commitSha}`, { encoding: "utf8", maxBuffer: 1e8 });
+const entries = treeRaw.split("\0").filter(Boolean).map((line) => {
+	const tab = line.indexOf("\t");
+	const metaPart = line.slice(0, tab);
+	const path = line.slice(tab + 1);
+	const [mode, type, sha] = metaPart.split(/\s+/);
+	return { path, mode, type, sha };
 });
 console.log(`local tree: ${entries.length} entries (commit ${commitSha})`);
 
