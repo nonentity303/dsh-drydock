@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runShadowBoot, summarizeShadowBoot } from "../lib/shadow-boot.mjs";
+import { parseDumpPortEntries, renderPortIsolationPatch, runShadowBoot, summarizeShadowBoot } from "../lib/shadow-boot.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -61,8 +61,9 @@ function fakeChild(pid) {
 /**
  * 假 spawn：按参数分流 —— taskkill / --dump-config / plugin add / --no-open（引擎）/ 其它。
  * 引擎成功场景会在 stdout 里吐带 token 的入口 URL（与真实引擎第一行同形）。
+ * `dumpText` 只喂给**装包之后**那次 dump（带 --from-default-profile 的初始化 dump 保持空输出）。
  */
-function createSpawn({ port = 33091, addCode = 0, initCode = 0, engine = "ready", taskkillCode = 0, addStderr = null } = {}) {
+function createSpawn({ port = 33091, addCode = 0, initCode = 0, dumpCode = 0, engine = "ready", taskkillCode = 0, addStderr = null, dumpText = null } = {}) {
 	const calls = [];
 	const state = { engineChild: null };
 	const closeSoon = (code) => {
@@ -73,7 +74,14 @@ function createSpawn({ port = 33091, addCode = 0, initCode = 0, engine = "ready"
 	const spawn = (command, args = []) => {
 		calls.push({ command: String(command), args: args.map(String) });
 		if (/taskkill/i.test(String(command))) return closeSoon(taskkillCode);
-		if (args.includes("--dump-config")) return closeSoon(initCode);
+		if (args.includes("--dump-config")) {
+			const fromDefault = args.includes("--from-default-profile");
+			const code = fromDefault ? initCode : dumpCode;
+			const child = fakeChild(2000 + calls.length);
+			if (!fromDefault && dumpText !== null) setTimeout(() => child.stdout.emit("data", String(dumpText)), 0);
+			setTimeout(() => child.emit("close", code, null), 0);
+			return child;
+		}
 		if (args.includes("plugin")) {
 			if (addStderr !== null) {
 				const child = fakeChild(3000 + calls.length);
@@ -88,6 +96,9 @@ function createSpawn({ port = 33091, addCode = 0, initCode = 0, engine = "ready"
 			state.engineChild = child;
 			if (engine === "ready") {
 				setTimeout(() => child.stdout.emit("data", "dsh web: http://127.0.0.1:" + port + "/?token=secret-token-abc\n"), 0);
+			} else if (engine === "eaddrinuse") {
+				setTimeout(() => child.stderr.emit("data", "dsh: fatal load failure: Error: browser-bridge: listen EADDRINUSE: address already in use 127.0.0.1:9777\n"), 0);
+				setTimeout(() => child.emit("exit", 1, null), 5);
 			}
 			return child;
 		}
@@ -97,16 +108,18 @@ function createSpawn({ port = 33091, addCode = 0, initCode = 0, engine = "ready"
 }
 
 /** 假 fsx：默认"什么都不存在"（预演前的隔离目录是干净的）；rmSync 只记账不落盘。 */
-function createFsx({ rmFails = false, version = null } = {}) {
+function createFsx({ rmFails = false, version = null, files = null } = {}) {
 	const calls = { rm: [], mkdir: [], write: [] };
 	const fsx = {
 		existsSync: () => false,
 		mkdirSync: (path) => { calls.mkdir.push(String(path)); },
 		readFileSync: (path) => {
+			const key = String(path);
+			if (files !== null && Object.prototype.hasOwnProperty.call(files, key)) return files[key];
 			if (version !== null) return JSON.stringify({ name: "dsh-drydock", version });
-			throw new Error("ENOENT: " + String(path));
+			throw new Error("ENOENT: " + key);
 		},
-		writeFileSync: (path) => { calls.write.push(String(path)); },
+		writeFileSync: (path, data) => { calls.write.push({ path: String(path), data: String(data) }); },
 		rmSync: (path) => {
 			calls.rm.push(String(path));
 			if (rmFails) throw new Error("EBUSY: 文件被占用");
@@ -121,9 +134,9 @@ const SHADOW_HOME = join(tmpdir(), "drydock-shadow-boot-test-home");
  * 组装一次预演的入参：假 spawn + 假 fsx + 假端口/pid/HTTP 探测。
  * `isPortFree` 默认"全部空闲"，`httpStatus` 默认 200。
  */
-function scenario({ port = 33091, addCode = 0, initCode = 0, engine = "ready", rmFails = false, version = null, isPortFree = null, httpStatus = 200, addStderr = null, extra = {} } = {}) {
-	const fake = createSpawn({ port, addCode, initCode, engine, addStderr });
-	const fakeFsx = createFsx({ rmFails, version });
+function scenario({ port = 33091, addCode = 0, initCode = 0, dumpCode = 0, engine = "ready", rmFails = false, version = null, files = null, dumpText = null, isPortFree = null, httpStatus = 200, addStderr = null, extra = {} } = {}) {
+	const fake = createSpawn({ port, addCode, initCode, dumpCode, engine, addStderr, dumpText });
+	const fakeFsx = createFsx({ rmFails, version, files });
 	const options = {
 		spec: "dsh-drydock@1.1.5",
 		dshHome: SHADOW_HOME,
@@ -417,6 +430,97 @@ await check("fullDeps 为空/非法 → 不当作全环境，回落单包 spec �
 	eq(result.spec, "dsh-drydock@1.1.5", "空 fullDeps 应回落单包 spec");
 	const addCalls = fake.calls.filter((call) => call.args.includes("plugin"));
 	assert(addCalls.some((call) => call.args.includes("dsh-drydock@1.1.5")), "应走单包路径");
+});
+
+// ---------------------------------------------------------------- ⑬ 1.2.1 宿主端口隔离
+// 事故（issue #21）：全环境预演装进 @angelky7/dsh-browser-control@1.8.5，它的 bundle patch 默认
+// insert browser-bridge（enabled: true / port: 9777），和 3080 已占的浏览器桥冲突 →
+// 预演引擎 `fatal load failure` exit 1。修法：装完 dump 一次补丁分层，把「固定端口 + 宿主已占用/
+// 保留端口」的条目在隔离 profile 里禁用（disabled: true），预演仍验证安装与组合。
+
+const DUMP_WITH_BROWSER_BRIDGE = [
+	"# == @angelky7/dsh-browser-control",
+	"- insert:",
+	"    - id: browser-bridge",
+	"      name: '@angelky7/dsh-browser-control'",
+	"      config:",
+	"        enabled: true",
+	"        port: 9777",
+	"        token: dsh-local"
+].join("\n");
+
+const PATCH_PATH = join(SHADOW_HOME, "profiles", "shadow-test", "cordis.patch.yml");
+
+await check("parseDumpPortEntries：从补丁分层里提取 insert 条目的固定端口（去重、忽略 0 端口）", async () => {
+	eq(parseDumpPortEntries(DUMP_WITH_BROWSER_BRIDGE), [{ id: "browser-bridge", port: 9777 }], "常规 insert 条目");
+	const mixed = "- id: a\n  config:\n    port: 9777\n- id: a\n  config:\n    port: 9777\n- id: b\n  config:\n    port: 0\n";
+	eq(parseDumpPortEntries(mixed), [{ id: "a", port: 9777 }], "去重 + 端口范围校验");
+});
+
+await check("renderPortIsolationPatch：渲染 disabled: true 覆盖段", async () => {
+	const text = renderPortIsolationPatch([{ id: "browser-bridge", port: 9777 }]);
+	assert(/- id: browser-bridge\n  disabled: true/.test(text), "渲染内容：" + text);
+});
+
+await check("宿主端口隔离：9777 被宿主占用 → 写 disabled 覆盖段，预演照常启动", async () => {
+	const { options, fake, fakeFsx } = scenario({
+		dumpText: DUMP_WITH_BROWSER_BRIDGE,
+		isPortFree: async (p) => Number(p) !== 9777,
+		files: { [PATCH_PATH]: "[]\n" }
+	});
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok：" + String(result.reason ?? ""));
+	const written = fakeFsx.calls.write.find((item) => item.path === PATCH_PATH);
+	assert(written, "应改写隔离 profile 的 cordis.patch.yml");
+	assert(/- id: browser-bridge\n  disabled: true/.test(written.data), "patch 应禁用 browser-bridge：" + written.data);
+	assert(!/\[\s*\]\s*$/.test(written.data), "原 [] 应被替换而不是追加：" + written.data);
+	const install = result.steps.find((step) => step.phase === "install");
+	assert(/宿主端口隔离/.test(install?.detail ?? ""), "install 步骤应记录隔离：" + install?.detail);
+	assert(/browser-bridge\(9777\)/.test(install?.detail ?? ""), "install 步骤应写明条目与端口：" + install?.detail);
+	assert(fake.calls.some((call) => call.args.includes("--no-open")), "应起过引擎");
+});
+
+await check("宿主端口隔离：9777 空闲 → 不降级（不写 patch、install 无隔离提示）", async () => {
+	const { options, fakeFsx } = scenario({
+		dumpText: DUMP_WITH_BROWSER_BRIDGE,
+		isPortFree: async () => true,
+		files: { [PATCH_PATH]: "[]\n" }
+	});
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok");
+	eq(fakeFsx.calls.write.filter((item) => item.path === PATCH_PATH).length, 0, "不应写 patch");
+	const install = result.steps.find((step) => step.phase === "install");
+	assert(!/宿主端口隔离/.test(install?.detail ?? ""), "install 步骤不应有隔离提示：" + install?.detail);
+});
+
+await check("宿主端口隔离：保留端口 3080 即使空闲也禁用（预演绝不抢正式环境端口）", async () => {
+	const dump = DUMP_WITH_BROWSER_BRIDGE.replace("port: 9777", "port: 3080");
+	const { options, fakeFsx } = scenario({
+		dumpText: dump,
+		isPortFree: async () => true,
+		files: { [PATCH_PATH]: "[]\n" }
+	});
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok");
+	const written = fakeFsx.calls.write.find((item) => item.path === PATCH_PATH);
+	assert(written && /- id: browser-bridge\n  disabled: true/.test(written.data), "保留端口应禁用：" + (written?.data ?? "未写"));
+});
+
+await check("宿主端口隔离：dump-config 失败 → 跳过隔离，预演仍通过且不写 patch", async () => {
+	const { options, fakeFsx } = scenario({ dumpCode: 1, files: {} });
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok：" + String(result.reason ?? ""));
+	const install = result.steps.find((step) => step.phase === "install");
+	assert(/宿主端口隔离跳过/.test(install?.detail ?? ""), "install 步骤应说明跳过：" + install?.detail);
+	eq(fakeFsx.calls.write.filter((item) => /cordis\.patch\.yml$/.test(item.path)).length, 0, "不应写 patch");
+});
+
+await check("启动失败命中 EADDRINUSE → phase=start 且原因标注宿主端口冲突", async () => {
+	const { options } = scenario({ engine: "eaddrinuse" });
+	const result = await runShadowBoot(options);
+	eq(result.ok, false, "ok");
+	eq(result.phase, "start", "phase");
+	assert(/宿主端口冲突/.test(result.reason ?? ""), "原因应含宿主端口冲突：" + result.reason);
 });
 
 // ---------------------------------------------------------------- 汇总
