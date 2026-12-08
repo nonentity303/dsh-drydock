@@ -12,9 +12,25 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.2.1] - 2026-12-08
+
+> 补丁版：只修 issue #21（预演在装了 browser-control 的机器上被 9777 端口卡死），不引入新功能。
+
+### Fixed · 修复
+
+- install 后跑一次 `dsh --profile <p> --dump-config`（boot-free，输出是补丁分层），扫描带固定 `port` 的条目；
+- 端口满足任一条件即判定冲突：**已被宿主监听**（复用模块 `isPortFree` 探针）/ **属保留端口**（3080·3081·33080）/ **等于预演自身端口**；
+- 只对隔离 profile 的 `cordis.patch.yml` 追加 `- id: <id> disabled: true`（DSH loader 按 id 覆盖字段，能压过 bundle patch 的 insert/config）；
+- **通用、不按插件名单**：凡端口写在配置里的插件都覆盖；端口空闲时不降级（该插件仍会被真实启动并验证）；
+- fail-open：dump/改写失败只记「宿主端口隔离跳过/未生效」，不阻断预演；
+- 端口写死在代码里的插件由 start 失败分类兜底：`EADDRINUSE` → 显式标注「宿主端口冲突」；
+- 顺带加固：引擎 `exit/error` 在启动后立即挂监听，150ms 观察窗口内的快速失败不再被误报成「预算内未就绪」。
+
+> 完整发布说明：[`docs/releases/1.2.1.md`](docs/releases/1.2.1.md)
+
 ## [1.2.0] - 2026-12-07
 
-> 状态：本地完工，尚未发布、尚未安装到 3080。 本说明是 1.2.0 的发布说明草稿 + 测试证据表； 是否发布（npm / GitHub tag / Release）与是否装 3080，由用户复核后决定（见工作区复核包）。 通道口径：`1.2.0` 无后缀 = `latest`（web）；本次不新增桌面/next 轨道。 定位：把「引擎起不来 / 配置改坏了 / 数据没了」从“人工猜”变成“有证据、可演习、可回滚、可恢复”。 2026-12-07 本机 `~/.dsh` 被破坏后暴露三处结构性问题：救援层…
+> 发布记录（2026-12-07 22:40 CST） - 通道：`latest`（web）；tag `v1.2.0`（master `e95055a`）→ release run `47843952235` success，带 attestation（`GET /-/npm/v1/attestations/dsh-drydock@1.2.0` = 200，2 条）。 - registry：`dsh-drydock@1.2.0`（dist-tags：`latest=1.2.0`、`desktop=1.1.7-d…
 
 ### Added · 新增
 
@@ -41,6 +57,15 @@
 - 只读探测：候选目录（`DSH_BACKUP_DIR` → 常见默认）→ marker 契约（`rescue.mjs` + `auto.json` 或 `*.tar.gz.sha256`）→ 新鲜度/周期；`/api/status`、doctor JSON、救援页都显示「最近 X 小时前 / 每 N 小时」。
 - `doctor --json` 新增 `backup` 段；`GET /rescue` 仅在命中时渲染「数据恢复（外部备份）」区块；`POST /rescue/api/backup-restore` 只**拉起**外部程序（Windows 优先 `点我恢复.bat`，否则 `node rescue.mjs`），目录只能来自服务端探测，请求体不能指定路径；未命中 409、演习模式 409。
 - 边界：不 import 对方代码、不解析归档、不读凭据、不纳入 drydock 事务回滚。
+- `lib/profile-snapshot.mjs`：在写 profile 之前留最小快照到 `<profile>/.plugin-manager/snapshots/<时间戳>/`，只覆盖 `package.json` / `cordis.patch.yml` / `pnpm-lock.yaml` / `plugin-manager.json` 四个配置面文件（存在才拷），**绝不**碰 `node_modules`、`.credentials.yaml`、`.env`、`sessions/`、`downloads/`。
+- 内容相同**不重复产快照**（同一配置反复启停不刷配额）；保留最近 20 份，只在新快照成功后清理最旧；写失败 fail-open（只记日志，绝不断主流程）。
+- 接线：宿主 `setEnabled` / `resetToggles` / `uninstallOne` 与 3081 兜底页 `setBundleEnabled` 写盘前各留一次；与 B1 备份包、A1 last-good 分工明确（B1 = 卸载救援包、A1 = 启动认证快照、E5 = 日常写前快照）。
+- **问题**：同一个 profile，3080 卸载两个插件都回滚（报错还不同），3081 两个都能卸载（其中一个只警告）。根因是两套算法口径不同：3080 卸后跑**全 profile** verify（含卸载前就存在的无关问题）→ 任一 issue 整单回滚； 3081 只验目标包后置条件，不满足只 warn。另外两个 3080 的 pnpm remove 未排除 pnpm 的 24h 冷静期，可能被 policy 直接打回。
+- **修法（`lib/uninstall-verify.mjs`，两边共用）**：
+- pnpm remove 统一带 `--config.minimumReleaseAge=0`（卸载不该被安装期策略挡住）；
+- 后置条件只认**目标包**（依赖 / bundles / patch）+ **本次新引入**的 bundle/patch 问题；卸载前已存在的问题列入 baseline，不再触发回滚；patch 残留 / pnpm ls 残留降级为 **warning**（与 3081 一致）；
+- 3080 的 patch 清理改为按包名正则（与 3081 同源），禁用/未加载插件的 patch 行也能清干净。
+- 测试：`test/test-uninstall-parity.mjs` **8/8**（冷静期参数 / 无关问题不回滚 / 新问题回滚 / 残留只警告 / 三形态 patch / 两边同源）。
 - `drydock-verify` 支持本地 tgz / `name@version` / `github:owner/repo#ref`；`--install` 在隔离 home + 空闲端口真装一次，产出 `evidence/<name>@<version>.json`（`install-probe` / `boot-smoke`，30 天 TTL，沿用 evidence-v1 不升 schema）。
 - 安装门禁（`hostGateRefusals` 之后）默认**关**：`DSH_DRYDOCK_PROBE=1` 才启用；probe 失败 → 拒绝（`install-probe-failed`，带证据路径）；超时/不可用 → 放行 + warn；`detectDuplicateCore` 检查 `@deepseek-ai/*` 核心包双实例（warn/pass）。
 - **安全边界（README / SECURITY / UI 三处一致）：probe 会以当前用户权限执行第三方插件代码，不是沙箱，不做恶意代码判定。**
