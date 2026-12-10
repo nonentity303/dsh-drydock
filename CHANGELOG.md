@@ -12,9 +12,30 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.2.2] - 2026-12-10
+
+> 补丁版：只修「半屏 / 小窗等特殊显示比例下，插件行的摘要被挤成一字一行、右侧按键被裁掉」，不引入新功能。
+
+### Changed · 变更
+
+- **插件摘要被压成竖条**：中文每行只剩 1–3 个字，单行 `li` 实测高 **897px**（dsh-backup）、**627px**（web-search-free）；
+- **按键被裁掉**：行内按键溢出到分组容器外，`市场详情 / ⚙ 配置 / ⚙ 插件配置` 整枚看不见（480px 视口下 `插件配置` 溢出 **211px**）。
+- 640px — 539 — 83（dsh-backup）/ 0（web-search-free） — 313 / 627 — 64px — `⚙ 插件配置`（裁 51px）
+- 480px — 405 — 0 — 897 — 77 / 224px — `市场详情`（裁 64px）、`⚙ 配置`（126px）、`⚙ 插件配置`（211px）
+
+### Fixed · 修复
+
+- 新增 `useNarrowPanel(node)` + `NARROW_PANEL_WIDTH = 830`：用 **ResizeObserver 量面板自身宽度**（不是视口宽度 —— 侧栏展开/收起、分屏、浏览器缩放会让两者不同），低于断点切窄布局；跨断点才 `setState`，拖动侧栏不狂重渲染。面板要等 `list()` 回来才挂载，所以用**回调 ref**（节点为 effect 依赖），否则以 `useRef` 为依赖的 effect 只跑首轮、节点还不存在就再也不会观察。
+- 两套**模块级**行布局常量 `WIDE_ROW_LAYOUT` / `NARROW_ROW_LAYOUT`（不每次渲染造对象）：
+- 宽（面板 ≥ 830px）：与 1.2.1 **逐字相同** —— `[状态] [摘要] [右侧两行按键列]`，桌面不回归；
+- 窄（< 830px）：`[状态][摘要]` 占满第一行（摘要 `flex-basis: 200px`），右侧按键列改 `flex-basis: 100%` 落到第二行起，徽章/开关行与操作键行各自 `flexWrap: wrap` 且右对齐 —— 摘要不再被压到 0，按键不再溢出。
+- 无 ResizeObserver（jsdom 单测 / 老浏览器）时**恒为宽布局**，与修复前完全一致。
+
+> 完整发布说明：[`docs/releases/1.2.2.md`](docs/releases/1.2.2.md)
+
 ## [1.2.1] - 2026-12-08
 
-> 补丁版：只修 issue #21（预演在装了 browser-control 的机器上被 9777 端口卡死），不引入新功能。
+> 发布记录（2026-12-08 14:1x CST） - 通道：`latest`（web）；tag `v1.2.1`（master `ccfa4bd`）→ release run `48000223340` success，带 attestation（`GET /-/npm/v1/attestations/dsh-drydock@1.2.1` = 200）。 - registry：`dsh-drydock@1.2.1`（dist-tags：`latest=1.2.1`、`desktop=1.1.7-deskt…
 
 ### Fixed · 修复
 
