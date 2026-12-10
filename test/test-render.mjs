@@ -2044,15 +2044,20 @@ try {
 	const wide = WIDE_ROW_LAYOUT;
 	const narrow = NARROW_ROW_LAYOUT;
 	if (wide.row.flexWrap !== "nowrap") throw new Error("宽布局下插件行不该换行");
-	if (wide.main.flex !== "1 1 auto") throw new Error(`宽布局摘要列应为 flex:1 1 auto（与 1.2.1 一致），实为 ${wide.main.flex}`);
-	if (wide.side.flex !== "none") throw new Error(`宽布局右侧按键列应为 flex:none（与 1.2.1 一致），实为 ${wide.side.flex}`);
+	if (wide.main.flex !== "1 1 auto") throw new Error(`宽布局摘要列应为 flex:1 1 auto，实为 ${wide.main.flex}`);
+	if (wide.main.minWidth !== 240) throw new Error(`宽布局摘要列必须有 240px 保底（否则面板 800~880 一段会被压成竖条），实为 ${wide.main.minWidth}`);
+	if (wide.side.flex !== "0 1 auto" || wide.side.minWidth !== 0) throw new Error("宽布局右侧按键列必须可收缩（面板不够宽时在列内折行，而不是撑破行）");
+	if (wide.side.maxWidth !== "100%") throw new Error("宽布局右侧按键列要限制 maxWidth 100%");
+	if (wide.actions.flexWrap !== "wrap" || wide.badges.flexWrap !== "wrap") throw new Error("宽布局按键行/徽章行也要允许折行（配合可收缩的按键列）");
+	if (wide.status.width !== 86) throw new Error(`宽布局状态列应为 86px，实为 ${wide.status.width}`);
 	if (narrow.row.flexWrap !== "wrap") throw new Error("窄布局下插件行必须允许换行");
 	if (narrow.main.flex !== "1 1 200px") throw new Error(`窄布局摘要列必须有 200px 基准宽（否则又被压成 0），实为 ${narrow.main.flex}`);
 	if (narrow.side.flex !== "0 1 100%" || narrow.side.maxWidth !== "100%") throw new Error("窄布局右侧按键列必须独占一整行（flex-basis 100%）");
+	if (narrow.status.width !== 64) throw new Error(`窄布局状态列应让到 64px，实为 ${narrow.status.width}`);
 	if (narrow.badges.justifyContent !== "flex-end") throw new Error("窄布局徽章/开关行应右对齐");
 	if (narrow.actions.justifyContent !== "flex-end") throw new Error("窄布局操作键行应右对齐（跟随开关列，避免孤零零的 🔒 飘在左侧）");
 	if (narrow.badges.flexWrap !== "wrap" || narrow.actions.flexWrap !== "wrap") throw new Error("窄布局按键行必须能换行，否则依旧溢出被裁");
-	console.log(`RESULT: PASS - narrow panel layout mapping (breakpoint ${NARROW_PANEL_WIDTH}px, wide 与 1.2.1 逐项相等)`);
+	console.log(`RESULT: PASS - narrow panel layout mapping (breakpoint ${NARROW_PANEL_WIDTH}px, wide 仍单行/摘要保底 240px/按键列可收缩折行, narrow 折三段)`);
 
 	// 真渲染：给 bundle 注入一个只会报 600px 的 ResizeObserver，断言它真的切到窄布局并落到 DOM 上
 	const rootN = document.createElement("div");

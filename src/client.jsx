@@ -268,19 +268,25 @@ function useNarrowPanel(node) {
  */
 const WIDE_ROW_LAYOUT = {
 	row: { display: "flex", alignItems: "center", gap: 10, minWidth: 0, flexWrap: "nowrap" },
-	main: { flex: "1 1 auto", minWidth: 0 },
+	// 2026-12-10 体检：摘要列给 240px 保底（原来 flex-basis auto + minWidth 0 时，
+	// 面板 800~880 一段会被右侧 466px 的按键列压到 181px，中文简介折成竖条）。
+	main: { flex: "1 1 auto", minWidth: 240 },
 	nameRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0, flexWrap: "nowrap" },
-	side: { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flex: "none" },
-	badges: { display: "flex", alignItems: "center", gap: 8, flexWrap: "nowrap" },
-	actions: { display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap" }
+	// 右侧列改为**可收缩 + 内层可换行**：面板不够宽时按键在列内折行，而不是把行撑出容器被裁掉。
+	side: { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flex: "0 1 auto", minWidth: 0, maxWidth: "100%" },
+	badges: { display: "flex", alignItems: "center", gap: 8, rowGap: 4, flexWrap: "wrap", justifyContent: "flex-end" },
+	actions: { display: "flex", alignItems: "center", gap: 6, rowGap: 4, flexWrap: "wrap", justifyContent: "flex-end" },
+	status: { display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 86, fontSize: 12 }
 };
 const NARROW_ROW_LAYOUT = {
-	row: { display: "flex", alignItems: "center", gap: 10, rowGap: 8, minWidth: 0, flexWrap: "wrap" },
+	row: { display: "flex", alignItems: "center", gap: 10, rowGap: 6, minWidth: 0, flexWrap: "wrap" },
 	main: { flex: "1 1 200px", minWidth: 0 },
 	nameRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0, flexWrap: "wrap" },
 	side: { display: "flex", flexDirection: "column", alignItems: "stretch", gap: 6, flex: "0 1 100%", minWidth: 0, maxWidth: "100%" },
 	badges: { display: "flex", alignItems: "center", gap: 8, rowGap: 4, flexWrap: "wrap", justifyContent: "flex-end" },
-	actions: { display: "flex", alignItems: "center", gap: 6, rowGap: 4, flexWrap: "wrap", justifyContent: "flex-end" }
+	actions: { display: "flex", alignItems: "center", gap: 6, rowGap: 4, flexWrap: "wrap", justifyContent: "flex-end" },
+	// 窄屏把状态列让到 64px（只剩圆点 + 两个字），宽度让给摘要。
+	status: { display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 64, fontSize: 12 }
 };
 
 function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
@@ -1063,13 +1069,17 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 						</button>
 						</>
 					)}
-					<button type="button" onClick={resetAll} disabled={busy !== null}
-						style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>
-						{t("resetToggles")}
-					</button>
-					<button type="button" aria-label={t("refresh")} title={t("refresh")} onClick={refreshAll} disabled={busy !== null} style={{ ...buttonStyle, width: 32, height: 32, display: "grid", placeItems: "center" }}>
-						{busy === "refresh" ? "…" : "↻"}
-					</button>
+					{/* 2026-12-10 体检：重置开关与刷新是一组，包一个不换行的容器，
+					    否则窄屏换行时「↻」会被甩到下一行独自占一行。 */}
+					<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: "none" }}>
+						<button type="button" onClick={resetAll} disabled={busy !== null}
+							style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>
+							{t("resetToggles")}
+						</button>
+						<button type="button" aria-label={t("refresh")} title={t("refresh")} onClick={refreshAll} disabled={busy !== null} style={{ ...buttonStyle, width: 32, height: 32, display: "grid", placeItems: "center" }}>
+							{busy === "refresh" ? "…" : "↻"}
+						</button>
+					</div>
 				</div>
 			</header>
 
@@ -1247,8 +1257,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 									transition: "opacity 120ms ease",
 									opacity: isOpen ? 1 : 0.55
 								}} />
-								<span style={{ fontSize: 13.5, fontWeight: 700 }}>{t(meta.key)}</span>
-								<span style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
+								<span style={{ fontSize: 13.5, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t(meta.key)}</span>
+								<span style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)", flex: "none" }}>
 									{enabledCount}/{section.entries.length}
 								</span>
 								{sectionUpdatable > 0 ? (
@@ -1308,7 +1318,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 														style={{ flex: "none", width: 14, height: 14, accentColor: "var(--dsw-alias-state-business-primary, #4f8cff)", cursor: "pointer" }}
 													/>
 												) : null}
-												<span title={entry.error ?? undefined} style={{ display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 86, fontSize: 12, color: statusMeta.color }}>
+												<span title={entry.error ?? undefined} style={{ ...layout.status, color: statusMeta.color }}>
 													<i style={{ width: 9, height: 9, borderRadius: "50%", background: statusMeta.color, display: "inline-block", flex: "none" }} />
 													{t(statusMeta.key)}
 												</span>
@@ -2725,7 +2735,8 @@ const linkButtonStyle = {
 	font: "inherit",
 	fontSize: 12,
 	cursor: "pointer",
-	padding: "2px 4px"
+	// 2026-12-10 体检：原 padding 2px 4px 让「全部展开/全部收起」实际只有 20px 高，低于 24px 点击区。
+	padding: "5px 8px"
 };
 
 const inputStyle = {

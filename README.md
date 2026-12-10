@@ -11,7 +11,7 @@
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
 >
-> **本页对应版本：1.2.1**（2026-12-08 发 npm `latest`；`desktop` 仍是 1.1.7-desktop.1）。以徽章为准：三个徽章是实时的 `latest` / `desktop` / `next` —— npm 页面或第三方目录（ADP 等）里的文档快照可能滞后。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
+> **本页对应版本：1.2.3（待复核，尚未发布）**（线上 `latest` 仍是 1.2.1；`desktop` 仍是 1.1.7-desktop.1）。以徽章为准：三个徽章是实时的 `latest` / `desktop` / `next` —— npm 页面或第三方目录（ADP 等）里的文档快照可能滞后。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
 
 ## 安装（30 秒）
 

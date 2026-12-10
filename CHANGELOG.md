@@ -12,6 +12,29 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.2.3] - 2026-12-10
+
+> 状态：待复核，未发布。本文写的每一项都已在本地 `/ 隔离引擎 33080` 验过，npm 上没有 1.2.3； 复核通过后再走 CI/OIDC 发布。 上一版 1.2.2 曾在我未获授权时被推上 npm，已按用户指示 `npm unpublish` 撤回（`latest` 回到 1.2.1、 `dsh-drydock-1.2.2.tgz` 404、远端 tag `v1.2.2` 已删）。本次 1.2.3 的代码含 1.2.2 的全部改动。
+
+### Changed · 变更
+
+- **插件摘要被压成竖条**：中文每行只剩 1–3 个字，单行 `li` 实测高 **897px**（dsh-backup）、**627px**（web-search-free）；
+- **按键被裁掉**：行内按键溢出到分组容器外，`市场详情 / ⚙ 配置 / ⚙ 插件配置` 整枚看不见（480px 视口下 `⚙ 插件配置` 溢出 **211px**）。
+
+### Fixed · 修复
+
+- `useNarrowPanel(node)` + `NARROW_PANEL_WIDTH = 830`：用 **ResizeObserver 量面板自身宽度**（不是视口宽度 —— 侧栏、分屏、浏览器缩放都会让两者不同），< 830px 切窄布局。回调 ref + 节点为依赖（面板要等 `list()` 回来才挂载，用 `useRef` 的 effect 只跑首轮、节点还不存在就再也观察不到）；跨断点才 `setState`，拖侧栏不狂重渲染。
+- 两套模块级行布局 `WIDE_ROW_LAYOUT` / `NARROW_ROW_LAYOUT`（不每次渲染造对象，也便于断言）：
+- **宽**（≥ 830px）：单行三段 `[状态][摘要][右侧按键列]`；本次新增**摘要保底 240px**，右侧列改 `flex: 0 1 auto` 且内层 `flexWrap: wrap` —— 面板 800~880 一段不再把摘要压成 181px 竖条，按键在列内折行、不再撑破行被裁。
+- **窄**（< 830px）：`[状态][摘要]` 占满第一行（摘要 `flex-basis: 200px`），右侧列 `flex-basis: 100%` 落到第二行起；徽章/开关行与操作键行各自 `flexWrap: wrap` 且右对齐；状态列 86 → **64px**，宽度让给摘要。
+- 无 ResizeObserver（jsdom 单测 / 老浏览器）时**恒为宽布局**，与修复前一致。
+- 「全部展开 / 全部收起」点击区 — 56×20（低于 24px 触控标准） — `linkButtonStyle` padding 2/4 → 5/8，约 56×26
+- 「重置开关」与「↻」 — 分散在同一 flex 里，窄屏换行时 ↻ 被甩到下一行独占一行 — 包成不换行的按钮组，永远相邻
+- 分组头标题 — 长标题 + 计数在极窄屏互相挤压 — 标题 `minWidth:0` + ellipsis，计数 `flex:none`
+- 窄屏行间距 — `rowGap: 8` — `rowGap: 6`（三段更紧凑，一屏多看一行）
+
+> 完整发布说明：[`docs/releases/1.2.3.md`](docs/releases/1.2.3.md)
+
 ## [1.2.1] - 2026-12-08
 
 > 发布记录（2026-12-08 14:1x CST） - 通道：`latest`（web）；tag `v1.2.1`（master `ccfa4bd`）→ release run `48000223340` success，带 attestation（`GET /-/npm/v1/attestations/dsh-drydock@1.2.1` = 200）。 - registry：`dsh-drydock@1.2.1`（dist-tags：`latest=1.2.1`、`desktop=1.1.7-deskt…
