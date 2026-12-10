@@ -206,7 +206,90 @@ function ShowMoreSentinel({ onReveal }) {
 	return <li ref={sentinelRef} aria-hidden="true" style={{ height: 1, margin: 0, padding: 0, listStyle: "none" }} />;
 }
 
+/**
+ * 窄面板断点（面板**内容**宽度，px）。低于它就把行切「上下三段」，否则保持单行三段。
+ *
+ * 为什么是 830：宽布局下一行要塞下「状态列 86 + 摘要 + 右侧按键列（最多约 466，七枚按键 nowrap）」，
+ * 摘要要保住约 200px 才不至于把中文挤成一字一行 ⇒ 行容器最低约 786；行容器 = 面板宽度 − 44
+ * （列表 ul 左右各 8 + 行 padding 左右各 12 + 边框 2×2）⇒ 面板约 830。实测：非嵌入式页面被
+ * maxWidth 880 卡住时面板 ≈ 848（= 宽布局）；半屏 + 150% 缩放的 640 视口下掉到 583（= 窄布局）。
+ */
+const NARROW_PANEL_WIDTH = 830;
+
+/**
+ * 量面板自身的宽度（不是视口宽度）：侧栏展开/收起、分屏、浏览器缩放都会让两者不同，
+ * 用 window.innerWidth 判断会在「视口宽但面板窄」时误判成宽布局。
+ * 无 ResizeObserver（jsdom 单测 / 老浏览器）时恒为宽布局，与改动前完全一致。
+ *
+ * 入参是**节点本身**而不是 ref：面板在 loading 态返回的是另一棵子树，section 要等 list() 回来
+ * 才挂载；以 ref 为依赖的 effect 只跑首轮（那时节点还不存在）就再也不会观察到了。
+ */
+function useNarrowPanel(node) {
+	const [narrow, setNarrow] = useState(false);
+	useEffect(() => {
+		if (node === null || node === undefined) return undefined;
+		if (typeof ResizeObserver !== "function") return undefined;
+		const measure = (width) => {
+			if (!(width > 0)) return;
+			const next = width < NARROW_PANEL_WIDTH;
+			// 只有真的跨过断点才 setState：侧栏拖动时每次 ResizeObserver 回调都重渲染整页很贵。
+			setNarrow((prev) => (prev === next ? prev : next));
+		};
+		measure(node.getBoundingClientRect().width);
+		let observer = null;
+		try {
+			observer = new ResizeObserver((entries) => {
+				const entry = entries[entries.length - 1];
+				measure(entry?.contentRect ? entry.contentRect.width : node.getBoundingClientRect().width);
+			});
+			observer.observe(node);
+		} catch {
+			// 被 polyfill / iframe 权限抛错：静默降级为宽布局，绝不影响列表渲染。
+			observer = null;
+		}
+		return () => {
+			try {
+				observer?.disconnect();
+			} catch {
+				// 忽略：disconnect 失败不该影响卸载
+			}
+		};
+	}, [node]);
+	return narrow;
+}
+
+/**
+ * 插件行的两种布局（2026-12-10 修「半屏/小窗下行被挤成一字一行 + 按键被裁掉」）：
+ *  - WIDE_ROW_LAYOUT：单行三段 —— [状态] [摘要] [右侧两行按键列]，与 1.2.1 及以前逐字相同。
+ *  - NARROW_ROW_LAYOUT：三段折行 —— 第一行 [状态][摘要]（摘要 flex-basis 200），右侧按键列改
+ *    flex-basis 100% 落到第二行起；徽章/开关行右对齐、操作键行也右对齐，两者内部都允许换行。
+ *    这样摘要不再被 flex:none 的按键列压到 0，按键也不会溢出到 section 的 overflow:hidden 之外。
+ * 两个常量都是**模块级**（不是每次渲染造新对象）：既能省掉 useMemo，也便于 test-render 直接断言。
+ */
+const WIDE_ROW_LAYOUT = {
+	row: { display: "flex", alignItems: "center", gap: 10, minWidth: 0, flexWrap: "nowrap" },
+	main: { flex: "1 1 auto", minWidth: 0 },
+	nameRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0, flexWrap: "nowrap" },
+	side: { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flex: "none" },
+	badges: { display: "flex", alignItems: "center", gap: 8, flexWrap: "nowrap" },
+	actions: { display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap" }
+};
+const NARROW_ROW_LAYOUT = {
+	row: { display: "flex", alignItems: "center", gap: 10, rowGap: 8, minWidth: 0, flexWrap: "wrap" },
+	main: { flex: "1 1 200px", minWidth: 0 },
+	nameRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0, flexWrap: "wrap" },
+	side: { display: "flex", flexDirection: "column", alignItems: "stretch", gap: 6, flex: "0 1 100%", minWidth: 0, maxWidth: "100%" },
+	badges: { display: "flex", alignItems: "center", gap: 8, rowGap: 4, flexWrap: "wrap", justifyContent: "flex-end" },
+	actions: { display: "flex", alignItems: "center", gap: 6, rowGap: 4, flexWrap: "wrap", justifyContent: "flex-end" }
+};
+
 function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
+	// 面板宽度自适应：半屏 / 小窗 / 缩放时切窄布局（见 NARROW_ROW_LAYOUT 的注释）。
+	// 用回调 ref 而非 useRef：section 要等 list() 回来才挂载，节点变化必须能重新触发观察。
+	const [panelNode, setPanelNode] = useState(null);
+	const panelRef = React.useCallback((element) => setPanelNode(element ?? null), []);
+	const narrow = useNarrowPanel(panelNode);
+	const layout = narrow ? NARROW_ROW_LAYOUT : WIDE_ROW_LAYOUT;
 	const [request, setRequest] = useState(0);
 	const [onlyUpdatableSelf, setOnlyUpdatableSelf] = useState(false);
 	const [query, setQuery] = useState("");
@@ -815,7 +898,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const snapshot = state.snapshot;
 
 	return (
-		<section aria-label={t("title")} style={{ width: "100%", maxWidth: embedded ? "none" : 880, display: "flex", flexDirection: "column", gap: 10, color: "var(--dsw-alias-label-primary)" }}>
+		<section ref={panelRef} data-panel-layout={narrow ? "narrow" : "wide"} aria-label={t("title")} style={{ width: "100%", maxWidth: embedded ? "none" : 880, display: "flex", flexDirection: "column", gap: 10, color: "var(--dsw-alias-label-primary)" }}>
 			<header style={{ display: "flex", flexDirection: "column", gap: 8 }}>
 				{embedded ? null : (
 				<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -1212,7 +1295,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 												borderRadius: 10,
 												minWidth: 0
 											}}>
-											<div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+											<div data-entry-row-flex style={layout.row}>
 												{/* 1.1.6（新需求 7）：360 式批量勾选 —— 只给可更新行出勾选框 */}
 												{entry.managed && entry.needsUpdate === true ? (
 													<input
@@ -1229,8 +1312,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 													<i style={{ width: 9, height: 9, borderRadius: "50%", background: statusMeta.color, display: "inline-block", flex: "none" }} />
 													{t(statusMeta.key)}
 												</span>
-												<div style={{ flex: "1 1 auto", minWidth: 0 }}>
-													<div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+												<div style={layout.main}>
+													<div style={layout.nameRow}>
 														<strong style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{entry.configId}</strong>
 														{isManager ? (
 															<span title={t("managerBadge")} style={{
@@ -1277,8 +1360,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 													<span title={entry.moduleName} style={{ flex: "none", fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("notManaged")}</span>
 												) : null}
 												{/* 右列两行：行1 = 用户安装 · 必要程度 · 启动开关；行2 = 更新源(来源选择) · 更新按键 · 锁 · 卸载（带外边框；架构自带不显示） */}
-												<div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flex: "none" }}>
-													<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "nowrap" }}>
+												<div data-entry-row-side style={layout.side}>
+													<div style={layout.badges}>
 														{entry.origin === "user" ? (
 															<span title={t("originUserHint")} style={{
 																flex: "none",
@@ -1358,7 +1441,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 														</label>
 													</div>
 													{entry.origin === "user" || entry.protected || rowSurface !== undefined || bundleSurface !== undefined || entrySection !== "core" ? (
-														<div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap" }}>
+														<div data-entry-row-actions style={layout.actions}>
 														{entry.origin === "user" ? (
 															<label title={t("sourceOverrideHint")} style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 3, fontSize: 10.5, color: "var(--dsw-alias-label-tertiary)" }}>
 																<select
@@ -4869,4 +4952,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP };
+export { PluginManagerTab, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT };

@@ -51,7 +51,7 @@ const code = readFileSync("lib/client.js", "utf8");
 vm.runInContext(code, sandbox, { filename: "lib/client.js" });
 if (!handoff) throw new Error("bundle did not register");
 const exportsObj = handoff.factory((id) => require(id));
-const { PluginManagerTab, MarketPanel, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP } = exportsObj;
+const { PluginManagerTab, MarketPanel, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT } = exportsObj;
 if (typeof PluginManagerTab !== "function") throw new Error("no PluginManagerTab export");
 if (typeof MarketPanel !== "function") throw new Error("no MarketPanel export");
 if (typeof shouldDebounceSearch !== "function") throw new Error("no shouldDebounceSearch export (P-05)");
@@ -2032,6 +2032,71 @@ try {
 	process.exitCode = 1;
 }
 
-if (!renderError && !failError && !marketError && !marketError2 && !marketFallbackShapeError && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketAltError && !marketFallbackError && !shadowUpdateError && !policyError) {
+// ---- 7b. 窄面板布局（2026-12-10）：面板宽 600 → 行折成「摘要整行 + 徽章行 + 按键行」
+// 背景（真机实测）：半屏 + 缩放 / 小窗时面板内容宽掉到 540 左右，旧布局里右侧按键列是
+// flex:none + nowrap ⇒ 摘要列被压到 0（中文一字一行、单行 897px 高），最后几枚按键溢出到
+// section 的 overflow:hidden 之外（市场详情/配置整枚消失）。
+let narrowLayoutError = null;
+try {
+	if (!Number.isInteger(NARROW_PANEL_WIDTH) || NARROW_PANEL_WIDTH <= 0) throw new Error(`NARROW_PANEL_WIDTH 导出缺失/非法：${NARROW_PANEL_WIDTH}`);
+	if (typeof WIDE_ROW_LAYOUT !== "object" || WIDE_ROW_LAYOUT === null) throw new Error("WIDE_ROW_LAYOUT 未导出");
+	if (typeof NARROW_ROW_LAYOUT !== "object" || NARROW_ROW_LAYOUT === null) throw new Error("NARROW_ROW_LAYOUT 未导出");
+	const wide = WIDE_ROW_LAYOUT;
+	const narrow = NARROW_ROW_LAYOUT;
+	if (wide.row.flexWrap !== "nowrap") throw new Error("宽布局下插件行不该换行");
+	if (wide.main.flex !== "1 1 auto") throw new Error(`宽布局摘要列应为 flex:1 1 auto（与 1.2.1 一致），实为 ${wide.main.flex}`);
+	if (wide.side.flex !== "none") throw new Error(`宽布局右侧按键列应为 flex:none（与 1.2.1 一致），实为 ${wide.side.flex}`);
+	if (narrow.row.flexWrap !== "wrap") throw new Error("窄布局下插件行必须允许换行");
+	if (narrow.main.flex !== "1 1 200px") throw new Error(`窄布局摘要列必须有 200px 基准宽（否则又被压成 0），实为 ${narrow.main.flex}`);
+	if (narrow.side.flex !== "0 1 100%" || narrow.side.maxWidth !== "100%") throw new Error("窄布局右侧按键列必须独占一整行（flex-basis 100%）");
+	if (narrow.badges.justifyContent !== "flex-end") throw new Error("窄布局徽章/开关行应右对齐");
+	if (narrow.actions.justifyContent !== "flex-end") throw new Error("窄布局操作键行应右对齐（跟随开关列，避免孤零零的 🔒 飘在左侧）");
+	if (narrow.badges.flexWrap !== "wrap" || narrow.actions.flexWrap !== "wrap") throw new Error("窄布局按键行必须能换行，否则依旧溢出被裁");
+	console.log(`RESULT: PASS - narrow panel layout mapping (breakpoint ${NARROW_PANEL_WIDTH}px, wide 与 1.2.1 逐项相等)`);
+
+	// 真渲染：给 bundle 注入一个只会报 600px 的 ResizeObserver，断言它真的切到窄布局并落到 DOM 上
+	const rootN = document.createElement("div");
+	document.body.appendChild(rootN);
+	const instanceN = createRoot(rootN);
+	const prevResizeObserver = sandbox.ResizeObserver;
+	sandbox.ResizeObserver = class {
+		constructor(callback) {
+			this.callback = callback;
+		}
+		observe() {
+			this.callback([{ contentRect: { width: 600 } }]);
+		}
+		disconnect() {}
+	};
+	await act(async () => {
+		instanceN.render(React.createElement(PluginManagerTab, { ...api, t }));
+	});
+	const panelN = rootN.querySelector("section[data-panel-layout]");
+	if (!panelN) throw new Error("面板根节点缺少 data-panel-layout 标记");
+	if (panelN.getAttribute("data-panel-layout") !== "narrow") throw new Error(`ResizeObserver 报 600px 时应切窄布局，实为 ${panelN.getAttribute("data-panel-layout")}`);
+	// 行只在分组展开时才渲染：点开第一个分区头（fixture 的 e1 落在「引擎内置组件」区）
+	await act(async () => {
+		const sectionHeaderN = Array.from(rootN.querySelectorAll("header")).find((h) => h.textContent.startsWith("necessity"));
+		if (sectionHeaderN) sectionHeaderN.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	const rowFlexN = rootN.querySelector("[data-entry-row-flex]");
+	if (!rowFlexN || rowFlexN.style.flexWrap !== "wrap") throw new Error("窄布局下插件行没有换行");
+	const sideN = rootN.querySelector("[data-entry-row-side]");
+	if (!sideN || sideN.style.flexBasis !== "100%") throw new Error("窄布局下右侧按键列没有独占一行");
+	await act(async () => {
+		instanceN.unmount();
+	});
+	sandbox.ResizeObserver = prevResizeObserver;
+	// 负对照：没有 ResizeObserver（jsdom 缺省 / 老浏览器）时必须退回宽布局
+	const panelWide = document.querySelector("#root section[data-panel-layout]");
+	if (!panelWide || panelWide.getAttribute("data-panel-layout") !== "wide") throw new Error("无 ResizeObserver 时应退回宽布局");
+	console.log("RESULT: PASS - narrow layout renders at 600px panel (fake ResizeObserver) + wide fallback control");
+} catch (error) {
+	narrowLayoutError = error;
+	console.error("NARROW LAYOUT ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
+if (!renderError && !failError && !marketError && !marketError2 && !marketFallbackShapeError && !configCardsError && !officialError && !impactError && !originSectionError && !marketError3 && !selfUpdateError && !progressiveError && !marketJumpError && !marketAltError && !marketFallbackError && !shadowUpdateError && !policyError && !narrowLayoutError) {
 	console.log("ALL RENDER TESTS PASSED");
 }

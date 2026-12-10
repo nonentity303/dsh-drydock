@@ -577,7 +577,11 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	// 2026-12-05（1.1.7）：更新预演策略（逐个独立/组合/全环境）+ 批量「预演并更新全部」向导 + 面板回选兜底，
 	// 实测 385,280 B / gzip 102,976 B —— 属功能增长而非回退，raw 提到 390 KB（gzip 仍在 105 KB 内）；
 	// 后续若要回到 380 KB，按 dev-docs/drydock-1.1.4-性能优化方案.md 做 schema 懒加载/拆分。
-	if (bytes > 390000) sizeChecks.push(`client.js 仍偏大：${bytes} B（minify 后；当前预算 ≤ 390 KB）`);
+	// 2026-12-10（1.2.2）：窄屏自适应（ResizeObserver 量面板宽度 + 宽/窄两套行布局常量，修半屏/小窗下行摘要
+	// 被挤成一字一行、按键被 section 的 overflow:hidden 裁掉），实测量：1.2.1 = 389,692 B、1.2.2 = 391,027 B
+	// （净增 1,335 B，其中两套行布局常量本身约 1.1 KB），gzip 104,493 B（仍在 105 KB 内）——
+	// 属功能修复而非回退，raw 提到 393 KB；gzip 预算不再上调（余量约 500 B，下一个功能请优先做拆分/懒加载）。
+	if (bytes > 393000) sizeChecks.push(`client.js 仍偏大：${bytes} B（minify 后；当前预算 ≤ 393 KB）`);
 	if (gzip > 105000) sizeChecks.push(`gzip 仍偏大：${gzip} B（minify 后；当前预算 ≤ 105 KB）`);
 	// 未 minify 的产物是 1.8 万行；minify 后个位数~几十行
 	if (lines > 400) sizeChecks.push(`client.js 未 minify：${lines} 行（minify 后应 ≤ 400）`);
