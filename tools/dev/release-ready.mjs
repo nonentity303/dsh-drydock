@@ -105,7 +105,9 @@ if (tgzArg !== null) {
 		const tar = run("tar", ["-tf", abs]);
 		const entries = tar.code === 0 ? tar.out.split(/\r?\n/).filter(Boolean) : null;
 		// npm 会自动附带 README* 与 LICENSE*（即使 files 白名单只写了 README.md），所以这里按前缀放行。
-		const allowed = /^package\/(lib\/.+\.(js|mjs)|bin\/[^/]+|cordis\.patch\.yml|compat\/[^/]+|schema\/[^/]+|README[^/]*|LICENSE[^/]*|package\.json)$/;
+		// assets/：救援模板（lib/backup-bundle.mjs 在插件缺失时把它们复制进 profile 备份），自 c903b7c 起
+		// 用 ASCII 文件名入库；1.2.1 发布时这条白名单漏了它，靠人工放行，1.2.2 起补进白名单。 
+		const allowed = /^package\/(lib\/.+\.(js|mjs)|bin\/[^/]+|assets\/[^/]+|cordis\.patch\.yml|compat\/[^/]+|schema\/[^/]+|README[^/]*|LICENSE[^/]*|package\.json)$/;
 		const bad = (entries ?? []).filter((entry) => !allowed.test(entry));
 		const nameOk = basename(abs) === `${name}-${version}.tgz`;
 		add("tgz", nameOk && entries !== null && bad.length === 0, "tarball 文件名/内容符合发布白名单",
