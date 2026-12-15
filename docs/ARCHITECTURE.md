@@ -54,14 +54,16 @@
 
 | 动作 | 内容 | 原因 |
 |---|---|---|
-| 停用内置页 | `- id: ui-plugin-manager` / `disabled: true` | 内置页与自研页都声明 `plugins.*` 子槽位 → 不关掉会冲突 |
+| 停用内置页（仅网页形态） | `- id: ui-plugin-manager` / `disabled: !!js "ctx.get('profileContext')?.name !== 'desktop'"` | 网页 profile：内置页与自研页都声明 `plugins.*` 子槽位 → 不关掉会冲突；官方桌面 profile：保留官方插件页（由 Electron 独占管理） |
 | 插入自己的行 | `- insert: [{ id: drydock, name: 'dsh-drydock' }]` | **不与官方 `plugin-manager` 行 id 同名**（同名会让 profile 直接崩：`TypeError: duplicate loader entry id`）；旧包用行 id `plugin-manager-pro`，两代并存时各自只动自己的行 |
 
 > 设置页那个只读清单 tab（`ui-settings-plugin-inventory`）**不再停用**：自研 tab 的 id 已从 `all` 改成 `pluginManagerPro`，不再冲突。
+>
+> 桌面形态（页面协议 `dsh-app:` 或远端快照 `hostForm=desktop`）下，下面的客户端三处槽位**不注册**，避免与官方插件页同名 key 冲突；`plugins.*` 子槽位由官方页自行声明。
 
 ### 3.2 客户端注册面（`src/client.jsx` → 构建产物 `lib/client.js`）
 
-| 注册点 | key / id | 作用 |
+| 注册点 | key / id | 作用（仅网页形态；桌面形态跳过） |
 |---|---|---|
 | `main` | `key = "plugins"` | 主面板（插件页本体） |
 | `sidebar.panellist` | `id = "plugins"` | 侧边栏一级入口「插件管理」 |

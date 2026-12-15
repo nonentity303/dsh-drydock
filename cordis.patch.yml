@@ -1,15 +1,21 @@
 # dsh-drydock（引擎船坞）patch layer
 #
-# 1) 接管内置插件页：自研管理器把自己注册进 `main`(key=plugins) /
+# 1) 网页 / 引擎宿主：接管内置插件页 —— 自研管理器把自己注册进 `main`(key=plugins) /
 #    `sidebar.panellist`(id=plugins) 并声明内置页原来的 7 个 plugins.* 槽位。
-#    同名 key / 重复子槽位声明是硬冲突（dsh-client-ui-slots 会抛错），
-#    因此必须先在这里关掉内置的 ui-plugin-manager。
-# 2) 设置页那个只读清单 tab 不再冲突（自研 tab 的 id 已从 "all" 改为
+#    同名 key / 重复子槽位声明仍是硬冲突（0.2.2 起 slots 服务由 dsh-client-ui-renderer 提供，
+#    不再有独立的 dsh-client-ui-slots 包；冲突语义不变），所以网页形态必须先关掉内置的 ui-plugin-manager。
+# 2) 官方桌面宿主（profile = desktop）：插件页由 Electron 独占管理（PROTECTED_PLUGINS 保护
+#    @deepseek-ai/dsh-client-ui-plugin-manager），drydock 不接管页面。这里用 boot 期 `!!js`
+#    只在**非 desktop profile**禁用内置页：`ctx.get('profileContext')?.name` 是官方
+#    dsh-web-app（0.2.2-rc.5）自己用的桌面门控写法；服务缺失时 fail-closed 仍禁用。
+#    不要检查 profiles/desktop/lock —— 官方桌面正常运行时没有 lock（它只是写入互斥的瞬态文件），
+#    也不要用 require（`!!js` 求值环境里没有 require）。
+# 3) 设置页那个只读清单 tab 不冲突（自研 tab 的 id 已从 "all" 改为
 #    "pluginManagerPro"），所以无需再禁用它。
-# 3) 行 id 用 `drydock`（旧包用 `plugin-manager-pro`）：官方 0.1.6 起占用
+# 4) 行 id 用 `drydock`（旧包用 `plugin-manager-pro`）：官方 0.1.6 起占用
 #    `plugin-manager` 这个 id，重复会 TypeError: duplicate loader entry id。
 - id: ui-plugin-manager
-  disabled: true
+  disabled: !!js "ctx.get('profileContext')?.name !== 'desktop'"
 
 - insert:
     - id: drydock

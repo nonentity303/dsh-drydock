@@ -106,7 +106,7 @@
 
 ## 七、插件页接管与开关持久化（实现口径）
 
-- **插件页接管**（`src/client.jsx` + `cordis.patch.yml`）：客户端注册进 `main`（key=`plugins`）与 `sidebar.panellist`（id=`plugins`），patch 停用内置 `ui-plugin-manager`；用自己的行 id `drydock` 不与官方同名；注册内置页原有的 `plugins.*` 子槽位，第三方配置卡片有真实渲染出口。
+- **插件页接管**（`src/client.jsx` + `cordis.patch.yml`）：**仅网页形态**——客户端注册进 `main`（key=`plugins`）与 `sidebar.panellist`（id=`plugins`），patch 停用内置 `ui-plugin-manager`；用自己的行 id `drydock` 不与官方同名；注册内置页原有的 `plugins.*` 子槽位，第三方配置卡片有真实渲染出口。**官方桌面形态保留官方插件页**（`cordis.patch.yml` 的条件 `!!js` 保留 `ui-plugin-manager`，客户端按 `dsh-app:` 协议或 `hostForm=desktop` 跳过三处槽位注册）。
 - **开关持久化**：写入 profile 的 `cordis.patch.yml`（带归属注释行，不触碰用户自有补丁；旧包名时代的归属标记仍可识别）。
 - **来源三分区判定**：核心组件 = 包名白名单；内置 / 用户 = 引擎 origin 字段（origin=builtin / origin=user），与引擎实际状态一一对应。
 - **运行期错误**：从 cordis 的 `fiber._error` 取真实错误文本（诊断与救援页能看到失败原因）。

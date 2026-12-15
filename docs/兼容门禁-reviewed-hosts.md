@@ -24,14 +24,14 @@ drydock 会在用户 profile 里执行 `pnpm add`（安装 / 更新 / 市场一�
 
 ## 2. 双维度：内核 × 桌面壳
 
-宿主 = **内核版本** + （桌面形态才有的）**桌面壳（Electron）版本**。同一个插件在内核版本相同时，
+宿主 = **内核版本** + （桌面形态才有的）**桌面壳版本**。同一个插件在内核版本相同时，
 桌面壳版本不同也可能表现不同（加载时序、端口、渲染进程），所以表里每条规则有两个范围：
 
 | 字段 | 含义 | 取值 |
 |---|---|---|
 | `form` | 宿主形态 | `web` / `desktop`（`unknown` **不许写进表**） |
 | `kernelRange` | **必填**。DSH 内核版本范围（= `@deepseek-ai/dsh-app-boot` 的 `package.json` 版本，也就是宿主判定用的 `runtimeVersion`） | 例：`>=0.2.2-rc.5 <0.3.0-0` |
-| `shellRange` | 桌面壳版本范围。`null` = **该规则不适用于桌面壳（web 形态）**；`"*"` = 任意壳版本 | 例：`"*"`、`>=35.0.0 <37.0.0` |
+| `shellRange` | 桌面壳版本范围。`null` = **该规则不适用于桌面壳（web 形态）**；`"*"` = 任意壳版本 | 例：`"*"`、`>=0.2.2-rc.5 <0.3.0-0`（桌面壳版本 = 桌面 runtime 的 `release.version`，不是 Electron 版本） |
 
 匹配规则（`evaluateHostGate`）：`form` 必须相等 → `kernelRange` 必须命中 → `shellRange` 为 `null` 时要求
 `form === "web"`，为 `"*"` 时不看壳版本，否则壳版本必须存在且命中。**一条规则只对它能证明的维度放行。**
@@ -101,15 +101,18 @@ drydock 是**插件变更的事务执行器 + 实测证据生产者**，不是�
 
 - ✅ `web` 形态、内核 **0.2.2-rc.5** 已实测（本机 `~/.dsh/profiles/web`，`@deepseek-ai/dsh-app-boot` = 0.2.2-rc.5），
   规则 `dsh-web-0.2.2-rc.5`（`>=0.2.2-rc.5 <0.3.0-0`，上界沿宿主自己的兼容线）。
-- ⛔ **桌面形态（`form=desktop`）没有真机实测，表里故意没有条目**。所以桌面宿主上的 install/update
-  会得到 `unreviewed-host` 的拒绝，而不是「看起来能用」。要开这个口子，必须先在真机/隔离引擎上实测
+- ⛔ **桌面形态（`form=desktop`）的真实桌面 UI 尚未验收，表里故意没有条目**。2026-12-15 已在隔离引擎
+  做过 P1/P3 验证（官方桌面 0.2.2-rc.5：桌面 profile 保留官方 `ui-plugin-manager`、`hostForm=desktop`；
+  网页 profile 仍停用官方页），但这不等于真机安装/UI 验收。所以桌面宿主上的 install/update
+  仍会得到 `unreviewed-host` 的拒绝。要开这个口子，必须先在真桌面完成一段真实的安装 + 启动 + 卸载，
   并把 `form=desktop` + `kernelRange` + `shellRange` 写进表。
 
 ## 7. 表怎么维护（人工，不自动生成）
 
 1. **实测**：在隔离引擎（独立 `DSH_HOME` + 专用端口）或真机上，用该宿主跑一次真实的安装 +
    启动 + 卸载；记录内核版本（`@deepseek-ai/dsh-app-boot` 的 `package.json` 版本）与桌面壳版本
-   （`profiles/desktop/desktop-runtime.json` 的 `release` / `appVersion`）。
+   （官方桌面从安装目录 `app.asar/dsh/desktop-runtime.json` 的 `release.version` 读，0.2.2-rc.5 读作
+   `0.2.2-rc.5`；不是 Electron 版本；旧格式 `release` / `appVersion` 兼容）。
 2. **抄写**：在 `compat/reviewed-hosts.json` 的 `hosts` 里加一条（或改证据日期续期）：
    `id` 唯一、`form` 合法、`kernelRange` 必填、`shellRange` 按形态给 `null` / `"*"` / 具体范围、
    `reviewedAt` = 实测时间、`expiresAt` = 实测时间 + 30 天、`notes` 写清**实测方式**与已知风险。
@@ -185,4 +188,5 @@ node tools/dev/renew-reviewed-hosts.mjs --write --notes "1.1.5 续期：2026-12-
   能读包内 `package.json`，会做完整的 `requirements` 校验。
 - **peer-missing 只提醒**：`@deepseek-ai/dsh-*` peer 常常由宿主内置提供，本机解析不到不等于宿主不接受，
   因此只 warn、不拦。
-- **本机没有桌面真机**：桌面形态目前一律 `unreviewed-host`。这不是实现缺陷，是证据缺口（见 §6）。
+- **桌面形态真实 UI 尚未验收**：桌面形态目前一律 `unreviewed-host`（隔离引擎的 P1/P3 验证不等于真机验收）。
+  这不是实现缺陷，是证据缺口（见 §6）。

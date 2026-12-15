@@ -9,7 +9,7 @@
 
 | 你现在想做什么 | 先读 | 读完能做什么 |
 |---|---|---|
-| 第一次安装 / 升级 / 回退 / 换机器 | [INSTALL.md](INSTALL.md) | 用 `dsh plugin` 把 dsh-drydock 装进 web 或 desktop profile；知道 24h 冷静期、重启生效、离线 tgz |
+| 第一次安装 / 升级 / 回退 / 换机器 | [INSTALL.md](INSTALL.md) | 用 `dsh plugin` 把 dsh-drydock 装进 web 或 desktop profile（desktop 用**桌面版自带 CLI**；全局 `dsh` 会拒绝 `--profile desktop`）；知道 24h 冷静期、重启生效、离线 tgz |
 | 日常使用：开关插件、更新、卸载、市场 | [USAGE.md](USAGE.md) | 用 3080 管理台与 3081 兜底页完成全部日常操作 |
 | 引擎起不来 / 界面打不开 / 插件把引擎打挂 | [RESCUE.md](RESCUE.md) | 用 3081 / 3082 / 救援球做检查、修复、启动、回滚；知道退出码与端口分工 |
 | 担心安全与权限：它读了什么、发到哪 | [SECURITY.md](SECURITY.md) | 逐项权限、信任模型、provenance、写接口防护、1.2.0 新能力边界 |

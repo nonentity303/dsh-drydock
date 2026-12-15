@@ -1,0 +1,218 @@
+#!/usr/bin/env node
+/**
+ * test-desktop.mjs — 桌面适配（1.2.3-desktop.1）的离线验收：
+ *   1) cordis.patch.yml 的 ui-plugin-manager disabled 用 !!js 在 desktop/web 下取值正确；
+ *   2) engines.dsh 保持 0.2.2 支持、0.3 仍在上界外（用户要求等 0.3 稳定）；
+ *   3) snapshot 契约 hostForm 可选（旧宿主兼容；非法值拒绝）；
+ *   4) hostFormForSnapshot 按引擎 profile 事实判定（desktop/web/克隆 profile/覆盖/画像回退）；
+ *   5) client 门控纯函数 + 三处槽位注册受 takeoverOfficialPage 控制。
+ *
+ * 只读、离线；无网络、无 spawn。
+ */
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(import.meta.url);
+let checks = 0;
+function ok(condition, message) {
+	checks += 1;
+	if (!condition) throw new Error(message);
+}
+
+// ---- 1) cordis.patch.yml 的条件化 disabled（官方惯例：ctx.get('profileContext')）----
+const patch = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
+const matched = /disabled:\s*!!js\s+(['"])([\s\S]*?)\1/.exec(patch);
+ok(matched !== null, "cordis.patch.yml 缺 !!js disabled 表达式");
+const expression = matched[2];
+ok(/ctx\.get\('profileContext'\)\?\.name/.test(expression), "disabled 应使用官方 dsh-web-app 的 ctx.get('profileContext') 门控写法");
+const evaluate = (profileName) => new Function(
+	"process",
+	"ctx",
+	`return (${expression});`
+)({ env: {} }, {
+	get: (name) => (name === "profileContext" && profileName !== null ? { name: profileName } : undefined)
+});
+ok(evaluate("desktop") === false, "desktop profile 下应保留官方插件页（disabled=false）");
+ok(evaluate("web") === true, "web profile 下应禁用官方插件页（disabled=true）");
+ok(evaluate("headless") === true, "headless 沿用网页形态（disabled=true）");
+ok(evaluate(null) === true, "profileContext 缺失时 fail-closed（disabled=true）");
+ok(!/- id: ui-plugin-manager\s*\n\s*disabled: true\b/.test(patch), "ui-plugin-manager 不能再用静态 disabled: true");
+ok(/- insert:\s*\n\s*- id: drydock\s*\n\s*name: 'dsh-drydock'/.test(patch), "insert drydock 行丢失");
+
+// ---- 2) engines 范围承诺（0.2.2 在范围内、0.3 不承诺）----
+const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+ok(pkg.engines?.dsh === ">=0.1.7-rc.2 <0.3.0-0", `engines.dsh 应为 >=0.1.7-rc.2 <0.3.0-0（0.2.2 在范围内、0.3 未承诺），实际 ${pkg.engines?.dsh}`);
+ok(pkg.version.includes("-desktop."), `桌面通道版本号应带 -desktop.N，实际 ${pkg.version}`);
+
+// ---- 3) remote snapshot 契约：hostForm 可选 ----
+const { TYPERT_REMOTE } = await import("../lib/remote.js");
+const methods = new Map(TYPERT_REMOTE.descriptors.map((d) => [d.method, d]));
+const list = methods.get("list");
+ok(list !== undefined, "remote 缺 list 描述符");
+const base = { profileName: "web", entries: [], sources: [] };
+for (const form of [undefined, "web", "desktop", "unknown"]) {
+	list.result.schema.parse(form === undefined ? base : { ...base, hostForm: form });
+}
+let rejected = false;
+try {
+	list.result.schema.parse({ ...base, hostForm: "tablet" });
+} catch {
+	rejected = true;
+}
+ok(rejected, "hostForm 非法值必须被 schema 拒绝");
+
+// ---- 4) hostFormForSnapshot：引擎事实优先，克隆 profile 不能自证 ----
+const { PluginManagerPro } = await import("../lib/index.js");
+const callHostForm = ({ profileName, suffix, override, cache }) => {
+	const saved = { host: process.env.DSH_DRYDOCK_HOST, suffix: process.env.DSH_USER_AGENT_SUFFIX };
+	try {
+		if (override === undefined) delete process.env.DSH_DRYDOCK_HOST;
+		else process.env.DSH_DRYDOCK_HOST = override;
+		if (suffix === undefined) delete process.env.DSH_USER_AGENT_SUFFIX;
+		else process.env.DSH_USER_AGENT_SUFFIX = suffix;
+		return PluginManagerPro.prototype.hostFormForSnapshot.call({
+			location: { profileName },
+			hostFormOf: () => cache ?? null
+		});
+	} finally {
+		if (saved.host === undefined) delete process.env.DSH_DRYDOCK_HOST;
+		else process.env.DSH_DRYDOCK_HOST = saved.host;
+		if (saved.suffix === undefined) delete process.env.DSH_USER_AGENT_SUFFIX;
+		else process.env.DSH_USER_AGENT_SUFFIX = saved.suffix;
+	}
+};
+ok(callHostForm({ profileName: "desktop" }) === "desktop", "desktop profile → hostForm=desktop");
+ok(callHostForm({ profileName: "web" }) === "web", "web profile → hostForm=web");
+ok(callHostForm({ profileName: "desktop-verify" }) === "web", "克隆 profile desktop-verify 不能自证为桌面");
+ok(callHostForm({ profileName: "", suffix: "dsh-profile/desktop" }) === "desktop", "引擎 suffix 表明 desktop");
+ok(callHostForm({ profileName: "", cache: "web" }) === "web", "缺 profile 名时回落画像缓存");
+ok(callHostForm({ profileName: "", cache: "desktop" }) === "desktop", "缺 profile 名时画像缓存可判 desktop");
+// 覆盖只服务诊断/画像，不能改 snapshot.hostForm（否则与 patch 的 profileContext 门控打架）
+ok(callHostForm({ profileName: "web", override: "desktop" }) === "web", "DSH_DRYDOCK_HOST 覆盖不得改变 snapshot.hostForm（web）");
+ok(callHostForm({ profileName: "desktop", override: "web" }) === "desktop", "DSH_DRYDOCK_HOST 覆盖不得改变 snapshot.hostForm（desktop）");
+
+// ---- 5) client 门控 ----
+const clientSrc = readFileSync(join(ROOT, "src", "client.jsx"), "utf8");
+const code = readFileSync(join(ROOT, "lib", "client.js"), "utf8");
+let handoff = null;
+const sandbox = {
+	window: {
+		__ModuleLoader__: {
+			load: (h) => {
+				handoff = h;
+			}
+		},
+		navigator: { language: "en-US" }
+	},
+	console,
+	URL,
+	setTimeout,
+	clearTimeout,
+	setInterval,
+	clearInterval
+};
+vm.runInNewContext(code, sandbox, { filename: "lib/client.js" });
+ok(handoff !== null, "client bundle 未注册 __ModuleLoader__");
+const clientExports = handoff.factory((id) => require(id));
+const gate = clientExports.shouldTakeOverPluginPage;
+ok(typeof gate === "function", "shouldTakeOverPluginPage 未导出");
+ok(gate("http:", "web") === true, "web 应接管");
+ok(gate("http:", undefined) === true, "旧宿主（无 hostForm）应照旧接管");
+ok(gate("dsh-app:", "web") === false, "dsh-app 页面不接管");
+ok(gate("http:", "desktop") === false, "hostForm=desktop 不接管");
+ok(gate("dsh-app:", undefined) === false, "桌面协议优先");
+ok(gate("http:", "unknown") === true, "unknown 按 web 表回落");
+
+ok(clientSrc.includes("shouldTakeOverPluginPage(pageProtocol, hostForm)"), "client 未用 hostForm 计算门控");
+ok(clientSrc.includes("scope.remote.pluginManagerPro.list()"), "client 未读取 snapshot");
+
+// ---- 6) apply(ctx) 行为级门控：真实调用导出的 apply（mock 宿主服务），看三处槽位是否注册 ----
+// 这是 P2 的运行时断言：不只看纯函数，还看 apply 是否真的在 desktop 跳过三个 slots.inject。
+const runApply = async (protocol, hostForm, { failList = false } = {}) => {
+	sandbox.window.location = { protocol };
+	const injected = [];
+	const injectCalls = [];
+	const pending = [];
+	const remote = {
+		$mount: async () => async () => {},
+		pluginManagerPro: {
+			list: async () => {
+				if (failList) throw new Error("list failed (test)");
+				return {
+					ok: true,
+					value: { profileName: hostForm === "desktop" ? "desktop" : "web", hostForm, entries: [], sources: [] }
+				};
+			}
+		}
+	};
+	const locale = {
+		register: () => () => {},
+		bind: () => (key) => key,
+		getSnapshot: () => ({ revision: 0 }),
+		subscribe: () => () => {}
+	};
+	const slots = {
+		inject: (name, callback) => {
+			injected.push(name);
+			try {
+				callback();
+			} catch { /* 只记录注册名；渲染组件不是本测试的职责 */ }
+			return () => {};
+		},
+		register: () => () => {},
+		entriesOfSlot: () => [],
+		getVersion: () => 0,
+		subscribe: () => () => {}
+	};
+	const makeScope = () => ({
+		remote,
+		locale,
+		slots,
+		effect: (fn) => {
+			const dispose = fn();
+			return () => {
+				if (typeof dispose === "function") dispose();
+			};
+		}
+	});
+	const ctx = {
+		remote,
+		locale,
+		slots,
+		inject: (deps, callback) => {
+			injectCalls.push(Array.isArray(deps) ? deps.join(",") : String(deps));
+			const scope = makeScope();
+			if (Array.isArray(deps) && deps.includes("layout")) {
+				scope.layout = undefined;
+				scope.get = () => undefined;
+			}
+			const result = callback(scope);
+			if (result !== undefined && result !== null && typeof result.then === "function") pending.push(result);
+			return { dispose: async () => {} };
+		}
+	};
+	const dispose = await clientExports.apply(ctx);
+	await Promise.all(pending);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	await dispose();
+	return { slots: injected.sort(), layout: injectCalls.includes("layout") };
+};
+const webSlots = ["settings.plugins.tab", "sidebar.panellist", "main"].sort();
+const expectApply = (result, takeover, label) => {
+	ok(JSON.stringify(result.slots) === JSON.stringify(takeover ? webSlots : []), `${label}（槽位）`);
+	ok(result.layout === takeover, `${label}（layout 互操作）`);
+};
+expectApply(await runApply("http:", "web"), true, "apply：web 形态应注册三处插件页槽位");
+expectApply(await runApply("http:", undefined), true, "apply：旧宿主无 hostForm 应照旧接管");
+expectApply(await runApply("http:", "unknown"), true, "apply：unknown 按 web 表回落并接管");
+expectApply(await runApply("http:", "web", { failList: true }), true, "apply：list 失败时网页形态应回退注册");
+expectApply(await runApply("dsh-app:", "desktop"), false, "apply：dsh-app 桌面形态不得注册插件页槽位");
+expectApply(await runApply("http:", "desktop"), false, "apply：hostForm=desktop 不得注册插件页槽位");
+expectApply(await runApply("dsh-app:", "web"), false, "apply：dsh-app 协议优先，不得注册插件页槽位");
+
+console.log(`ALL DESKTOP TESTS PASSED (${checks} checks)`);
+process.exit(0);

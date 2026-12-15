@@ -4568,6 +4568,15 @@ const inject = [
 	"remote"
 ];
 
+/**
+ * 桌面门控纯函数（1.2.3-desktop.1）：官方桌面页面来自 dsh-app://，且桌面插件的官方页由
+ * Electron / PROTECTED_PLUGINS 独占；页面协议或宿主 snapshot.hostForm 任一判 desktop 时，
+ * drydock 不接管插件页（保留救援球与后端能力）。其余情况保持网页版行为（旧宿主无 hostForm → 照旧）。
+ */
+function shouldTakeOverPluginPage(protocol, hostForm) {
+	return protocol !== "dsh-app:" && hostForm !== "desktop";
+}
+
 /** 挂载远程面并注册「插件管理」tab（替换只读清单页）。 */
 async function apply(ctx) {
 	const TYPERT_REMOTE = (await import("../lib/remote.js")).TYPERT_REMOTE;
@@ -4617,7 +4626,13 @@ async function apply(ctx) {
 		};
 		setTimeout(() => attempt(20), 50);
 	};
-	const feature = ctx.inject(["remote.pluginManagerPro"], (scope) => {
+	// 1.2.3-desktop.1：桌面门控的同步首判（官方桌面页面协议为 dsh-app://）；宿主形态再由 snapshot.hostForm 确认。
+	let pageProtocol = "";
+	try {
+		pageProtocol = typeof window !== "undefined" && window.location !== undefined ? String(window.location.protocol ?? "") : "";
+	} catch { /* 无 window（单测/非浏览器）→ 按网页版 */ }
+	let released = false;
+	const feature = ctx.inject(["remote.pluginManagerPro"], async (scope) => {
 		const t = scope.locale.bind(NS);
 		const unwrap = (result) => {
 			if (result.ok) return result.value;
@@ -4793,6 +4808,18 @@ async function apply(ctx) {
 			};
 		})();
 
+		// 1.2.3-desktop.1：桌面壳由页面协议同步识别；网页形态再向宿主读 snapshot.hostForm 确认（2s 封顶）。
+		// after-await 若已拆除则不再注册（避免释放后往 inactive ctx 挂槽位）。
+		let hostForm = pageProtocol === "dsh-app:" ? "desktop" : "unknown";
+		if (pageProtocol !== "dsh-app:") {
+			try {
+				const r = await withTimeout(scope.remote.pluginManagerPro.list(), "宿主形态", 2000);
+				if (r?.ok === true && typeof r.value?.hostForm === "string") hostForm = r.value.hostForm;
+			} catch { /* 旧宿主/超时 → 没有桌面证据，按网页版 */ }
+		}
+		if (released) return;
+		const takeoverOfficialPage = shouldTakeOverPluginPage(pageProtocol, hostForm);
+
 		const pagePropsInjected = () => ({
 			...api,
 			t,
@@ -4808,7 +4835,7 @@ async function apply(ctx) {
 		// 原因：官方「设置 → 内置插件」是弹窗里的窄面板，把带 6 个页签的完整页面塞进去
 		// 会变成"多层嵌套的超 mini 管理器"（装机复测实测）。完整页面在侧边栏「插件管理」。
 		let openSidebarPanel = null;
-		scope.slots.inject("settings.plugins.tab", () => scope.slots.register({
+		if (takeoverOfficialPage) scope.slots.inject("settings.plugins.tab", () => scope.slots.register({
 			name: "settings.plugins.tab",
 			id: "pluginManagerPro",
 			// 1.1.6（item 3）：order 从 60 提到 5 —— 官方清单 tab（order 10）不再是设置首屏，
@@ -4825,7 +4852,7 @@ async function apply(ctx) {
 		}, SettingsEntryPanel));
 
 		// ② 侧边栏一级入口：接管内置插件页（profile patch 里已 `ui-plugin-manager: disabled`）
-		scope.slots.inject("sidebar.panellist", () => scope.slots.register({
+		if (takeoverOfficialPage) scope.slots.inject("sidebar.panellist", () => scope.slots.register({
 			name: "sidebar.panellist",
 			id: "plugins",
 			order: 0,
@@ -4834,7 +4861,7 @@ async function apply(ctx) {
 		}, PanelIcon));
 
 		// ③ 主面板 + 声明并托管内置页原来的 7 个 plugins.* 子槽位（第三方配置出口落到本页）
-		scope.slots.inject("main", function* () {
+		if (takeoverOfficialPage) scope.slots.inject("main", function* () {
 			yield scope.slots.register({
 				name: "main",
 				key: "plugins",
@@ -4852,8 +4879,8 @@ async function apply(ctx) {
 			}, PluginManagerProPage);
 		});
 
-		// ④ 与内置页保持互操作：别的插件用 pluginNavigation.openBundle(pkg) 跳转
-		ctx.inject(["layout"], (layoutScope) => {
+		// ④ 与内置页保持互操作：别的插件用 pluginNavigation.openBundle(pkg) 跳转（仅接管页面时）
+		if (takeoverOfficialPage) ctx.inject(["layout"], (layoutScope) => {
 			const layout = typeof layoutScope.get === "function" ? layoutScope.get("layout") : layoutScope.layout;
 			if (layout === undefined || typeof layout.selectPanel !== "function") return;
 			// 1.1.7：留给 apply 的拆解器/HMR 兜底（拆除时读当前面板、新代码 apply 后选回来）
@@ -4873,7 +4900,7 @@ async function apply(ctx) {
 			}));
 		});
 		// 1.1.7：若本插件刚被 HMR 拆过（见 restorePanelAfterReload 的说明），main 注册就绪后把页面选回来
-		restorePanelAfterReload();
+		if (takeoverOfficialPage) restorePanelAfterReload();
 	});
 	// 浮动救援球：设置页/其他 UI 插件损坏时仍可进入 /rescue 救援页。
 	// 支持指针拖动换位（localStorage 记忆）+ 双击打开；拖动超过阈值松手后不算点击，原地点击仍直接打开。
@@ -4947,6 +4974,7 @@ async function apply(ctx) {
 		document.body.appendChild(rescueBall);
 	}
 	return async () => {
+		released = true;
 		// 1.1.7：拆除前先记住“用户此刻正停在插件管理页”——HMR 换代码会把 main/plugins 注册摘掉，
 		// 布局随即把 activePanelId 清成 null（界面弹回会话）；新代码 apply 时 restorePanelAfterReload() 会选回来。
 		try {
@@ -4963,4 +4991,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT };
+export { PluginManagerTab, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, shouldTakeOverPluginPage, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT };

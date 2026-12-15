@@ -12,6 +12,37 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.2.3-desktop.1] - 2026-12-15（预发布·桌面通道）
+
+> 预发布（桌面通道）：`1.2.3-desktop.1` 的 semver 低于同核心正式版 `1.2.3`，不会顶掉 `latest`；本版只发布到 npm dist-tag `desktop`。 安装（桌面 profile 必须用桌面版自带 CLI `resources\runtime\cli\bin\dsh.cmd`）：`dsh plugin --profile desktop add dsh-drydock@desktop`（或显式 `@1.2.3-desktop.1`；桌面通道不要写“装最新版”）。n…
+
+### Added · 新增
+
+- `lib/remote.js` 的 snapshot 增加可选字段 `hostForm`（`web` / `desktop` / `unknown`）；旧宿主不返回该字段，客户端按网页版处理（本次**没有**新增 `hostWarnings`）。
+- `hostFormForSnapshot()` 只认当前 Host 的运行事实：`DSH_USER_AGENT_SUFFIX === "dsh-profile/desktop"` → 当前 profile 名（只有 `desktop` 算桌面；其它非空 profile 按 web，**克隆 profile 不会自证为桌面**）→ 缺 profile 名时回落首启画像缓存（`<DSH_HOME>/.drydock/host-profile.json`，TTL 30 天）。`DSH_DRYDOCK_HOST` 覆盖只服务诊断/画像，**不改** snapshot.hostForm（避免与 patch 的 profileContext 门控打架）。
+- 官方桌面不经过 open-boot 首启入口：`lib/index.js` 在 `desktop` profile 启动时惰性 `import("./host-profile.mjs")` 补写首启画像（失败不阻断；不碰 profile / 锁；遵守 host 入口不静态 import 的白名单）。
+- 守护/诊断侧仍可看到宿主形态与桌面壳版本（`host-descriptor` 维持独立只读视图）。
+
+### Changed · 变更
+
+- `cordis.patch.yml` 头注释：去掉过时的「`dsh-client-ui-slots` 会抛错」，改为「slots 由 renderer 提供；同名 key / 重复子槽位声明仍是硬冲突；桌面形态保留官方页」。
+- README / README.en / `docs/版本与轨道.md`：桌面 profile 安装命令旁写明使用桌面版自带 CLI（全局 `dsh` 会拒绝 `--profile desktop`）；README 版本行同步为 `1.2.3-desktop.1`。
+- `docs/COMPATIBILITY.md`、`docs/能力总览.md`、`docs/ARCHITECTURE.md`、`docs/USAGE.md`、`docs/宿主描述与桌面消歧.md`、`docs/兼容门禁-reviewed-hosts.md`：同步桌面状态（隔离引擎已验证 / 真实桌面 UI 未验收）、slots 服务口径、桌面壳版本口径（`desktop-runtime.json` 的 `release.version`，不是 Electron 版本）与条件化 patch 说明。
+- 本发布说明与 `CHANGELOG.md`（由 `tools/dev/gen-changelog.mjs` 生成，不手改）。
+
+### Fixed · 修复
+
+- `- id: ui-plugin-manager` 的 `disabled` 由静态 `true` 改为 boot 期条件表达式 `!!js "ctx.get('profileContext')?.name !== 'desktop'"`：**网页 / 其它 profile 仍停用官方页**（维持本包接管行为），**官方桌面（profile=`desktop`）保留官方插件页**；`profileContext` 缺失时 fail-closed（仍停用），不改变网页语义。
+- 判定用官方 `dsh-web-app`（0.2.2-rc.5）自己的桌面门控写法 `ctx.get('profileContext')?.name`；不检查 `profiles/desktop/lock`（官方桌面正常运行时没有 lock，它只是写入互斥的瞬态文件），也不用 `require`（`!!js` 求值环境里没有 `require`）。
+- 之前的坏路径：静态停用 + drydock 接管 → 桌面自带插件页/市场入口消失，而 drydock 在桌面又拒绝 pnpm 增删（单实例锁）；或官方 `PROTECTED_PLUGINS` 强行保留页面 → drydock 再注册同名 `main` key / `sidebar.panellist` id → 同名槽位硬冲突、插件页白屏。
+- 行 id 仍为 `drydock`（不占官方 `plugin-manager`），`- insert` 不变。
+- `settings.plugins.tab` / `sidebar.panellist` / `main`（key=`plugins`）三处 `slots.inject` 改为**仅在非桌面形态执行**：页面协议为 `dsh-app:` 或 `snapshot.hostForm === "desktop"` **任一命中**时跳过（同时跳过与 `layout` 的互操作 / 面板恢复）；旧宿主没有 `hostForm` 时照旧接管，桌面形态不再与官方页抢同名 key。
+- 桌面形态保留官方插件页；drydock 的救援球与后端能力（诊断 / 救援等）仍在，**不额外注册**「插件管理」入口。
+- `scope.slots` 服务由 `@deepseek-ai/dsh-client-ui-renderer` 提供（0.2.2 起已无独立的 `@deepseek-ai/dsh-client-ui-slots` 包）；**不新增包依赖**，`dsh.client.inject` 仍为 renderer / settings / locale / api-gateway。
+- hostForm 读取有 2 秒上限，读不到时按网页版处理；`apply` 的异步门控带移除后不注册的卫语句，避免释放后往 inactive ctx 挂槽位。
+
+> 完整发布说明：[`docs/releases/1.2.3-desktop.1.md`](docs/releases/1.2.3-desktop.1.md)
+
 ## [1.2.3] - 2026-12-10
 
 > 状态：已复核通过并发布（用户 2026-12-10 23:2x 明确同意后走 CI/OIDC）。发布记录见文末。 背景：上一版 1.2.2 曾在我未获授权时被推上 npm，已按用户指示 `npm unpublish` 撤回（`latest` 回到 1.2.1、 `dsh-drydock-1.2.2.tgz` 404、远端 tag `v1.2.2` 已删）。本次 1.2.3 的代码含 1.2.2 的全部改动。

@@ -682,6 +682,13 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	if (!(coldStats.hits > 0)) perfChecks.push(`同一份快照内没有去重命中（${perfEntries.length} 条目 / ${perfNames.length} 包）`);
 	if (JSON.stringify(perfCold) !== JSON.stringify(perfHot)) perfChecks.push("冷/热快照内容不同 → 缓存改变了输出语义");
 	if (JSON.stringify(perfAfterReset) !== JSON.stringify(perfCold)) perfChecks.push("清空缓存后重算与冷快照不同 → 存在隐藏状态");
+	// 1.2.3-desktop.1：snapshot 必须带 hostForm（web 夹具 → web），桌面 profile → desktop
+	if (perfCold.hostForm !== "web") perfChecks.push(`snapshot.hostForm 应为 web（夹具 profile），实际 ${JSON.stringify(perfCold.hostForm)}`);
+	const originalProfileName = perfSvc.location.profileName;
+	perfSvc.location.profileName = "desktop";
+	const desktopSnap = perfSvc.snapshot();
+	perfSvc.location.profileName = originalProfileName;
+	if (desktopSnap.hostForm !== "desktop") perfChecks.push(`desktop profile 的 snapshot.hostForm 应为 desktop，实际 ${JSON.stringify(desktopSnap.hostForm)}`);
 	if (perfChecks.length > 0) {
 		console.error("P-02 FAIL:\n - " + perfChecks.join("\n - "));
 		process.exit(1);

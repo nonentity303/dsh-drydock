@@ -11,7 +11,7 @@
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
 >
-> **本页对应版本：1.2.3（待复核，尚未发布）**（线上 `latest` 仍是 1.2.1；`desktop` 仍是 1.1.7-desktop.1）。以徽章为准：三个徽章是实时的 `latest` / `desktop` / `next` —— npm 页面或第三方目录（ADP 等）里的文档快照可能滞后。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
+> **本页对应版本：1.2.3-desktop.1（桌面通道预发布）**。线上 `latest` / `desktop` / `next` 的当前版本以三个实时徽章为准（npm 页面或第三方目录（ADP 等）里的文档快照可能滞后）。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
 
 ## 安装（30 秒）
 
@@ -22,7 +22,7 @@ dsh plugin --profile web add dsh-drydock@1.2.1
 dsh plugin --profile web add dsh-drydock
 
 # 桌面版（DSH Desktop，独立 profile；桌面通道 = npm dist-tag desktop）
-#   先启动一次桌面版 → 从系统托盘完全退出 → 用桌面版自带 CLI 执行 → 重开
+#   先启动一次桌面版 → 从系统托盘完全退出 → 用桌面版自带 CLI 执行（resources\runtime\cli\bin\dsh.cmd；全局 dsh 会拒绝 --profile desktop）→ 重开
 dsh plugin --profile desktop add dsh-drydock@desktop
 
 # 离线 tgz（GitHub Release 下载，或 npm pack 自建）

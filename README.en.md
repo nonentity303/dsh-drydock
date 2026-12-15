@@ -11,13 +11,13 @@
 
 > Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, deprecated on npm but not deleted) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows / macOS / Linux).
 >
-> **Current version: 1.2.3 (pending review, not published yet)** (npm `latest` is still 1.2.1; `desktop` is still 1.1.7-desktop.1). Trust the badges, not this line: they are the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
+> **Current version: 1.2.3-desktop.1 (desktop channel prerelease)**. Trust the badges: they show the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
 
 ## Install (30 seconds)
 
 ```sh
 dsh plugin --profile web add dsh-drydock@1.2.1   # web (stable = npm latest); after 24 h you may omit the version
-dsh plugin --profile desktop add dsh-drydock@desktop  # DSH Desktop: start it once, fully quit, use its own CLI, reopen
+dsh plugin --profile desktop add dsh-drydock@desktop  # DSH Desktop: start once, fully quit, use its bundled CLI (resources\runtime\cli\bin\dsh.cmd; the global dsh rejects --profile desktop), reopen
 dsh plugin --profile web add ./dsh-drydock-<version>.tgz  # offline tgz (GitHub Release or `npm pack`)
 dsh plugin --profile web add dsh-drydock@1.2.0   # roll back to the previous stable release
 dsh web                                          # restart to apply (client bundles load at engine startup)
