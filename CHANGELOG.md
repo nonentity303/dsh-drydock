@@ -27,7 +27,7 @@
 
 - `cordis.patch.yml` 头注释：去掉过时的「`dsh-client-ui-slots` 会抛错」，改为「slots 由 renderer 提供；同名 key / 重复子槽位声明仍是硬冲突；桌面形态保留官方页」。
 - README / README.en / `docs/版本与轨道.md`：桌面 profile 安装命令旁写明使用桌面版自带 CLI（全局 `dsh` 会拒绝 `--profile desktop`）；README 版本行同步为 `1.2.3-desktop.1`。
-- `docs/COMPATIBILITY.md`、`docs/能力总览.md`、`docs/ARCHITECTURE.md`、`docs/USAGE.md`、`docs/宿主描述与桌面消歧.md`、`docs/兼容门禁-reviewed-hosts.md`：同步桌面状态（隔离引擎已验证 / 真实桌面 UI 未验收）、slots 服务口径、桌面壳版本口径（`desktop-runtime.json` 的 `release.version`，不是 Electron 版本）与条件化 patch 说明。
+- `docs/COMPATIBILITY.md`、`docs/能力总览.md`、`docs/ARCHITECTURE.md`、`docs/USAGE.md`、`docs/宿主描述与桌面消歧.md`、`docs/兼容门禁-reviewed-hosts.md`：同步桌面状态（2026-12-15 真机安装重启后官方插件页显示、doctor 通过，C6 其余项待补）、slots 服务口径、桌面壳版本口径（`desktop-runtime.json` 的 `release.version`，不是 Electron 版本）与条件化 patch 说明。
 - 本发布说明与 `CHANGELOG.md`（由 `tools/dev/gen-changelog.mjs` 生成，不手改）。
 
 ### Fixed · 修复

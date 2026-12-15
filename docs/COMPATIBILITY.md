@@ -40,7 +40,7 @@
 | 通道（dist-tag） | 宿主形态 | 状态 | 验证程度 |
 | --- | --- | --- | --- |
 | `latest` / `next` | 网页 / 引擎宿主（3080 + 3081 启动器） | ✅ 正式支持 | 真机 + 隔离环境 + CI 全量回归 |
-| `desktop` | 官方桌面宿主（Windows / macOS，`dsh-app://app`） | ⚠️ 预发布通道 | **隔离引擎已验证 / 真实桌面 UI 未验收**：2026-12-15 在 0.2.2-rc.5 隔离 `DSH_HOME` 用 `runProfile` 启动验证（桌面 profile 保留官方 `ui-plugin-manager` 且 hostForm=desktop；网页 profile 仍停用官方页、官方 client 模块不在启动图）；真实桌面重启后的 UI 复核与 C6 完整链路待完成，复核表桌面行尚未写入 |
+| `desktop` | 官方桌面宿主（Windows / macOS，`dsh-app://app`） | ⚠️ 预发布通道 | **2026-12-15 真机安装/重启验证通过（部分），C6 未全项**：官方插件页仍在、drydock 显示于插件列表、doctor EXIT 0（hostDescriptor form=desktop、shell 0.2.2-rc.5）；图标修复经官方 `readPluginMeta` 验证（返回 data URL）。隔离引擎另验证网页 profile 仍停用官方页、官方 client 模块不在启动图。C6 其余项（能力表快照/救援预演/控制台核对）与复核表 desktop 行待补；预发布通道，尚非完整认证 |
 | `community` | 社区桌面发行版 | ⛔ **占位**（`enabled: false`） | 未定义形态；恢复前需先补宿主定义与核对表 |
 
 **首启环境探测（1.1.0 起）**：装完第一次启动会把判定结果写进 `<DSH_HOME>/.drydock/host-profile.json`

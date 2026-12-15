@@ -101,11 +101,10 @@ drydock 是**插件变更的事务执行器 + 实测证据生产者**，不是�
 
 - ✅ `web` 形态、内核 **0.2.2-rc.5** 已实测（本机 `~/.dsh/profiles/web`，`@deepseek-ai/dsh-app-boot` = 0.2.2-rc.5），
   规则 `dsh-web-0.2.2-rc.5`（`>=0.2.2-rc.5 <0.3.0-0`，上界沿宿主自己的兼容线）。
-- ⛔ **桌面形态（`form=desktop`）的真实桌面 UI 尚未验收，表里故意没有条目**。2026-12-15 已在隔离引擎
-  做过 P1/P3 验证（官方桌面 0.2.2-rc.5：桌面 profile 保留官方 `ui-plugin-manager`、`hostForm=desktop`；
-  网页 profile 仍停用官方页），但这不等于真机安装/UI 验收。所以桌面宿主上的 install/update
-  仍会得到 `unreviewed-host` 的拒绝。要开这个口子，必须先在真桌面完成一段真实的安装 + 启动 + 卸载，
-  并把 `form=desktop` + `kernelRange` + `shellRange` 写进表。
+- ⛔ **桌面形态（`form=desktop`）尚未写入复核表**：2026-12-15 已在官方桌面 0.2.2-rc.5 真机安装并重启
+  （官方插件页显示、drydock 列表、doctor 通过、图标修复），并在隔离引擎验证了 P1/P3；但 C6 完整项
+  （能力表快照 / 救援预演 / 完整卸载链路）尚未逐项跑完，且 preflight 的桌面壳版本缺口未闭环。
+  因此桌面宿主上的 install/update 仍按 `unreviewed-host` 拒绝；表仍不出 desktop 行。
 
 ## 7. 表怎么维护（人工，不自动生成）
 
@@ -188,5 +187,5 @@ node tools/dev/renew-reviewed-hosts.mjs --write --notes "1.1.5 续期：2026-12-
   能读包内 `package.json`，会做完整的 `requirements` 校验。
 - **peer-missing 只提醒**：`@deepseek-ai/dsh-*` peer 常常由宿主内置提供，本机解析不到不等于宿主不接受，
   因此只 warn、不拦。
-- **桌面形态真实 UI 尚未验收**：桌面形态目前一律 `unreviewed-host`（隔离引擎的 P1/P3 验证不等于真机验收）。
-  这不是实现缺陷，是证据缺口（见 §6）。
+- **桌面形态复核表尚未写入**：桌面形态目前一律 `unreviewed-host`（真机安装/重启与官方页显示已验证，
+  但 C6 完整项与 preflight 壳版本缺口未闭环）。这不是实现缺陷，是证据缺口（见 §6）。
