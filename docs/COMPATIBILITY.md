@@ -27,7 +27,7 @@
 | 0.1.6 及以后 | **1.2.3**（推荐）／ 1.1.x / 1.0.x | 官方 0.1.6 起内置插件管理页，本包在网页形态接管（停用 `ui-plugin-manager` + 用自己的行 id `drydock`）；官方桌面形态保留官方插件页；0.1.6-alpha.x 未单独实测 |
 | **0.1.7-rc.2 之前**（0.1.0-rc.6 ~ 0.1.5） | **不支持** | 本包的 `engines.dsh` 下界就是 `0.1.7-rc.2`；旧引擎请留在旧包名的历史版本（该包已挂弃用提示，包未删除） |
 
-> **一句话**：引擎 ≥ 0.1.7-rc.2 用 1.1.4。1.1.x 之间回退同一包名：`dsh plugin --profile web add dsh-drydock@1.1.3`。
+> **一句话**：引擎 ≥ 0.1.7-rc.2 且 `<0.3.0-0` 用 1.2.3（网页 `latest`；桌面通道预览 1.2.3-desktop.1）。**0.3.x 尚未支持**；1.2.x 之间回退同一包名：`dsh plugin --profile web add dsh-drydock@1.2.1`。
 
 - `engines.dsh` = `>=0.1.7-rc.2 <0.3.0-0`（`package.json`）。
 - 「已实测」记录来自彩排环境、干净环境装机报告与真机安装存档（`docs/releases/0.9.0-verify.md` 等）；开发工作区的 `upgrade-rehearsal/`、`audit/install-090/` 不进 npm 包。
@@ -77,6 +77,8 @@
 ## 六、升级引擎时的注意事项
 
 1. 引擎升级会重装 `@deepseek-ai/*`，管理器本身不用动；升级后**重启一次 `dsh web`**。
-2. 引擎跨大版本（如 0.2.x → 0.3.x）前先看 [releases/](releases/) 是否有对应说明；本包 1.2.x 的 `engines.dsh` 上界仍是 `<0.3.0-0`（0.3.x 未支持，等 0.3 稳定后再放宽）。
-3. 升级前建议记一次 `npx dsh-drydock --status` 的输出（含最后一条 `health.log`），出问题时便于对比。
-4. 引擎有内置插件管理器（≥0.1.6）；本包接管时靠 `cordis.patch.yml` 停用它（仅网页/非 desktop profile；官方桌面形态保留官方页）。若引擎改了这个内部行 id，本包需要跟随发版——请先看发布说明再升级引擎。
+2. 引擎跨大版本（如 0.2.x → 0.3.x）前先看 [releases/](releases/) 是否有对应说明；**0.3.x 尚未支持**：本包 1.2.x 的 `engines.dsh` 上界仍是 `<0.3.0-0`，0.3 的 profile 加载会跳过整个不满足要求的 bundle（连它的 patch 一起）。升级 0.3（含 0.3 稳定版）前必须已装 drydock 的 0.3 适配版；**不要**用 `compatibility.json` / `dsh plugin --profile web allow-version` 对当前 1.2.x 强行豁免当作已适配。
+3. DSH 0.3 自身把 Node 下限抬到 `^24.22.3 || >=26.13.1`（本包 `engines.node` 仍是 `>=22.12.0`）；升级 DSH 前先把 Node 升到位并备份 `~/.dsh`。
+4. 官方桌面版升到 0.3.x 后，`1.2.3-desktop.1` 同样会被跳过；桌面版自动更新前先确认 drydock 桌面通道已有适配版。
+5. 升级前建议记一次 `npx dsh-drydock --status` 的输出（含最后一条 `health.log`），出问题时便于对比。
+6. 引擎有内置插件管理器（≥0.1.6）；本包接管时靠 `cordis.patch.yml` 停用它（仅网页/非 desktop profile；官方桌面形态保留官方页）。若引擎改了这个内部行 id，本包需要跟随发版——请先看发布说明再升级引擎。

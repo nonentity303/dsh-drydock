@@ -1,28 +1,45 @@
 # 安装 / 更新 / 卸载 / 回退（docs/INSTALL.md）
 
-> 适用版本：**dsh-drydock 1.1.4**。安装方式与命令在 1.1.x 线内保持一致；版本号以 `package.json` 与 npm 为准（`npm view dsh-drydock version`）。
+> 适用版本：**dsh-drydock 1.2.3**（桌面通道预览：**1.2.3-desktop.1**）。安装方式与命令在 1.2.x 线内保持一致；版本号以 `package.json` 与 npm 的 dist-tags 为准（`npm view dsh-drydock dist-tags`）。
 > 环境要求与兼容矩阵见 [COMPATIBILITY.md](COMPATIBILITY.md)；权限与数据范围见 [SECURITY.md](SECURITY.md)。
+>
+> ⛔ **DSH 0.3.x 尚未支持（含即将发布的 0.3 稳定版）**：`engines.dsh` 上界仍是 `<0.3.0-0`，0.3 宿主会跳过整个 bundle（连它的 patch 一起）。升级 DSH 前先等适配版发布；当前验证宿主是 **0.2.2-rc.5**（DSH 0.3 另要求 Node `^24.22.3 || >=26.13.1`）。
 
 ## 一、推荐方式：用 `dsh plugin` 装进 profile
 
 ```sh
-# 1) 推荐：显式版本号，不会被 24 小时冷静期挡住
-dsh plugin --profile web add dsh-drydock@1.1.4
+# 1) 推荐：显式版本号，不会被 24 小时冷静期挡住（网页正式通道当前 = 1.2.3）
+dsh plugin --profile web add dsh-drydock@1.2.3
 
 # 2) 发版满 24 小时后，也可以用 latest
 dsh plugin --profile web add dsh-drydock
 
-# 3) 离线 tgz（GitHub Release 页下载，或在自己机器上 npm pack 生成）
-dsh plugin --profile web add ./dsh-drydock-1.1.4.tgz
+# 3) 离线 tgz（GitHub Release 页下载对应通道的 v1.2.3 资产，或在自己机器上 npm pack 生成）
+dsh plugin --profile web add ./dsh-drydock-1.2.3.tgz
 
-# 4) 回退上一个发布版（1.1.x 之间回退走同一包名，不需要旧包）
-dsh plugin --profile web add dsh-drydock@1.1.3
+# 4) 回退上一个正式版（1.2.x 之间回退走同一包名，不需要旧包；1.2.3 的上一个是 1.2.1）
+dsh plugin --profile web add dsh-drydock@1.2.1
 
 # 重启 web 生效（客户端 bundle 在引擎启动时加载）
 dsh web
 ```
 
 `<profile>` 默认是 `web`（即 `~/.dsh/profiles/web`）；用 `dsh plugin --help` 可查看本机 `dsh` 支持的全部参数。
+
+### 一之二、桌面版（官方 DSH Desktop，独立 `desktop` profile）
+
+```sh
+# 1) 先启动一次桌面版（初始化 desktop profile）→ 从系统托盘完全退出
+# 2) 用桌面版自带 CLI 执行（Windows 示例；按实际安装位置调整）
+"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add dsh-drydock@desktop
+# 3) 重新打开桌面版（桌面会热应用 profile 变更；改 profile 前先备份 package.json / cordis.patch.yml）
+```
+
+- 桌面通道 = npm dist-tag `desktop`（当前 `1.2.3-desktop.1`，预发布）；`@desktop` 解析被 24h 冷静期挡住时，显式写 `@1.2.3-desktop.1`。
+- **全局 `dsh` / 引擎 CLI 会拒绝 `--profile desktop`**（`profile "desktop" is managed exclusively by the Electron application`）；也可用桌面版自带插件页/市场安装。
+- **GitHub Release 离线包**：桌面通道资产是 `dsh-drydock-1.2.3-desktop.1.tgz`（Release `v1.2.3-desktop.1`，Pre-release），必须用桌面版自带 CLI 装进 `desktop` profile；网页版的 `dsh-drydock-1.2.3.tgz` 不要装进 `desktop` profile，反之亦然。
+- 桌面形态**保留官方插件页**（`cordis.patch.yml` 按 `profileContext.name` 条件化停用官方 `ui-plugin-manager`，只对 web 生效）；drydock 不注册侧边栏/设置入口，仅保留救援球与诊断/救援后端。入口与命令见 [能力总览](能力总览.md) §七。
+- 桌面端不接管插件页、不自启、不写 `node_modules`；`1.2.3-desktop.1` 仍属桌面通道预发布（C6 其余项与复核表 desktop 行待补）。
 
 ## 二、为什么必须用 `dsh plugin … add`，不要在 profile 里 `npm install`
 
@@ -36,12 +53,12 @@ dsh web
 
 pnpm 11 起默认有 24 小时冷静期（`minimumReleaseAge` 默认 1440 分钟）：**当天刚发布**的版本，不带版本号会解析到旧版本。三种处理：
 
-1. **显式写版本号**（最可靠）：`dsh plugin --profile web add dsh-drydock@1.1.4`；
+1. **显式写版本号**（最可靠）：`dsh plugin --profile web add dsh-drydock@1.2.3`；
 2. 把版本加入 profile 的 `pnpm-workspace.yaml`：
 
    ```yaml
    minimumReleaseAgeExclude:
-     - dsh-drydock@1.1.4
+     - dsh-drydock@1.2.3
    ```
 
 3. 等满 24 小时后再装 `latest`。
@@ -65,6 +82,8 @@ pnpm 11 起默认有 24 小时冷静期（`minimumReleaseAge` 默认 1440 分钟
 | 救援球 🛟 | 3080 右下角浮动按钮 | 可拖动换位（位置记忆），设置页损坏时的入口 |
 
 > 引擎内也注册了 `http://127.0.0.1:3080/rescue`，但它经宿主准入：**从应用内**进入正常，地址栏直开会被 403 拒绝。引擎起不来请用 3081。
+>
+> 桌面版（官方 DSH Desktop）**不注册以上引擎内入口**：官方插件页保留，drydock 以插件行显示；桌面入口与命令见 [能力总览](能力总览.md) §七。
 
 ## 六、更新
 
@@ -73,7 +92,10 @@ pnpm 11 起默认有 24 小时冷静期（`minimumReleaseAge` 默认 1440 分钟
 # 方式二：
 pnpm update dsh-drydock --latest --dir <profile>
 # 方式三（与安装相同，推荐显式版本号）：
-dsh plugin --profile web add dsh-drydock@1.1.4
+dsh plugin --profile web add dsh-drydock@1.2.3
+
+# 桌面版：用桌面自带插件页/市场更新，或用桌面版自带 CLI（全局 dsh 会拒绝 --profile desktop）
+"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add dsh-drydock@desktop
 ```
 
 更新源在引擎内按信任模型裁决（registry 权威、自定义源默认只兜底、明文源默认「明文 · 仅兜底」），完整口径见 [SECURITY.md](SECURITY.md) §3。
@@ -94,6 +116,7 @@ npx dsh-drydock --uninstall
 - 卸载前会先调用包内 `bin/open-boot.mjs --uninstall`（旧版本没有该能力 → 记为「已跳过」，不阻断卸载）。
 - 也可在 3080 管理台内卸载自己（走额外警告路径，自动清理开机自启，结果写入卸载报告）；**禁用**自己则必须去 3081 兜底页或命令行——3080 界面里不能自禁。
 - `--uninstall` 退出码：**0** 完成 / **1** 出错 / **2** 归属未确认（不动任何进程、保留 pid）；引擎 3080 与日志不动。
+- **桌面版卸载/回退**：首选在桌面版自带插件页/市场卸载 drydock；或用桌面版自带 CLI 移除；改 `profiles/desktop/package.json` 前先备份。**不建议直接回退到 `1.1.7-desktop.1`**（旧版的静态 patch 会在桌面形态重新停用官方插件页）。
 
 ## 八、开机自启与常驻（Windows 为主）
 
@@ -127,19 +150,20 @@ npx dsh-drydock --uninstall
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro
-dsh plugin --profile web add dsh-drydock@^1.1.4
+dsh plugin --profile web add dsh-drydock@1.2.3
 dsh web
 ```
 
-- 新包名 `dsh-drydock` 是唯一推荐入口；1.1.x 之间回退同一包名。
+- 新包名 `dsh-drydock` 是唯一推荐入口；1.2.x 之间回退同一包名。
 - 0.9.1（旧包 latest）上已有的弃用提示保留，指向 `^1.0.4`。
 
 ## 十一、核对版本
 
 ```sh
-npm view dsh-drydock version                 # npm 上已发布的版本
-npm view dsh-drydock dist-tags               # latest / next 轨道
-cat ~/.dsh/profiles/web/package.json         # profile 里实际装的版本
+npm view dsh-drydock dist-tags               # latest / desktop / next 三个通道
+cat ~/.dsh/profiles/web/package.json         # web profile 里实际装的版本
+# 桌面 profile 用桌面版自带 CLI 查看：
+"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop list
 ```
 
 发布说明与逐版变更见 [releases/](releases/) 与 [CHANGELOG.md](../CHANGELOG.md)。
