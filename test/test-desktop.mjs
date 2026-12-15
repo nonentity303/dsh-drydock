@@ -9,7 +9,7 @@
  *
  * 只读、离线；无网络、无 spawn。
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
@@ -47,6 +47,21 @@ ok(/- insert:\s*\n\s*- id: drydock\s*\n\s*name: 'dsh-drydock'/.test(patch), "ins
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 ok(pkg.engines?.dsh === ">=0.1.7-rc.2 <0.3.0-0", `engines.dsh 应为 >=0.1.7-rc.2 <0.3.0-0（0.2.2 在范围内、0.3 未承诺），实际 ${pkg.engines?.dsh}`);
 ok(pkg.version.includes("-desktop."), `桌面通道版本号应带 -desktop.N，实际 ${pkg.version}`);
+
+// ---- 2bis) 官方插件页图标：包根 manifest.icon 必须在包内且是可解码的 SVG ----
+// 官方插件页（含桌面形态）由 @deepseek-ai/dsh-app-boot 的 readPluginMeta 读取 icon 字段并转 data URL；
+// 没有 icon 字段时页面保留默认占位图（本轮修复：drydock 在官方插件启停栏不显示自己的 logo）。
+const iconRel = pkg.icon;
+ok(typeof iconRel === "string" && iconRel !== "", "package.json 缺 icon 字段（官方插件页不会显示 drydock logo）");
+ok(!iconRel.startsWith("/") && !/^[A-Za-z][A-Za-z\d+.-]*:/.test(iconRel), "icon 必须是相对路径");
+const iconPath = join(ROOT, iconRel);
+ok(existsSync(iconPath), `icon 文件不存在：${iconRel}`);
+const iconSize = statSync(iconPath).size;
+ok(iconSize > 0 && iconSize <= 256 * 1024, `icon 必须 ≤256 KiB，实际 ${iconSize}`);
+const iconText = readFileSync(iconPath, "utf8").trimStart();
+ok(iconText.startsWith("<svg"), "icon 应为 SVG（logo.svg）");
+ok(!iconText.includes("currentColor") && !iconText.includes("href="), "icon SVG 必须自包含（不含 currentColor/外部 href）");
+ok(Array.isArray(pkg.files) && pkg.files.includes("assets"), "files 白名单必须包含 assets（否则图标不随包发布）");
 
 // ---- 3) remote snapshot 契约：hostForm 可选 ----
 const { TYPERT_REMOTE } = await import("../lib/remote.js");

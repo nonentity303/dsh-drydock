@@ -40,6 +40,8 @@
 - 桌面形态保留官方插件页；drydock 的救援球与后端能力（诊断 / 救援等）仍在，**不额外注册**「插件管理」入口。
 - `scope.slots` 服务由 `@deepseek-ai/dsh-client-ui-renderer` 提供（0.2.2 起已无独立的 `@deepseek-ai/dsh-client-ui-slots` 包）；**不新增包依赖**，`dsh.client.inject` 仍为 renderer / settings / locale / api-gateway。
 - hostForm 读取有 2 秒上限，读不到时按网页版处理；`apply` 的异步门控带移除后不注册的卫语句，避免释放后往 inactive ctx 挂槽位。
+- 官方桌面插件启停栏的卡片/行由 `@deepseek-ai/dsh-app-boot` 的 `readPluginMeta` 读取包根 `package.json.icon`（或导出 `<pkg>/icon`）并转成 data URL；drydock 之前没有 `icon` 字段，官方页只能显示默认占位图。
+- 本版在包根增加 `"icon": "./assets/logo.svg"`，并把 README 同款品牌 logo（DeepSeek 白鲸 + 插件货箱）放进包内 `assets/logo.svg`（`files` 白名单已有 `assets`）。网页形态的 drydock 自管页面原本就内联同一 logo mark，不受影响。
 
 > 完整发布说明：[`docs/releases/1.2.3-desktop.1.md`](docs/releases/1.2.3-desktop.1.md)
 
