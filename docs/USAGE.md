@@ -95,6 +95,7 @@
   其余情况给「从 npm 直装」兜底（合法 npm 名才显示）。
 - **装后防砖校验**：自动验证 `dsh.bundle` / `dsh.client` 清单，缺失自动卸载；pnpm hoist 漂移 / `minimumReleaseAge` 陷阱自动恢复。
 - **README / 仓库入口与自荐提示（1.2.4 起）**：结果卡片按「GitHub 仓库（`repository`/`homepage` 规范化）→ 其他 https 主页 → npm 包页」挑一个安全外链，统一新标签打开（`rel="noopener noreferrer"`）；列表顶部有「给个 Star」提示条，✕ 仅本次隐藏，「不再提示」把 `dsh-drydock.marketPromo.v1=dismissed` 写进浏览器 localStorage（清站点数据可恢复显示）。只作用于本管理器市场页，桌面官方页不显示。
+- **安装先预演（1.2.4 起）**：点「安装 → 确认」后不再直接写当前环境，而是弹出「预演并安装」对话框：宿主先解析精确版本（npm 补最新版 / GitHub 暂存 `latest` release 的 tgz），过宿主版本门禁与下载来源校验，再在隔离环境里把同一份制品装一遍、起一遍；**只有预演通过并点「立即安装」才会用同一份已经校验的制品执行真实安装**（`marketRehearse` → `marketRehearseStatus` 轮询 → `marketCommitInstall`），同一时刻只允许一个预演，结果 10 分钟过期需重试。旧宿主没有这些 RPC 时明确提示后回退为原来的直装；连接中断时预演仍在宿主后台跑完，可重试或重新发起。
 
 ## 六、兜底页（3081 `/plugins`，1.0 新增）
 

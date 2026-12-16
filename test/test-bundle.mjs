@@ -141,6 +141,71 @@ const methods = new Map(TYPERT_REMOTE.descriptors.map((d) => [d.method, d]));
 	}
 	console.log("W13 BUNDLE OK: 市场 README/仓库入口与自荐提示条（含 zh/en 文案与 localStorage 键）已进包");
 }
+// ---- W14（1.2.4）：市场安装预演 RPC 契约（marketRehearse / marketRehearseStatus / marketCommitInstall）与进包
+{
+	const w14Failures = [];
+	for (const name of ["marketRehearse", "marketRehearseStatus", "marketCommitInstall"]) {
+		if (!methods.has(name)) w14Failures.push(`no ${name} descriptor`);
+	}
+	const rehearse = methods.get("marketRehearse");
+	if (rehearse) {
+		if (rehearse.parameters.length !== 1 || rehearse.parameters[0].name !== "target") w14Failures.push("marketRehearse should take (target)");
+		try {
+			rehearse.parameters[0].codec.schema.parse({ name: "dsh-market", npm: "dshmarket", url: "https://github.com/dsh-market/dsh-market", version: "1.2.1" });
+		} catch (error) {
+			w14Failures.push("marketRehearse target schema rejects version fixture: " + error.message);
+		}
+		const passFixture = {
+			key: "mkt-1", state: "pass", ok: true, phase: "cleanup", ms: 1200, port: 33111, profile: "p",
+			spec: "dshmarket@1.2.1", reason: null, logTail: null, startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:01.000Z",
+			steps: [{ phase: "prepare", ok: true, ms: 5, detail: "" }], packageName: "dshmarket", method: "npm", version: "1.2.1", code: null, expiresAt: "2099-01-01T00:00:00.000Z"
+		};
+		try {
+			rehearse.result.schema.parse(passFixture);
+		} catch (error) {
+			w14Failures.push("marketRehearse result schema rejects pass fixture: " + error.message);
+		}
+		for (const state of ["idle", "running", "pass", "fail"]) {
+			try {
+				rehearse.result.schema.parse({ ...passFixture, state });
+			} catch (error) {
+				w14Failures.push(`marketRehearse result schema rejects state ${state}: ` + error.message);
+			}
+		}
+		try {
+			rehearse.result.schema.parse({ ...passFixture, state: "bogus" });
+			w14Failures.push("marketRehearse result schema should reject an unknown state (\"bogus\")");
+		} catch { /* expected rejection */ }
+	}
+	const status = methods.get("marketRehearseStatus");
+	if (status && (status.parameters.length !== 1 || status.parameters[0].name !== "key")) w14Failures.push("marketRehearseStatus should take (key)");
+	const commit = methods.get("marketCommitInstall");
+	if (commit) {
+		if (commit.parameters.length !== 1 || commit.parameters[0].name !== "key") w14Failures.push("marketCommitInstall should take (key)");
+		try {
+			commit.result.schema.parse({ status: "installed", packageName: "dshmarket", url: "https://registry.npmjs.org/dshmarket", method: "npm", message: "ok", code: null });
+		} catch (error) {
+			w14Failures.push("marketCommitInstall result schema rejects installed fixture: " + error.message);
+		}
+		try {
+			commit.result.schema.parse({ status: "failed", packageName: "dshmarket", url: null, method: "npm", message: "x", code: "commit-failed" });
+		} catch (error) {
+			w14Failures.push("marketCommitInstall result schema rejects failed+code fixture: " + error.message);
+		}
+	}
+	const decodedW14 = code.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+	if (!decodedW14.includes("marketRehearse")) w14Failures.push("client.js 缺 marketRehearse（预演 RPC 未进包）");
+	for (const key of ["marketRehearseDialogTitle", "marketRehearseUnavailable", "marketRehearsePassHint", "marketRehearseInstallNow"]) {
+		const occurrences = decodedW14.split(`${key}:`).length - 1;
+		if (occurrences < 2) w14Failures.push(`client.js 的 zh/en 字典缺 ${key}（出现 ${occurrences} 次）`);
+	}
+	if (!decodedW14.includes("预演并安装") || !decodedW14.includes("Rehearse & install")) w14Failures.push("client.js 缺 zh/en 安装预演文案");
+	if (w14Failures.length > 0) {
+		console.error("W14 BUNDLE FAIL:\n - " + w14Failures.join("\n - "));
+		process.exit(1);
+	}
+	console.log("W14 BUNDLE OK: marketRehearse/marketRehearseStatus/marketCommitInstall 契约与 zh/en 安装预演文案已进包");
+}
 const failures = [];
 if (methods.has("marketCatalog")) failures.push("legacy marketCatalog descriptor still present");
 
@@ -638,6 +703,8 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	// gzip 预算按 1.2.4 验收口径收紧到 100,000 B（不抬预算）；client.js 不得再含 zod（见上方 W3 WIRE 断言）。
 	// 2026-12-16（1.2.4 / W13）：市场页 README/仓库入口（lib/market-links.mjs）+ 自荐提示条 + zh/en 文案，
 	// 体积 189,010 B / gzip 47,926 B / 17 行（仍在 raw 393 KB、gzip 100 KB 内）。
+	// 2026-12-16（1.2.4 / W14）：市场安装预演对话框（复用 ShadowUpdateDialog mode="install"）+ 预演状态轮询 + zh/en 文案，
+	// 体积 195,659 B / gzip 49,252 B / 19 行（仍在 raw 393 KB、gzip 100 KB 内）。
 	if (bytes > 393000) sizeChecks.push(`client.js 仍偏大：${bytes} B（minify 后；当前预算 ≤ 393 KB）`);
 	if (gzip > 100000) sizeChecks.push(`gzip 仍偏大：${gzip} B（minify 后；当前预算 ≤ 100 KB）`);
 	// 未 minify 的产物是 1.8 万行；minify 后个位数~几十行
