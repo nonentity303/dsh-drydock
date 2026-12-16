@@ -1,0 +1,556 @@
+#!/usr/bin/env node
+/**
+ * test-slots03.mjs — W4（1.3.0）0.3 槽位适配验收：
+ *   1) settings.section 入口迁移（0.2.2 / 0.3 都注册，不再用已消失的 settings.plugins.tab）；
+ *   2) 0.2.2-like 只声明 7 个 plugins.* children，0.3-like 声明 10 个（含 add.actions/tab/item.control）；
+ *   3) pluginNavigation provide {openList, openItem, openBundle}；
+ *   4) 可选槽位注入缺失（同步抛错 / rejection）时 main 与 sidebar.panellist 仍成功注册；
+ *   5) 渲染位：plugins.add.actions / plugins.tab / plugins.item.control 按 0.3 语义出槽；
+ *   6) 桌面门控不变（shouldTakeOverPluginPage 桌面不接管）；
+ *   7) dsh.client.inject 4 包 + client.jsx inject 表保持。
+ *
+ * 只读、离线；无网络、无 spawn。用法：node test/test-slots03.mjs
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+process.chdir(ROOT);
+const require = createRequire(import.meta.url);
+let checks = 0;
+function ok(condition, message) {
+	checks += 1;
+	if (!condition) throw new Error(message);
+}
+const sorted = (list) => [...list].sort();
+
+const bundlePath = join(ROOT, "lib", "client.js");
+if (!existsSync(bundlePath)) {
+	console.error("[错误] 缺 lib/client.js：先跑 `node build.mjs`。");
+	process.exit(1);
+}
+
+// ---- 1. 加载 client bundle（vm，不依赖 jsdom；渲染测试随后另建 jsdom 环境）----
+let handoff = null;
+const sandbox = {
+	window: {
+		__ModuleLoader__: {
+			load: (h) => {
+				handoff = h;
+			}
+		},
+		navigator: { language: "en-US" },
+		__events: [],
+		addEventListener: () => {},
+		removeEventListener: () => {},
+		dispatchEvent: (event) => {
+			sandbox.window.__events.push(event);
+			return true;
+		}
+	},
+	CustomEvent: class CustomEvent {
+		constructor(type, init) {
+			this.type = type;
+			this.detail = init ? init.detail : undefined;
+		}
+	},
+	console,
+	URL,
+	setTimeout,
+	clearTimeout,
+	setInterval,
+	clearInterval
+};
+vm.runInNewContext(readFileSync(bundlePath, "utf8"), sandbox, { filename: "lib/client.js" });
+ok(handoff !== null, "client bundle 未注册 __ModuleLoader__");
+const C = handoff.factory((id) => require(id));
+const {
+	PluginManagerTab,
+	PluginManagerProPage,
+	OfficialPluginsPanel,
+	apply,
+	inject,
+	shouldTakeOverPluginPage,
+	detectModernPluginSlots,
+	pluginSlotChildren,
+	safeSlotInject,
+	safeRenderSlot
+} = C;
+for (const [name, fn] of Object.entries({ PluginManagerTab, PluginManagerProPage, OfficialPluginsPanel, apply, shouldTakeOverPluginPage, detectModernPluginSlots, pluginSlotChildren, safeSlotInject, safeRenderSlot })) {
+	ok(typeof fn === "function", `client 导出缺函数：${name}`);
+}
+
+// ---- 2. 静态契约 ----
+const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+const clientInject = pkg.dsh?.client?.inject;
+ok(Array.isArray(clientInject), "package.json 缺 dsh.client.inject");
+ok(JSON.stringify(sorted(clientInject)) === JSON.stringify(sorted([
+	"@deepseek-ai/dsh-client-ui-renderer",
+	"@deepseek-ai/dsh-client-ui-settings",
+	"@deepseek-ai/dsh-client-locale",
+	"@deepseek-ai/dsh-api-gateway"
+])), "dsh.client.inject 4 包清单不符");
+ok(JSON.stringify(inject) === JSON.stringify(["slots", "locale", "remote"]), "client.jsx inject 表被改动");
+
+const src = readFileSync(join(ROOT, "src", "client.jsx"), "utf8");
+ok(!src.includes('registerSettingsEntry("settings.plugins.tab")') && !src.includes('slots.inject("settings.plugins.tab"') && !src.includes('name: "settings.plugins.tab"'), "client.jsx 仍注册已消失的 settings.plugins.tab");
+ok(src.includes('"settings.section"'), "client.jsx 未注册 settings.section");
+for (const slot of ["plugins.add.actions", "plugins.tab", "plugins.item.control"]) {
+	ok(src.includes(`"${slot}"`), `client.jsx 缺少 0.3 新槽位渲染/声明：${slot}`);
+}
+ok(src.includes("openList") && src.includes("openItem") && src.includes("openBundle"), "pluginNavigation 缺少 openList/openItem/openBundle");
+ok(src.includes('safeSlotInject(scope, "sidebar.panellist"'), "sidebar.panellist 未走安全注入");
+ok(src.includes('safeSlotInject(scope, "main"'), "main 未走安全注入");
+ok(/shouldTakeOverPluginPage\(pageProtocol, hostForm\)/.test(src), "桌面门控判断被改动");
+ok(shouldTakeOverPluginPage("dsh-app:", "web") === false && shouldTakeOverPluginPage("http:", "desktop") === false && shouldTakeOverPluginPage("http:", "web") === true, "shouldTakeOverPluginPage 行为被改动");
+
+// ---- 3. 纯函数：children 集合 / 版本探测 / 安全注入 / 安全渲染 ----
+const legacyKeys = sorted(Object.keys(pluginSlotChildren(false)));
+ok(JSON.stringify(legacyKeys) === JSON.stringify(sorted([
+	"plugins.item", "plugins.bundle.activation", "plugins.bundle.config", "plugins.row.config",
+	"plugins.detail.actions", "plugins.detail.badge", "plugins.detail.section"
+])), "0.2.x children 应保持旧 7 个");
+const modern = pluginSlotChildren(true);
+const modernKeys = sorted(Object.keys(modern));
+ok(JSON.stringify(modernKeys) === JSON.stringify(sorted([
+	"plugins.add.actions", "plugins.tab", "plugins.item", "plugins.item.control",
+	"plugins.bundle.activation", "plugins.bundle.config", "plugins.row.config",
+	"plugins.detail.actions", "plugins.detail.badge", "plugins.detail.section"
+])), "0.3+ children 应为 10 个");
+ok(modern["plugins.add.actions"].kind === "list" && modern["plugins.add.actions"].scope === "root", "plugins.add.actions 应为 list/root");
+ok(modern["plugins.tab"].kind === "list" && modern["plugins.tab"].scope === "root", "plugins.tab 应为 list/root");
+ok(modern["plugins.item.control"].kind === "keyed" && modern["plugins.item.control"].scope === "root", "plugins.item.control 应为 keyed/root");
+
+{
+	const saved = sandbox.window.__DSH_BOOT__;
+	sandbox.window.__DSH_BOOT__ = { release: { version: "0.2.2-rc.5" } };
+	ok(detectModernPluginSlots({}) === false, "0.2.2 应判 legacy");
+	sandbox.window.__DSH_BOOT__ = { release: { version: "0.3.0-rc.2" } };
+	ok(detectModernPluginSlots({}) === true, "0.3.0 应判 modern");
+	sandbox.window.__DSH_BOOT__ = { release: { version: "0.10.0" } };
+	ok(detectModernPluginSlots({}) === true, "0.10 应判 modern");
+	delete sandbox.window.__DSH_BOOT__;
+	ok(detectModernPluginSlots({ specOf: (name) => (name === "settings.section" ? {} : undefined) }) === true, "无版本时仅声明 settings.section 应判 modern");
+	ok(detectModernPluginSlots({ specOf: (name) => (name === "settings.section" || name === "settings.plugins.tab" ? {} : undefined) }) === false, "无版本时仍有 settings.plugins.tab 应判 legacy");
+	ok(detectModernPluginSlots({}) === false, "探测失败应回落 0.2.x");
+	if (saved === undefined) delete sandbox.window.__DSH_BOOT__;
+	else sandbox.window.__DSH_BOOT__ = saved;
+}
+{
+	ok(safeSlotInject(null, "x", () => {}) === null, "safeSlotInject 对空 scope 应返回 null");
+	ok(safeSlotInject({ slots: {} }, "x", () => {}) === null, "slots.inject 缺失应返回 null");
+	let thrown = false;
+	try {
+		safeSlotInject({ slots: { inject: () => { throw new Error("missing slot (test)"); } } }, "x", () => ({}));
+	} catch { thrown = true; }
+	ok(!thrown, "safeSlotInject 不得让同步抛错外溢");
+	const rejected = safeSlotInject({ slots: { inject: () => Promise.reject(new Error("missing slot (test)")) } }, "x", () => ({}));
+	ok(rejected !== null && typeof rejected.then === "function", "safeSlotInject 应返回 promise 供 catch");
+	await rejected.catch(() => {});
+	ok(safeRenderSlot(undefined, "x", {}) === null, "safeRenderSlot 无 renderSlot 应返回 null");
+	ok(safeRenderSlot(() => { throw new Error("render boom"); }, "x", {}) === null, "safeRenderSlot 抛错应降级 null");
+	ok(safeRenderSlot(() => "ok", "x", {}) === "ok", "safeRenderSlot 正常返回值透传");
+}
+
+// ---- 4. apply(ctx) 行为断言：0.2.2-like / 0.3-like / 缺失槽位 / 桌面门控 ----
+const runApply = async ({
+	version,
+	slotsSpec,
+	pid = "http:",
+	hostForm = "web",
+	failInject = {},
+	tabEntries = []
+} = {}) => {
+	sandbox.window.location = { protocol: pid };
+	if (version === undefined) delete sandbox.window.__DSH_BOOT__;
+	else sandbox.window.__DSH_BOOT__ = { release: { version }, entries: [] };
+	sandbox.window.__events = [];
+	const warnings = [];
+	const savedConsole = sandbox.console;
+	sandbox.console = {
+		warn: (...args) => warnings.push(args.map((v) => String(v)).join(" ")),
+		log: () => {},
+		error: () => {}
+	};
+	const injected = [];
+	const registrations = [];
+	const pending = [];
+	const injectCalls = [];
+	const layoutState = { selectPanels: [], provided: null };
+	const slots = {
+		inject: (name, callback) => {
+			injected.push(name);
+			if (failInject[name] === "throw") throw new Error(`slot ${name} missing (test)`);
+			if (failInject[name] === "reject") return Promise.reject(new Error(`slot ${name} rejected (test)`));
+			try {
+				const r = callback();
+				if (r !== null && r !== undefined && typeof r.next === "function") {
+					const step = r.next();
+					if (step !== null && step !== undefined && step.value !== null && step.value !== undefined && typeof step.value.then === "function") {
+						step.value.catch(() => {});
+					}
+				}
+			} catch { /* 记录注册即可 */ }
+			return () => {};
+		},
+		register: (options) => {
+			registrations.push(options);
+			return () => {};
+		},
+		entriesOfSlot: (name) => (name === "plugins.tab" ? tabEntries : []),
+		getVersion: () => 0,
+		subscribe: () => () => {},
+		specOf: (name) => (slotsSpec && Object.prototype.hasOwnProperty.call(slotsSpec, name) ? slotsSpec[name] : undefined)
+	};
+	const locale = {
+		register: () => () => {},
+		bind: () => (key) => key,
+		getSnapshot: () => ({ revision: 0 }),
+		subscribe: () => () => {}
+	};
+	const remote = {
+		$mount: async () => async () => {},
+		pluginManagerPro: {
+			list: async () => ({ ok: true, value: { profileName: hostForm === "desktop" ? "desktop" : "web", hostForm, entries: [], sources: [] } })
+		}
+	};
+	const makeScope = () => ({
+		remote,
+		locale,
+		slots,
+		effect: (fn) => {
+			const dispose = fn();
+			return () => {
+				if (typeof dispose === "function") dispose();
+			};
+		}
+	});
+	const ctx = {
+		remote,
+		locale,
+		slots,
+		inject: (deps, callback) => {
+			injectCalls.push(Array.isArray(deps) ? deps.join(",") : String(deps));
+			const scope = makeScope();
+			if (Array.isArray(deps) && deps.includes("layout")) {
+				scope.layout = { selectPanel: (id) => layoutState.selectPanels.push(id) };
+				scope.reflect = { provide: (name, value) => { layoutState.provided = { name, value }; return () => {}; } };
+				scope.get = () => undefined;
+			}
+			const result = callback(scope);
+			if (result !== undefined && result !== null && typeof result.then === "function") pending.push(result);
+			return { dispose: async () => {} };
+		}
+	};
+	try {
+		const dispose = await apply(ctx);
+		await Promise.all(pending);
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		await dispose();
+	} finally {
+		sandbox.console = savedConsole;
+	}
+	const main = registrations.find((r) => r.name === "main");
+	return {
+		injected,
+		registrations,
+		main,
+		settings: registrations.find((r) => r.name === "settings.section"),
+		layout: injectCalls.includes("layout"),
+		provided: layoutState.provided,
+		selectPanels: layoutState.selectPanels,
+		warnings,
+		events: sandbox.window.__events
+	};
+};
+
+const expectedSlots = sorted(["settings.section", "sidebar.panellist", "main"]);
+const assertNav = (result, label) => {
+	ok(result.provided !== null && result.provided.name === "pluginNavigation", `${label}：未 provide pluginNavigation`);
+	const nav = result.provided.value;
+	ok(typeof nav.openList === "function" && typeof nav.openItem === "function" && typeof nav.openBundle === "function", `${label}：pluginNavigation 缺 openList/openItem/openBundle`);
+	result.selectPanels.length = 0;
+	nav.openList();
+	ok(JSON.stringify(result.selectPanels) === JSON.stringify(["plugins"]), `${label}：openList 应选 plugins 面板`);
+	nav.openItem("acme-mod");
+	ok(result.selectPanels.length === 2 && result.selectPanels[1] === "plugins", `${label}：openItem 应先选 plugins 面板`);
+	const lastEvent = result.events[result.events.length - 1];
+	ok(lastEvent && lastEvent.type === "dsh-drydock:open-plugin-item" && lastEvent.detail?.id === "acme-mod", `${label}：openItem 应派发 open-plugin-item 事件`);
+	nav.openBundle("acme-mod");
+	ok(result.selectPanels[result.selectPanels.length - 1] === "plugins", `${label}：openBundle 兼容路径失效`);
+};
+
+// 4a) 0.2.2-like：有 settings.section + settings.plugins.tab（官方旧清单声明）
+const legacy = await runApply({
+	version: "0.2.2-rc.5",
+	slotsSpec: { "settings.section": { kind: "list" }, "settings.plugins.tab": { kind: "list" } }
+});
+ok(JSON.stringify(sorted(legacy.injected)) === JSON.stringify(expectedSlots), "0.2.2-like：应只注入 settings.section/sidebar.panellist/main");
+ok(JSON.stringify(sorted(Object.keys(legacy.main.children))) === JSON.stringify(legacyKeys), "0.2.2-like：main children 应保持 7 个旧槽位");
+ok(legacy.settings.inject().modernSlots === false, "0.2.2-like：modernSlots 应为 false");
+ok(legacy.settings.inject().pluginTabsSource.getSnapshot().length === 0, "0.2.2-like：pluginTabsSource 应为空源");
+assertNav(legacy, "0.2.2-like");
+ok(legacy.warnings.length === 0, `0.2.2-like：不应有注入告警（${legacy.warnings.join(" | ")}）`);
+
+// 4b) 0.3-like：settings.plugins.tab 消失、settings.section 存在、plugins.tab 有第三方页签
+const tabEntries = [{ options: { id: "tp", label: () => "TP Tab" } }];
+const modernRun = await runApply({
+	version: "0.3.0-rc.2",
+	slotsSpec: { "settings.section": { kind: "list" }, "plugins.add.actions": {}, "plugins.tab": {}, "plugins.item.control": {} },
+	tabEntries
+});
+ok(JSON.stringify(sorted(modernRun.injected)) === JSON.stringify(expectedSlots), "0.3-like：应注入 settings.section/sidebar.panellist/main");
+ok(JSON.stringify(sorted(Object.keys(modernRun.main.children))) === JSON.stringify(modernKeys), "0.3-like：main children 应为 10 个");
+ok(modernRun.main.children["plugins.item.control"].kind === "keyed", "0.3-like：item.control 声明应保留 kind=keyed");
+const modernSettingsProps = modernRun.settings.inject();
+ok(modernSettingsProps.modernSlots === true, "0.3-like：modernSlots 应为 true");
+ok(JSON.stringify(modernSettingsProps.pluginTabsSource.getSnapshot()) === JSON.stringify([{ id: "tp", label: "TP Tab" }]), "0.3-like：pluginTabsSource 应读到 plugins.tab 注册项");
+assertNav(modernRun, "0.3-like");
+ok(modernRun.warnings.length === 0, `0.3-like：不应有注入告警（${modernRun.warnings.join(" | ")}）`);
+ok(modernRun.events.length >= 1, "0.3-like：openItem 应派发事件");
+
+// 4c) 无版本信号时靠槽位探测（只有 settings.section、无旧 tab）
+const probed = await runApply({
+	slotsSpec: { "settings.section": { kind: "list" } }
+});
+ok(JSON.stringify(sorted(Object.keys(probed.main.children))) === JSON.stringify(modernKeys), "无版本+仅 section：应判 0.3 并声明 10 children");
+ok(probed.settings.inject().modernSlots === true, "无版本+仅 section：modernSlots=true");
+
+// 4d) 缺失槽位：settings.section 同步抛错 / rejection / sidebar.panellist 抛错，main 仍注册
+const thrown = await runApply({
+	version: "0.3.0-rc.2",
+	slotsSpec: { "settings.section": {} },
+	failInject: { "settings.section": "throw" }
+});
+ok(JSON.stringify(sorted(thrown.injected)) === JSON.stringify(expectedSlots), "缺失 settings.section（throw）：其余槽位仍尝试注入");
+ok(thrown.main !== undefined, "缺失 settings.section（throw）：main 仍应注册成功");
+ok(thrown.registrations.some((r) => r.name === "sidebar.panellist"), "缺失 settings.section（throw）：sidebar.panellist 仍应注册");
+ok(thrown.warnings.some((w) => w.includes("settings.section")), "缺失 settings.section（throw）：应记日志");
+
+const rejectedSlot = await runApply({
+	version: "0.3.0-rc.2",
+	slotsSpec: { "settings.section": {} },
+	failInject: { "settings.section": "reject" }
+});
+ok(rejectedSlot.main !== undefined && rejectedSlot.registrations.some((r) => r.name === "sidebar.panellist"), "缺失 settings.section（reject）：main/sidebar 仍应注册");
+ok(rejectedSlot.warnings.some((w) => w.includes("settings.section")), "缺失 settings.section（reject）：应记日志");
+
+const sidebarFailed = await runApply({
+	version: "0.3.0-rc.2",
+	slotsSpec: { "settings.section": {} },
+	failInject: { "sidebar.panellist": "throw" }
+});
+ok(sidebarFailed.registrations.some((r) => r.name === "settings.section"), "缺失 sidebar.panellist：settings.section 仍注册");
+ok(sidebarFailed.main !== undefined, "缺失 sidebar.panellist：main 仍注册");
+ok(sidebarFailed.warnings.some((w) => w.includes("sidebar.panellist")), "缺失 sidebar.panellist：应记日志");
+
+// 4e) 桌面门控不变
+const desk = await runApply({ version: "0.3.0-rc.2", slotsSpec: { "settings.section": {} }, hostForm: "desktop" });
+ok(desk.injected.length === 0 && desk.layout === false && desk.registrations.length === 0, "hostForm=desktop 时不得注册插件页槽位");
+const appProto = await runApply({ version: "0.3.0-rc.2", slotsSpec: { "settings.section": {} }, pid: "dsh-app:" });
+ok(appProto.injected.length === 0 && appProto.layout === false, "dsh-app: 协议时不得注册插件页槽位");
+
+// ---- 5. 渲染位（jsdom + React）：三处新槽位按 0.3 语义出槽 ----
+const { JSDOM } = await import("jsdom");
+const React = (await import("react")).default;
+const { createRoot } = await import("react-dom/client");
+const { act } = await import("react-dom/test-utils");
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://127.0.0.1:3080/" });
+global.window = dom.window;
+global.document = dom.window.document;
+Object.defineProperty(global, "navigator", { value: dom.window.navigator, configurable: true });
+global.HTMLElement = dom.window.HTMLElement;
+global.Node = dom.window.Node;
+global.getComputedStyle = dom.window.getComputedStyle;
+global.CSS = dom.window.CSS;
+
+const t = (k) => k;
+const renderInto = async (element) => {
+	const container = dom.window.document.createElement("div");
+	dom.window.document.body.appendChild(container);
+	const root = createRoot(container);
+	await act(async () => {
+		root.render(element);
+	});
+	await act(async () => {
+		await Promise.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	});
+	return {
+		container,
+		close: async () => {
+			await act(async () => {
+				root.unmount();
+			});
+			container.remove();
+		}
+	};
+};
+const stableSource = (value) => ({ getSnapshot: () => value, subscribe: () => () => {} });
+const spySlot = (calls) => (name, owner, opts) => {
+	calls.push({ name, owner, opts });
+	return React.createElement("span", { "data-slot-spy": name }, name);
+};
+
+// 5a) OfficialPluginsPanel：plugins.item.control 只在 modernSlots=true 时渲染
+{
+	const calls = [];
+	const itemsSource = stableSource([{ id: "acme", label: "Acme" }]);
+	const hostApi = { officialBundles: async () => ({ available: true, bundles: [], exemptions: {} }) };
+	const view = await renderInto(React.createElement(OfficialPluginsPanel, {
+		officialApi: null,
+		hostApi,
+		itemsSource,
+		renderSlot: spySlot(calls),
+		modernSlots: true,
+		t
+	}));
+	const control = calls.find((c) => c.name === "plugins.item.control");
+	ok(control !== undefined, "渲染：modernSlots=true 应渲染 plugins.item.control");
+	ok(control.opts && control.opts.entryKey === "acme", "渲染：plugins.item.control 应带 entryKey=条目 id");
+	ok(view.container.querySelector('[data-plugin-slot="plugins.item.control"]') !== null, "渲染：item.control 槽位容器缺失");
+	await view.close();
+}
+{
+	const calls = [];
+	const itemsSource = stableSource([{ id: "acme", label: "Acme" }]);
+	const hostApi = { officialBundles: async () => ({ available: true, bundles: [], exemptions: {} }) };
+	const view = await renderInto(React.createElement(OfficialPluginsPanel, {
+		officialApi: null,
+		hostApi,
+		itemsSource,
+		renderSlot: spySlot(calls),
+		modernSlots: false,
+		t
+	}));
+	ok(!calls.some((c) => c.name === "plugins.item.control"), "渲染：0.2.x 不得渲染 plugins.item.control");
+	await view.close();
+}
+
+// 5b) PluginManagerTab：plugins.add.actions 渲染位
+{
+	const calls = [];
+	const snapshot = {
+		profileName: "web",
+		entries: [],
+		sources: [{ name: "官方源", url: "https://registry.npmjs.org", enabled: true, official: true, type: "registry" }]
+	};
+	const api = {
+		list: async () => snapshot,
+		refresh: async () => snapshot,
+		setEnabled: async () => ({ enabled: true, items: [], snapshot }),
+		update: async () => ({ items: [], snapshot }),
+		setSources: async () => snapshot,
+		resetToggles: async () => snapshot,
+		diagnose: async () => ({ ok: true }),
+		quarantine: async () => ({ ok: true }),
+		repairHarness: async () => ({ ok: true }),
+		restartHarness: async () => ({ ok: true }),
+		uninstallPackages: async () => ({ ok: true }),
+		uninstallPreview: async () => ({ ok: true }),
+		operationHistory: async () => ({ items: [] }),
+		undoOperation: async () => ({ ok: true }),
+		setSourceOverride: async () => ({ ok: true }),
+		scenarioList: async () => ({ items: [] }),
+		scenarioSave: async () => ({ ok: true }),
+		scenarioUpdate: async () => ({ ok: true }),
+		scenarioDelete: async () => ({ ok: true }),
+		scenarioApply: async () => ({ ok: true }),
+		getRescueConfig: async () => ({}),
+		setRescueConfig: async () => ({ ok: true }),
+		getDownloadConfig: async () => ({}),
+		checkDownloads: async () => ({}),
+		updateBrowser: async () => ({}),
+		verifyProfile: async () => ({}),
+		fixProfile: async () => ({})
+	};
+	const view = await renderInto(React.createElement(PluginManagerTab, {
+		...api,
+		t,
+		renderSlot: spySlot(calls),
+		modernSlots: true,
+		configSurfaces: stableSource({ rows: [], bundles: [] })
+	}));
+	const addAction = calls.find((c) => c.name === "plugins.add.actions");
+	ok(addAction !== undefined, "渲染：modernSlots=true 应渲染 plugins.add.actions");
+	ok(addAction.owner && typeof addAction.owner.onDismiss === "function", "渲染：plugins.add.actions owner 应带 onDismiss");
+	ok(view.container.querySelector('[data-plugin-slot="plugins.add.actions"]') !== null, "渲染：add.actions 槽位容器缺失");
+	await view.close();
+}
+
+// 5c) PluginManagerProPage：plugins.tab 贡献页签渲染位
+{
+	const calls = [];
+	const snapshot = { profileName: "web", entries: [], sources: [] };
+	const baseProps = {
+		t,
+		list: async () => snapshot,
+		setSources: async () => snapshot,
+		officialApi: null,
+		officialBundles: async () => ({ available: true, bundles: [], exemptions: {} }),
+		officialItemsSource: stableSource([]),
+		operationHistory: async () => ({ items: [] }),
+		undoOperation: async () => ({ ok: true }),
+		scenarioList: async () => ({ items: [] }),
+		scenarioSave: async () => ({ ok: true }),
+		scenarioUpdate: async () => ({ ok: true }),
+		scenarioDelete: async () => ({ ok: true }),
+		scenarioApply: async () => ({ ok: true }),
+		diagnose: async () => ({ ok: true }),
+		quarantine: async () => ({ ok: true }),
+		repairHarness: async () => ({ ok: true }),
+		restartHarness: async () => ({ ok: true }),
+		uninstallPackages: async () => ({ ok: true }),
+		uninstallPreview: async () => ({ ok: true }),
+		getRescueConfig: async () => ({}),
+		setRescueConfig: async () => ({ ok: true }),
+		getDownloadConfig: async () => ({}),
+		checkDownloads: async () => ({}),
+		verifyProfile: async () => ({}),
+		fixProfile: async () => ({}),
+		renderSlot: spySlot(calls)
+	};
+	const tabsSource = stableSource([{ id: "tp", label: "TP Tab" }]);
+	const view = await renderInto(React.createElement(PluginManagerProPage, {
+		...baseProps,
+		modernSlots: true,
+		pluginTabsSource: tabsSource
+	}));
+	const navButtons = Array.from(view.container.querySelectorAll("nav button"));
+	const tpButton = navButtons.find((b) => b.textContent === "TP Tab");
+	ok(tpButton !== undefined, "渲染：0.3 贡献页签应出现在导航");
+	await act(async () => {
+		tpButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	const tabCall = calls.find((c) => c.name === "plugins.tab");
+	ok(tabCall !== undefined, "渲染：切到贡献页签应渲染 plugins.tab");
+	ok(tabCall.opts && tabCall.opts.only === "tp", "渲染：plugins.tab 应带 only=页签 id");
+	ok(typeof tabCall.owner.openPackage === "function" && typeof tabCall.owner.closePage === "function", "渲染：plugins.tab owner 缺 openPackage/closePage");
+	ok(view.container.querySelector('[data-plugin-slot="plugins.tab"]') !== null, "渲染：plugins.tab 槽位容器缺失");
+	await view.close();
+}
+{
+	const calls = [];
+	const tabsSource = stableSource([{ id: "tp", label: "TP Tab" }]);
+	const snapshot = { profileName: "web", entries: [], sources: [] };
+	const view = await renderInto(React.createElement(PluginManagerProPage, {
+		t,
+		list: async () => snapshot,
+		setSources: async () => snapshot,
+		officialApi: null,
+		officialBundles: async () => ({ available: true, bundles: [], exemptions: {} }),
+		officialItemsSource: stableSource([]),
+		renderSlot: spySlot(calls),
+		modernSlots: false,
+		pluginTabsSource: tabsSource
+	}));
+	const navButtons = Array.from(view.container.querySelectorAll("nav button"));
+	ok(!navButtons.some((b) => b.textContent === "TP Tab"), "渲染：0.2.x 不得显示 0.3 贡献页签");
+	await view.close();
+}
+
+console.log(`W4 SLOTS OK: ${checks} checks`);
+process.exit(0);

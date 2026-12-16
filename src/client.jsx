@@ -95,6 +95,78 @@ const EMPTY_ITEMS_SOURCE = Object.freeze({
 });
 
 /**
+ * W4（1.3.0）：0.3 平台把插件页子槽位从 7 个扩到 10 个
+ * （新增 plugins.add.actions / plugins.tab / plugins.item.control）。
+ * 0.2.x 只有旧 7 个 —— 新 3 个只在 0.3+ 声明，0.2.x 保持原样。
+ */
+const LEGACY_PLUGIN_CHILDREN = Object.freeze({
+	"plugins.item": Object.freeze({ kind: "list", scope: "root" }),
+	"plugins.bundle.activation": Object.freeze({ kind: "keyed", scope: "root" }),
+	"plugins.bundle.config": Object.freeze({ kind: "keyed", scope: "root" }),
+	"plugins.row.config": Object.freeze({ kind: "keyed", scope: "root" }),
+	"plugins.detail.actions": Object.freeze({ kind: "list", scope: "root" }),
+	"plugins.detail.badge": Object.freeze({ kind: "list", scope: "root" }),
+	"plugins.detail.section": Object.freeze({ kind: "list", scope: "root" })
+});
+const MODERN_PLUGIN_CHILDREN = Object.freeze({
+	"plugins.add.actions": Object.freeze({ kind: "list", scope: "root" }),
+	"plugins.tab": Object.freeze({ kind: "list", scope: "root" }),
+	...LEGACY_PLUGIN_CHILDREN,
+	"plugins.item.control": Object.freeze({ kind: "keyed", scope: "root" })
+});
+/** 由宿主版本（__DSH_BOOT__）或槽位声明探测是否 0.3+ 的新槽位平台；探测失败按 0.2.x 处理。 */
+function detectModernPluginSlots(slots) {
+	try {
+		const version = typeof window !== "undefined" ? String(window.__DSH_BOOT__?.release?.version ?? "") : "";
+		const match = /^(\d+)\.(\d+)/.exec(version);
+		if (match !== null) return Number(match[1]) > 0 || Number(match[2]) >= 3;
+	} catch { /* 无 boot 信息 → 走槽位探测 */ }
+	try {
+		if (slots !== null && slots !== undefined && typeof slots.specOf === "function") {
+			const hasSection = slots.specOf("settings.section") !== undefined && slots.specOf("settings.section") !== null;
+			const hasLegacyTab = slots.specOf("settings.plugins.tab") !== undefined && slots.specOf("settings.plugins.tab") !== null;
+			if (hasSection && !hasLegacyTab) return true;
+		}
+	} catch { /* 探测失败按 0.2.x */ }
+	return false;
+}
+function pluginSlotChildren(modernSlots) {
+	return modernSlots === true ? MODERN_PLUGIN_CHILDREN : LEGACY_PLUGIN_CHILDREN;
+}
+/** 可选槽位注入的统一保护：缺失/同步抛错/rejection 都只记日志，不拖垮同一 apply 里的其它注入。 */
+function safeSlotInject(scope, name, factory) {
+	try {
+		if (scope === null || scope === undefined || scope.slots === null || scope.slots === undefined || typeof scope.slots.inject !== "function") {
+			console.warn(`[dsh-drydock] 槽位 ${name} 不可注入（slots.inject 缺失），已跳过`);
+			return null;
+		}
+		const result = scope.slots.inject(name, factory);
+		if (result !== null && result !== undefined && typeof result.then === "function") {
+			result.catch((error) => {
+				console.warn(`[dsh-drydock] 槽位 ${name} 注入失败：${error instanceof Error ? error.message : String(error)}`);
+			});
+		}
+		return result;
+	} catch (error) {
+		console.warn(`[dsh-drydock] 槽位 ${name} 注入失败：${error instanceof Error ? error.message : String(error)}`);
+		return null;
+	}
+}
+/** 可选槽位渲染的统一保护：0.3 之前没有的新槽位、或声明缺失时降级为 null。 */
+function safeRenderSlot(renderSlot, name, owner, opts) {
+	if (typeof renderSlot !== "function") return null;
+	try {
+		return renderSlot(name, owner, opts);
+	} catch (error) {
+		console.warn(`[dsh-drydock] 槽位 ${name} 渲染失败：${error instanceof Error ? error.message : String(error)}`);
+		return null;
+	}
+}
+/** 0.3 pluginNavigation.openItem(id) 要展开的插件条目：先记下，页面挂载/收到事件后消费。 */
+let pendingPluginItem = null;
+const PLUGIN_NAV_EVENT = "dsh-drydock:open-plugin-item";
+
+/**
  * 把一个插件条目映射到它参与的第三方配置槽位键（0.1.7 契约）：
  * - `plugins.bundle.config` 的 key 就是**包名**（dshmarket → "dshmarket"）；
  * - `plugins.row.config` 的 key 是 `<包名>#<行id>`（free-search → "dsh-free-search#web-search-free"）。
@@ -290,7 +362,7 @@ const NARROW_ROW_LAYOUT = {
 	status: { display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 64, fontSize: 12 }
 };
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, modernSlots = false, onOpenMarket }) {
 	// 面板宽度自适应：半屏 / 小窗 / 缩放时切窄布局（见 NARROW_ROW_LAYOUT 的注释）。
 	// 用回调 ref 而非 useRef：section 要等 list() 回来才挂载，节点变化必须能重新触发观察。
 	const [panelNode, setPanelNode] = useState(null);
@@ -1070,6 +1142,12 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 						</button>
 						</>
 					)}
+					{/* W4（1.3.0）：0.3 新增 plugins.add.actions（官方插件页「添加」菜单的动作出口） */}
+					{modernSlots === true ? (
+						<div data-plugin-slot="plugins.add.actions">
+							{safeRenderSlot(renderSlot, "plugins.add.actions", { onDismiss: () => {} })}
+						</div>
+					) : null}
 					{/* 2026-12-10 体检：重置开关与刷新是一组，包一个不换行的容器，
 					    否则窄屏换行时「↻」会被甩到下一行独自占一行。 */}
 					<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: "none" }}>
@@ -2910,12 +2988,16 @@ function unwrapEngine(result) {
 	return result;
 }
 
-function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, t }) {
+function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, modernSlots = false, focusItem = null, t }) {
 	const [state, setState] = useState({ status: "loading" });
 	const [busy, setBusy] = useState(null);
 	const [feedback, setFeedback] = useState(null);
 	const [openItem, setOpenItem] = useState(null);
 	const [request, setRequest] = useState(0);
+	// W4：0.3 pluginNavigation.openItem(id) 到达时自动展开对应条目（列表就绪后也生效）
+	useEffect(() => {
+		if (typeof focusItem === "string" && focusItem !== "") setOpenItem(focusItem);
+	}, [focusItem]);
 	/** 1.1.5：数据来源与新鲜度（host=宿主缓存 / official=引擎 remote 直连）。 */
 	const [meta, setMeta] = useState(null);
 
@@ -3225,6 +3307,12 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, t
 												<div style={{ marginTop: 3, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("configMainPageHint")}</div>
 											)}
 										</div>
+										{/* W4（1.3.0）：0.3 新增 plugins.item.control（条目卡片上的第三方控制出口） */}
+										{modernSlots === true ? (
+											<div data-plugin-slot="plugins.item.control">
+												{safeRenderSlot(renderSlot, "plugins.item.control", {}, { entryKey: item.id })}
+											</div>
+										) : null}
 										{canOpen ? (
 											<button type="button" onClick={() => setOpenItem(expanded ? null : item.id)} style={buttonStyle}>
 												{expanded ? t("officialClose") : t("officialOpen")}
@@ -3895,6 +3983,34 @@ function PluginManagerProPage(props) {
 	const [busy, setBusy] = useState(null);
 	// 1.1.6 修复：行内「市场详情」跳页签的种子——q=预置搜索词，n 递增让 MarketPanel 用 key 重挂载接收
 	const [marketSeed, setMarketSeed] = useState({ q: "", n: 0 });
+	// W4（1.3.0）：0.3 新增 plugins.tab（第三方在插件页贡献页签）+ 外部 pluginNavigation.openItem(id)
+	const [focusItem, setFocusItem] = useState(null);
+	const contributedTabs = useSyncExternalStore(
+		(props.pluginTabsSource ?? EMPTY_ITEMS_SOURCE).subscribe,
+		(props.pluginTabsSource ?? EMPTY_ITEMS_SOURCE).getSnapshot,
+		(props.pluginTabsSource ?? EMPTY_ITEMS_SOURCE).getSnapshot
+	);
+	useEffect(() => {
+		const consume = (id) => {
+			setTab("official");
+			setFocusItem(typeof id === "string" && id !== "" ? id : null);
+		};
+		if (pendingPluginItem !== null) {
+			const id = pendingPluginItem;
+			pendingPluginItem = null;
+			consume(id);
+		}
+		const onOpen = (event) => {
+			pendingPluginItem = null;
+			const id = event?.detail?.id;
+			consume(typeof id === "string" && id !== "" ? id : null);
+		};
+		if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+		window.addEventListener(PLUGIN_NAV_EVENT, onOpen);
+		return () => {
+			try { window.removeEventListener(PLUGIN_NAV_EVENT, onOpen); } catch { /* 忽略 */ }
+		};
+	}, []);
 
 	// 市场/更新源/救援需要 profile 快照：原先由内嵌列表各自持有，现在外壳统一拉取
 	useEffect(() => {
@@ -3909,7 +4025,12 @@ function PluginManagerProPage(props) {
 		{ id: "list", label: t("tabAll") },
 		{ id: "market", label: t("tabMarket") },
 		{ id: "ops", label: t("tabOps") },
-		{ id: "maintenance", label: t("tabMaintenance") }
+		{ id: "maintenance", label: t("tabMaintenance") },
+		...(props.modernSlots === true
+			? contributedTabs
+				.filter((item) => typeof item?.id === "string" && item.id !== "")
+				.map((item) => ({ id: `slot:${item.id}`, slotId: item.id, label: item.label ?? item.id }))
+			: [])
 	];
 	const tabStyle = (active) => ({
 		padding: "7px 11px",
@@ -3980,7 +4101,7 @@ function PluginManagerProPage(props) {
 
 			{tab === "official" ? (
 				<TabBoundary>
-					<OfficialPluginsPanel officialApi={props.officialApi} hostApi={props} itemsSource={props.officialItemsSource} renderSlot={props.renderSlot} t={t} />
+					<OfficialPluginsPanel officialApi={props.officialApi} hostApi={props} itemsSource={props.officialItemsSource} renderSlot={props.renderSlot} modernSlots={props.modernSlots === true} focusItem={focusItem} t={t} />
 				</TabBoundary>
 			) : null}
 
@@ -4030,6 +4151,21 @@ function PluginManagerProPage(props) {
 							managed={entries.filter((entry) => entry.origin === "user")}
 							t={t}
 						/>}
+				</TabBoundary>
+			) : null}
+
+			{typeof tab === "string" && tab.startsWith("slot:") && props.modernSlots === true ? (
+				<TabBoundary>
+					<div data-plugin-slot="plugins.tab">
+						{safeRenderSlot(props.renderSlot, "plugins.tab", {
+							install: props.marketInstall,
+							update: props.update,
+							openPackage: () => setTab("list"),
+							page: null,
+							openPage: () => {},
+							closePage: () => setTab("official")
+						}, { only: tab.slice(5) })}
+					</div>
 				</TabBoundary>
 			) : null}
 			</div>
@@ -5070,15 +5206,57 @@ async function apply(ctx) {
 		}
 		if (released) return;
 		const takeoverOfficialPage = shouldTakeOverPluginPage(pageProtocol, hostForm);
+		// W4（1.3.0）：0.3+ 才有 plugins.add.actions / plugins.tab / plugins.item.control 三个新子槽位
+		const modernSlots = detectModernPluginSlots(scope.slots);
+
+		/** W4：0.3 的 plugins.tab（第三方贡献的插件页页签）响应式清单。 */
+		const pluginTabsSource = (() => {
+			if (!modernSlots) return EMPTY_ITEMS_SOURCE;
+			let stamp = "";
+			let cached = [];
+			const read = () => {
+				try {
+					return (scope.slots.entriesOfSlot("plugins.tab") ?? []).map((entry) => {
+						const id = entry?.options?.id ?? "";
+						let label = id;
+						try {
+							const l = entry?.options?.label;
+							if (typeof l === "function") label = String(l() ?? id);
+						} catch { /* 保留 id */ }
+						return { id, label };
+					}).filter((item) => item.id !== "");
+				} catch { return []; }
+			};
+			return {
+				getSnapshot: () => {
+					const next = `${scope.slots.getVersion("plugins.tab")}:${scope.locale.getSnapshot().revision}`;
+					if (next !== stamp) {
+						stamp = next;
+						cached = read();
+					}
+					return cached;
+				},
+				subscribe: (listener) => {
+					const offTabs = scope.slots.subscribe("plugins.tab", listener);
+					const offLocale = scope.locale.subscribe(listener);
+					return () => {
+						offTabs();
+						offLocale();
+					};
+				}
+			};
+		})();
 
 		const pagePropsInjected = () => ({
 			...api,
 			t,
 			officialApi: engineRemote.api,
 			officialItemsSource,
+			modernSlots,
+			pluginTabsSource,
 			// 注意：**不要**在这里返回 renderSlot —— renderSlot 由框架 kit 注入
 			// （只有声明了 plugins.* children 的那条 main 注册才拿得到；inject 若返回同名键会覆盖它）。
-			// 设置页 tab 那条注册没有 children → props.renderSlot 为 undefined → 页面自动降级为「无出口 + 提示」。
+			// 设置页入口那条注册没有 children → props.renderSlot 为 undefined → 页面自动降级为「无出口 + 提示」。
 			configSurfaces: configSurfacesSource
 		});
 
@@ -5086,24 +5264,28 @@ async function apply(ctx) {
 		// 原因：官方「设置 → 内置插件」是弹窗里的窄面板，把带 6 个页签的完整页面塞进去
 		// 会变成"多层嵌套的超 mini 管理器"（装机复测实测）。完整页面在侧边栏「插件管理」。
 		let openSidebarPanel = null;
-		if (takeoverOfficialPage) scope.slots.inject("settings.plugins.tab", () => scope.slots.register({
-			name: "settings.plugins.tab",
-			id: "pluginManagerPro",
-			// 1.1.6（item 3）：order 从 60 提到 5 —— 官方清单 tab（order 10）不再是设置首屏，
-			// 本 tab 排到它前面，点开「插件管理」即达主面板，架空官方「内置插件」慢入口。
-			order: 5,
-			label: () => t("settingsEntryLabel"),
-			locale: NS,
-			inject: () => ({
-				...pagePropsInjected(),
-				openSidebar: () => {
-					if (typeof openSidebarPanel === "function") openSidebarPanel();
-				}
-			})
-		}, SettingsEntryPanel));
+		if (takeoverOfficialPage) {
+			const registerSettingsEntry = (name) => () => scope.slots.register({
+				name,
+				id: "pluginManagerPro",
+				// W4（1.3.0）：设置入口从 settings.plugins.tab 迁到 settings.section
+				// （0.2.2 与 0.3 都声明 settings.section；0.3 已没有 settings.plugins.tab）。
+				// order 60：排在官方 general(0)/models(10)/account(-10) 之后，作为插件设置入口。
+				order: 60,
+				label: () => t("settingsEntryLabel"),
+				locale: NS,
+				inject: () => ({
+					...pagePropsInjected(),
+					openSidebar: () => {
+						if (typeof openSidebarPanel === "function") openSidebarPanel();
+					}
+				})
+			}, SettingsEntryPanel);
+			safeSlotInject(scope, "settings.section", registerSettingsEntry("settings.section"));
+		}
 
 		// ② 侧边栏一级入口：接管内置插件页（profile patch 里已 `ui-plugin-manager: disabled`）
-		if (takeoverOfficialPage) scope.slots.inject("sidebar.panellist", () => scope.slots.register({
+		if (takeoverOfficialPage) safeSlotInject(scope, "sidebar.panellist", () => scope.slots.register({
 			name: "sidebar.panellist",
 			id: "plugins",
 			order: 0,
@@ -5111,45 +5293,60 @@ async function apply(ctx) {
 			locale: NS
 		}, PanelIcon));
 
-		// ③ 主面板 + 声明并托管内置页原来的 7 个 plugins.* 子槽位（第三方配置出口落到本页）
-		if (takeoverOfficialPage) scope.slots.inject("main", function* () {
+		// ③ 主面板 + 声明并托管内置页原来的 plugins.* 子槽位（第三方配置出口落到本页）
+		// W4：0.3+ 声明 10 个（含新增 add.actions/tab/item.control），0.2.x 保持 7 个。
+		if (takeoverOfficialPage) safeSlotInject(scope, "main", function* () {
 			yield scope.slots.register({
 				name: "main",
 				key: "plugins",
 				locale: NS,
 				inject: pagePropsInjected,
-				children: {
-					"plugins.item": { kind: "list", scope: "root" },
-					"plugins.bundle.activation": { kind: "keyed", scope: "root" },
-					"plugins.bundle.config": { kind: "keyed", scope: "root" },
-					"plugins.row.config": { kind: "keyed", scope: "root" },
-					"plugins.detail.actions": { kind: "list", scope: "root" },
-					"plugins.detail.badge": { kind: "list", scope: "root" },
-					"plugins.detail.section": { kind: "list", scope: "root" }
-				}
+				children: pluginSlotChildren(modernSlots)
 			}, PluginManagerProPage);
 		});
 
-		// ④ 与内置页保持互操作：别的插件用 pluginNavigation.openBundle(pkg) 跳转（仅接管页面时）
-		if (takeoverOfficialPage) ctx.inject(["layout"], (layoutScope) => {
-			const layout = typeof layoutScope.get === "function" ? layoutScope.get("layout") : layoutScope.layout;
-			if (layout === undefined || typeof layout.selectPanel !== "function") return;
-			// 1.1.7：留给 apply 的拆解器/HMR 兜底（拆除时读当前面板、新代码 apply 后选回来）
-			layoutForReload = layout;
-			// 设置页入口卡片上的「在侧边栏打开」也复用同一条跳转。
-			openSidebarPanel = () => {
-				try {
-					layout.selectPanel("plugins");
-				} catch {
-					/* 面板不可选时忽略 */
-				}
-			};
-			layoutScope.effect(() => layoutScope.reflect.provide("pluginNavigation", {
-				openBundle: () => {
-					try { layout.selectPanel("plugins"); } catch { /* 面板不可选时忽略 */ }
-				}
-			}));
-		});
+		// ④ 与内置页保持互操作：别的插件用 pluginNavigation 跳转（仅接管页面时）。
+		// W4（1.3.0）：0.3 契约是 {openList, openItem, openBundle}；保留 openBundle 兼容 0.2.x。
+		if (takeoverOfficialPage) {
+			try {
+				ctx.inject(["layout"], (layoutScope) => {
+					try {
+						const layout = (typeof layoutScope.get === "function" ? layoutScope.get("layout") : undefined) ?? layoutScope.layout;
+						if (layout === undefined || typeof layout.selectPanel !== "function") return;
+						// 1.1.7：留给 apply 的拆解器/HMR 兜底（拆除时读当前面板、新代码 apply 后选回来）
+						layoutForReload = layout;
+						const openList = () => {
+							try {
+								layout.selectPanel("plugins");
+							} catch {
+								/* 面板不可选时忽略 */
+							}
+						};
+						// 设置页入口卡片上的「在侧边栏打开」也复用同一条跳转。
+						openSidebarPanel = openList;
+						layoutScope.effect(() => layoutScope.reflect.provide("pluginNavigation", {
+							openList,
+							openItem: (id) => {
+								openList();
+								pendingPluginItem = typeof id === "string" && id !== "" ? id : null;
+								try {
+									if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+										window.dispatchEvent(new CustomEvent(PLUGIN_NAV_EVENT, { detail: { id: pendingPluginItem } }));
+									}
+								} catch { /* 事件派发失败时由页面挂载消费 pendingPluginItem 兜底 */ }
+							},
+							openBundle: () => {
+								try { layout.selectPanel("plugins"); } catch { /* 面板不可选时忽略 */ }
+							}
+						}));
+					} catch (error) {
+						console.warn(`[dsh-drydock] layout/pluginNavigation 注入失败：${error instanceof Error ? error.message : String(error)}`);
+					}
+				});
+			} catch (error) {
+				console.warn(`[dsh-drydock] layout 注入失败：${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
 		// 1.1.7：若本插件刚被 HMR 拆过（见 restorePanelAfterReload 的说明），main 注册就绪后把页面选回来
 		if (takeoverOfficialPage) restorePanelAfterReload();
 	});
@@ -5242,4 +5439,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, shouldTakeOverPluginPage, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT };
+export { PluginManagerTab, PluginManagerProPage, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, shouldTakeOverPluginPage, detectModernPluginSlots, pluginSlotChildren, safeSlotInject, safeRenderSlot, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT };

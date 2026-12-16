@@ -259,7 +259,7 @@ const runApply = async (protocol, hostForm, { failList = false } = {}) => {
 	await dispose();
 	return { slots: injected.sort(), layout: injectCalls.includes("layout") };
 };
-const webSlots = ["settings.plugins.tab", "sidebar.panellist", "main"].sort();
+const webSlots = ["settings.section", "sidebar.panellist", "main"].sort();
 const expectApply = (result, takeover, label) => {
 	ok(JSON.stringify(result.slots) === JSON.stringify(takeover ? webSlots : []), `${label}（槽位）`);
 	ok(result.layout === takeover, `${label}（layout 互操作）`);
