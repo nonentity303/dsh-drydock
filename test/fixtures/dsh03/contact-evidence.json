@@ -1,0 +1,429 @@
+{
+  "schema": "drydock-dsh03-contact/1",
+  "tool": {
+    "name": "dsh-drydock",
+    "version": "1.2.3-desktop.1"
+  },
+  "runtime": {
+    "dsh": "0.3.0-rc.2",
+    "node": "v24.22.3",
+    "platform": "win32"
+  },
+  "testedAt": "2026-12-16T11:35:38.275Z",
+  "expiresAt": "2027-01-15T11:35:38.275Z",
+  "scenario": "exempt",
+  "checks": [
+    {
+      "id": "js-expr-disabled",
+      "title": "cordis.patch.yml 的 !!js 在 0.3 loader 仍求值、profileContext.name 语义一致",
+      "status": "pass",
+      "detail": "cordis-plugin-loader 仍用 with(ctx)+eval 求值 isJsExpr 的 disabled；YAML !!js 由 app-boot 用 tag:yaml.org,2002:js 解析为 {__jsExpr}；profileContext 仍由 dsh 的 profile-boot 用 hostCtx.provide(\"profileContext\", ...) 提供（name=profile 名）。运行期见 dynamic。",
+      "evidence": [
+        {
+          "file": "@deepseek-ai/cordis-plugin-loader/lib/index.js",
+          "line": 49
+        },
+        {
+          "file": "@deepseek-ai/cordis-plugin-loader/lib/index.js",
+          "line": 726
+        },
+        {
+          "file": "@deepseek-ai/dsh-app-boot/lib/index.js",
+          "line": 689
+        },
+        {
+          "file": "@deepseek-ai/dsh/lib/profile-boot-*.js",
+          "line": 317
+        }
+      ]
+    },
+    {
+      "id": "client-inject-packages",
+      "title": "dsh.client.inject 的 4 个包在 0.3 运行时仍存在",
+      "status": "pass",
+      "detail": "4 个包均存在（@deepseek-ai/dsh-client-ui-renderer@0.3.0-rc.2, @deepseek-ai/dsh-client-ui-settings@0.3.0-rc.2, @deepseek-ai/dsh-client-locale@0.3.0-rc.2, @deepseek-ai/dsh-api-gateway@0.3.0-rc.2）。",
+      "evidence": [
+        {
+          "file": "@deepseek-ai/dsh-client-ui-renderer/package.json",
+          "line": 1,
+          "package": "@deepseek-ai/dsh-client-ui-renderer",
+          "version": "0.3.0-rc.2"
+        },
+        {
+          "file": "@deepseek-ai/dsh-client-ui-settings/package.json",
+          "line": 1,
+          "package": "@deepseek-ai/dsh-client-ui-settings",
+          "version": "0.3.0-rc.2"
+        },
+        {
+          "file": "@deepseek-ai/dsh-client-locale/package.json",
+          "line": 1,
+          "package": "@deepseek-ai/dsh-client-locale",
+          "version": "0.3.0-rc.2"
+        },
+        {
+          "file": "@deepseek-ai/dsh-api-gateway/package.json",
+          "line": 1,
+          "package": "@deepseek-ai/dsh-api-gateway",
+          "version": "0.3.0-rc.2"
+        }
+      ]
+    },
+    {
+      "id": "slots-service-source",
+      "title": "slots 服务仍由 dsh-client-ui-renderer 提供（不是被 dsh-client-ui-slots 取代）",
+      "status": "pass",
+      "detail": "renderer 客户端仍有 super(ctx, \"slots\")（SlotRegistry extends Service，服务名 slots）；dsh-client-ui-slots@0.3.0-rc.2 是底层 SlotCore 库（createSlotRenderer 等），不是服务替代者。",
+      "evidence": [
+        {
+          "file": "@deepseek-ai/dsh-client-ui-renderer/lib/client.js",
+          "line": 22
+        }
+      ]
+    },
+    {
+      "id": "official-page-slots",
+      "title": "官方插件页槽位：settings.plugins.tab 消失、settings.section 存在；10 children vs drydock 7",
+      "status": "fail",
+      "detail": "0.3 运行时所有 @deepseek-ai/*/lib 中：settings.plugins.tab=0（0=消失），settings.section=40（>0=存在）；0.3 官方插件页 children=10 个（plugins.add.actions, plugins.tab, plugins.item, plugins.item.control, plugins.bundle.activation, plugins.bundle.config, plugins.row.config, plugins.detail.actions, plugins.detail.badge, plugins.detail.section）；drydock src/client.jsx 声明=7 个（plugins.item, plugins.bundle.activation, plugins.bundle.config, plugins.row.config, plugins.detail.actions, plugins.detail.badge, plugins.detail.section）；0.3 有而 drydock 未声明的=plugins.add.actions, plugins.tab, plugins.item.control。结论：drydock 在 0.3 上仍注册已消失的 settings.plugins.tab，缺 3 个新槽位 → W4 必改（settings.section 为 list 槽位，id/order/label/inject）。",
+      "evidence": [
+        {
+          "file": "@deepseek-ai/*/lib/*（0.3 运行时全部 lib js）",
+          "line": null,
+          "field": "settings.plugins.tab",
+          "count": 0
+        },
+        {
+          "file": "@deepseek-ai/*/lib/*（0.3 运行时全部 lib js）",
+          "line": null,
+          "field": "settings.section",
+          "count": 40
+        },
+        {
+          "file": "@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js",
+          "line": 2,
+          "field": "children",
+          "values": [
+            "plugins.add.actions",
+            "plugins.tab",
+            "plugins.item",
+            "plugins.item.control",
+            "plugins.bundle.activation",
+            "plugins.bundle.config",
+            "plugins.row.config",
+            "plugins.detail.actions",
+            "plugins.detail.badge",
+            "plugins.detail.section"
+          ]
+        },
+        {
+          "file": "src/client.jsx",
+          "line": 4870,
+          "field": "children",
+          "values": [
+            "plugins.item",
+            "plugins.bundle.activation",
+            "plugins.bundle.config",
+            "plugins.row.config",
+            "plugins.detail.actions",
+            "plugins.detail.badge",
+            "plugins.detail.section"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "plugin-navigation-port",
+      "title": "pluginNavigation 服务形状：0.3 提供 {openList, openItem, openBundle}，drydock 只 provide openBundle",
+      "status": "fail",
+      "detail": "0.3 plugin-manager 提供 pluginNavigation：openList=true openItem=true openBundle=true；drydock src/client.jsx 的 provide(\"pluginNavigation\") 键=openBundle；缺=openList,openItem。0.3 另有消费者直接调用 openItem（dsh-cua/dsh-app-cast 的 openDetails），若 pluginNavigation 来自 drydock 会 TypeError → W4 必改。",
+      "evidence": [
+        {
+          "file": "@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js",
+          "line": 2,
+          "keys": {
+            "openList": true,
+            "openItem": true,
+            "openBundle": true
+          }
+        },
+        {
+          "file": "src/client.jsx",
+          "line": 4896,
+          "keys": [
+            "openBundle"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "plugin-manager-rpc",
+      "title": "Typert 远程：Remote/TypertRemoteService 仍导出；pluginManager 的 4 条快 RPC 仍在；drydock 的 strict codec 契约静态满足",
+      "status": "pass",
+      "detail": "0.3 typert-protocol 导出含 Remote=true、TypertRemoteService=true；dsh-plugin-manager 的 PluginManager 经 TS 装饰器 _classSuper = TypertRemoteService 继承（line 2052）、super(ctx,\"pluginManager\")=line 2310，4 条方法 listBundles/setBundleEnabled/listVersionExemptions/setVersionExemption 命中 4/4；remote-client 的 createTypertRemoteInfo 方法名 listBundles/setBundleEnabled/listVersionExemptions/setVersionExemption 命中 4/4；drydock lib/remote.js strict create()=true、namespace \"pluginManagerPro\"=true，宿主仍从 @deepseek-ai/dsh-typert-protocol 导入（lib/index.js:3）；0.3 的 RemoteStore.register/validateContribution 仍读 {package, descriptors} 且要求 codec 有 mode+typeSymbol+create() → 静态满足；运行期 drydock 注入无错误见 dynamic（err.log 空）。",
+      "evidence": [
+        {
+          "file": "@deepseek-ai/dsh-typert-protocol/lib/index.js",
+          "line": null,
+          "exports": {
+            "Remote": true,
+            "TypertRemoteService": true
+          }
+        },
+        {
+          "file": "@deepseek-ai/dsh-plugin-manager/lib/index.js",
+          "line": 2310,
+          "rpcMethods": [
+            "listBundles",
+            "setBundleEnabled",
+            "listVersionExemptions",
+            "setVersionExemption"
+          ]
+        },
+        {
+          "file": "@deepseek-ai/dsh-plugin-manager/lib/typert.remote-client.js",
+          "line": null,
+          "rpcMethods": [
+            "listBundles",
+            "setBundleEnabled",
+            "listVersionExemptions",
+            "setVersionExemption"
+          ]
+        },
+        {
+          "file": "lib/remote.js",
+          "line": 734
+        },
+        {
+          "file": "lib/index.js",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "id": "webserver-rescue",
+      "title": "webServer.register 语义与 /rescue：prefix 注册仍合法；但 0.3 connection 无 requestRejection，/rescue 鉴权语义已变",
+      "status": "fail",
+      "detail": "0.3 dsh-host-webserver 仍有 register(route)（line 378），不是 exact 的 route 一律进 prefixes，故 drydock 的 {kind:\"prefix\", path:\"/rescue\"} 仍可注册=true；webserver authorize 未指定 auth 时默认 policy=\"required\"（line 654）；0.3 dsh-client-connection 服务有 admit(request)（line 419），但全包无 requestRejection（false）→ drydock lib/index.js 的 typeof connection.requestRejection !== \"function\" 降级分支（line 3604）在 0.3 生效，drydock 不再自鉴权 /rescue 与 /plugins-launcher；0.3 webserver 默认 required 鉴权会拦截未登录请求（运行期实测见 dynamic）：/rescue 在登录前 401（drydock 自己的救援文案不再出现）→ W4/W6 需按 0.3 的 webserver auth/cookie 或改为匿名策略重新设计。",
+      "evidence": [
+        {
+          "file": "@deepseek-ai/dsh-host-webserver/lib/index.js",
+          "line": 378
+        },
+        {
+          "file": "@deepseek-ai/dsh-host-webserver/lib/index.js",
+          "line": 379
+        },
+        {
+          "file": "@deepseek-ai/dsh-host-webserver/lib/index.js",
+          "line": 654
+        },
+        {
+          "file": "@deepseek-ai/dsh-client-connection/lib/index.js",
+          "line": 419,
+          "field": "requestRejection",
+          "present": false
+        },
+        {
+          "file": "lib/index.js",
+          "line": 3604
+        },
+        {
+          "file": "lib/index.js",
+          "line": 2291
+        }
+      ]
+    },
+    {
+      "id": "loader-dump-config",
+      "title": "loader.entries() / --dump-config / readPluginMeta / resolveDshHome 仍在",
+      "status": "pass",
+      "detail": "0.3 cordis-plugin-loader 的 entries()=true（line 436）；--dump-config 选项=true（@deepseek-ai/dsh/lib/bin-W6I3O0EG.js:74）；dsh-app-boot readPluginMeta=true（line 3437）、iconOf=true（line 3306）；dsh-home-paths resolveDshHome=true（line 109）。drydock 在 test/test-desktop.mjs:52 的 readPluginMeta 说明仍成立。",
+      "evidence": [
+        {
+          "file": "@deepseek-ai/cordis-plugin-loader/lib/index.js",
+          "line": 436
+        },
+        {
+          "file": "@deepseek-ai/dsh/lib/bin-W6I3O0EG.js",
+          "line": 74
+        },
+        {
+          "file": "@deepseek-ai/dsh-app-boot/lib/index.js",
+          "line": 3437
+        },
+        {
+          "file": "@deepseek-ai/dsh-home-paths/lib/index.js",
+          "line": 109
+        }
+      ]
+    },
+    {
+      "id": "official-bundles-exports",
+      "title": "PROTECTED_PLUGINS/HIDDEN_BUNDLES/PROFILE_TEMPLATES/RETIRED_BUNDLES 等导出与 drydock fallback 的差异",
+      "status": "fail",
+      "detail": "0.3 dsh-official-bundles 导出 15 个常量（13/13 关注名命中）；drydock lib/bundles-official.mjs fallback 快照版本=0.2.2-rc.5；0.3 PROTECTED=16 vs fallback=17（onlyFallback=@deepseek-ai/dsh-client-ui-settings-plugin-inventory，only03=无）；0.3 HIDDEN=11 vs fallback=8（onlyFallback=@deepseek-ai/dsh-experimental-terminal-bundle，only03=@deepseek-ai/dsh-desktop-host,@deepseek-ai/dsh-sdk-preset,@deepseek-ai/dsh-cua-mcp,@deepseek-ai/dsh-client-ui-exec-host）；0.3 模板键=acp,web,headless,sdk,sdk-preset,sdk-minimal,cua-mcp vs fallback=acp,web,headless,sdk,sdk-minimal（only03=sdk-preset,cua-mcp）；0.3 RETIRED=4 个，fallback 中无退役集合。→ W5 必改（对齐 0.3 fallback 与分区逻辑）；隔离 runtime 下 drydock 动态 import 官方包失败时回落 0.2.2 快照，风险更直接。",
+      "evidence": [
+        {
+          "file": "@deepseek-ai/dsh-official-bundles/lib/index.js",
+          "line": null,
+          "exports": [
+            "CONNECTOR_BUNDLES",
+            "DEFAULT_PROFILE_BUNDLES",
+            "DESKTOP_ONLY_BUNDLES",
+            "EXPERIMENTAL_BUNDLES",
+            "EXTENSION_BUNDLES",
+            "HIDDEN_BUNDLES",
+            "INSTALLATION_OWNED_PROFILE_TUPLES",
+            "MORE_BUNDLES",
+            "OFFICIAL_CONNECTOR_CATALOG",
+            "OFFICIAL_ON_DEMAND_CATALOG",
+            "ON_DEMAND_BUNDLES",
+            "OPTIONAL_BUNDLES",
+            "PROFILE_TEMPLATES",
+            "PROTECTED_PLUGINS",
+            "RETIRED_BUNDLES"
+          ]
+        },
+        {
+          "file": "lib/bundles-official.mjs",
+          "line": null,
+          "fallbackSnapshot": "0.2.2-rc.5"
+        },
+        {
+          "file": "@deepseek-ai/dsh-official-bundles/lib/index.js",
+          "line": null,
+          "counts": {
+            "protected": 16,
+            "hidden": 11,
+            "templateKeys": [
+              "acp",
+              "web",
+              "headless",
+              "sdk",
+              "sdk-preset",
+              "sdk-minimal",
+              "cua-mcp"
+            ],
+            "retired": [
+              "@deepseek-ai/dsh-experimental-schedule-bundle",
+              "@deepseek-ai/dsh-experimental-agent-team-profile",
+              "@deepseek-ai/dsh-personalized-recommendations",
+              "@deepseek-ai/dsh-deepseek-chat-import"
+            ]
+          }
+        },
+        {
+          "file": "lib/bundles-official.mjs",
+          "line": null,
+          "counts": {
+            "protected": 17,
+            "hidden": 8,
+            "templateKeys": [
+              "acp",
+              "web",
+              "headless",
+              "sdk",
+              "sdk-minimal"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "hostform-desktop",
+      "title": "0.3 下 hostForm / 桌面形态",
+      "status": "unknown",
+      "detail": "0.3 隔离运行时 @deepseek-ai/* 中带 desktop 的包: 无 → 无 0.3 桌面预览可测；drydock 的桌面门控 shouldTakeOverPluginPage（src/client.jsx:4576，hostForm === \"desktop\" 在 :4577）逻辑未变（协议 dsh-app: 或 hostForm desktop 时不接管），0.3 无桌面形态，结论未知/不适用；web profile 下 profileContext.name=web → hostForm=web（按本次 web 引擎实测）。",
+      "evidence": [
+        {
+          "file": "src/client.jsx",
+          "line": 4576
+        }
+      ]
+    },
+    {
+      "id": "unmodified-upper-bound",
+      "title": "未改上界时 0.3 的整包跳过（含 patch）机制",
+      "status": "pass",
+      "detail": "drydock engines.dsh=>=0.1.7-rc.2 <0.3.0-0；0.3 dsh-app-boot 有 evaluatePluginCompatibility（line 1458）、skippedBundles.push（line 3065）、文案 \"skipping profile bundle\"（line 2522）→ 0.3 会在 loadProfileDirectory 阶段按 engines.dsh 独占判定跳过整包（含 patch，stderr 告警），与运行期未豁免日志一致。",
+      "evidence": [
+        {
+          "file": "package.json",
+          "line": null,
+          "enginesDsh": ">=0.1.7-rc.2 <0.3.0-0"
+        },
+        {
+          "file": "@deepseek-ai/dsh-app-boot/lib/index.js",
+          "line": 1458
+        },
+        {
+          "file": "@deepseek-ai/dsh-app-boot/lib/index.js",
+          "line": 3065
+        },
+        {
+          "file": "@deepseek-ai/dsh-app-boot/lib/index.js",
+          "line": 2522
+        }
+      ]
+    }
+  ],
+  "dynamic": {
+    "enabled": true,
+    "reason": null,
+    "scenario": "exempt",
+    "login": {
+      "status": 303,
+      "setCookie": true,
+      "cookiePrefix": "dsh-auth-*"
+    },
+    "entries": {
+      "httpStatus": 200,
+      "bytes": 50060,
+      "drydockEntry": true,
+      "officialPluginManagerEntry": false,
+      "injectPackagesPresent": [
+        "dsh-client-ui-renderer",
+        "dsh-client-ui-settings",
+        "dsh-client-locale",
+        "dsh-api-gateway"
+      ],
+      "bootRelease": "0.3.0-rc.2"
+    },
+    "rescue": {
+      "noCookieStatus": 401,
+      "noCookieBody": "unauthorized",
+      "withCookieStatus": 200,
+      "withCookieContentType": "text/html; charset=utf-8",
+      "withCookieBytes": 15923,
+      "hasRescueHtml": true
+    },
+    "launcher": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "ok": true,
+      "port": 3081,
+      "urlHost": "127.0.0.1:3081"
+    },
+    "clientJs": {
+      "status": 200,
+      "contentType": "text/javascript; charset=utf-8",
+      "bytes": 392022,
+      "hasModuleLoader": true
+    },
+    "port": 33121,
+    "assertion": {
+      "scenario": "exempt",
+      "expectation": "drydock 条目加载、官方插件页条目被禁、4 inject 包条目齐全、/rescue 未登录 401 带 cookie 200、drydock client.js 200",
+      "result": "pass"
+    },
+    "stderr": {
+      "read": true,
+      "hasSkipWarning": true,
+      "hasIncompatible": true,
+      "hasEngines": true,
+      "excerpt": "dsh: skipping profile bundle \"dsh-drydock\": Error: Plugin dsh-drydock@1.2.3-desktop.1 is incompatible with dsh 0.3.0-rc.2: requirements {\"engines.dsh\":\">=0.1.7-rc.2 <0.3.0-0\"}. Running it may cause crashes or data loss. Update the plugin or install a plugin version compatible with this dsh runtime. To accept this risk explicitly, grant the exact-version exemption for dsh-drydock@1.2.3-desktop.1 on"
+    }
+  },
+  "notes": "30 天口径（30 天后过期、过期即失效、不构成兼容承诺）；脱敏：不含绝对路径、用户名、token/cookie；接触面 fail 属 W2 结论，由 W4/W5 改。"
+}
