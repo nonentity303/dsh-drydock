@@ -89,6 +89,40 @@ console.log("  exports =", Object.keys(exported).join(", "));
 // ---- 远端契约（TYPERT_REMOTE）：marketSearch / marketInstall（1.1.6：目录 → 搜索）
 const { TYPERT_REMOTE } = await import("../lib/remote.js");
 const methods = new Map(TYPERT_REMOTE.descriptors.map((d) => [d.method, d]));
+
+// ---- W3（1.2.4）：客户端线格式描述符（lib/remote-wire.mjs，无 zod）必须与宿主 zod 描述符逐项一致；
+// client.js 产物不得再含 zod（这是 W3 去 zod 的核心目标，防回退）。
+{
+	const { TYPERT_REMOTE: LIGHT_REMOTE } = await import("../lib/remote-wire.mjs");
+	const light = LIGHT_REMOTE.descriptors;
+	const host = TYPERT_REMOTE.descriptors;
+	const w3Failures = [];
+	if (LIGHT_REMOTE.package !== TYPERT_REMOTE.package) w3Failures.push(`package 不一致：${LIGHT_REMOTE.package} vs ${TYPERT_REMOTE.package}`);
+	if (light.length !== host.length) w3Failures.push(`描述符数量不一致：light=${light.length} host=${host.length}`);
+	const minCount = Math.min(light.length, host.length);
+	for (let i = 0; i < minCount; i += 1) {
+		const a = light[i];
+		const b = host[i];
+		if (a.method !== b.method || a.id !== b.id || a.service !== b.service || a.namespace !== b.namespace) {
+			w3Failures.push(`#${i} 标识不一致：${a.method}/${a.id} vs ${b.method}/${b.id}`);
+			continue;
+		}
+		if (JSON.stringify(a.invocation) !== JSON.stringify(b.invocation)) w3Failures.push(`${a.method} invocation 不一致`);
+		const wireOf = (d) => d.parameters.map((p) => [p.name, p.wire, p.source, p.codec.mode, p.codec.typeSymbol]);
+		if (JSON.stringify(wireOf(a)) !== JSON.stringify(wireOf(b))) w3Failures.push(`${a.method} 参数不一致：${JSON.stringify(wireOf(a))} vs ${JSON.stringify(wireOf(b))}`);
+		if (a.result.mode !== b.result.mode || a.result.typeSymbol !== b.result.typeSymbol) w3Failures.push(`${a.method} 结果不一致：${a.result.typeSymbol} vs ${b.result.typeSymbol}`);
+		if (typeof a.result.create === "function" || a.parameters.some((p) => typeof p.codec.create === "function")) w3Failures.push(`${a.method} 轻量描述符不应携带 create()（会把 zod 拉回客户端）`);
+	}
+	const decodedWire = code.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+	const zodHits = (decodedWire.match(/ZodType|ZodError|zod\/v4|zod-core/g) ?? []).length;
+	if (zodHits > 0) w3Failures.push(`client.js 仍含 zod 痕迹 ${zodHits} 处`);
+	if (!decodedWire.includes("marketInstall")) w3Failures.push("client.js 缺 marketInstall（线格式描述符未进包？）");
+	if (w3Failures.length > 0) {
+		console.error("W3 WIRE FAIL:\n - " + w3Failures.join("\n - "));
+		process.exit(1);
+	}
+	console.log(`W3 WIRE OK: 客户端线格式描述符 ${light.length} 个与宿主 zod 描述符一致；client.js 无 zod 痕迹`);
+}
 const failures = [];
 if (methods.has("marketCatalog")) failures.push("legacy marketCatalog descriptor still present");
 
@@ -581,8 +615,11 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	// 被挤成一字一行、按键被 section 的 overflow:hidden 裁掉），实测量：1.2.1 = 389,692 B、1.2.2 = 391,027 B
 	// （净增 1,335 B，其中两套行布局常量本身约 1.1 KB），gzip 104,493 B（仍在 105 KB 内）——
 	// 属功能修复而非回退，raw 提到 393 KB；gzip 预算不再上调（余量约 500 B，下一个功能请优先做拆分/懒加载）。
+	// 2026-12-16（1.2.4 / W3）：客户端不再动态 import `lib/remote.js`（zod）→ 改 import 无 zod 的线格式描述符
+	// `lib/remote-wire.mjs`；体积从 392,002 B / gzip 104,766 B 降到 184,361 B / gzip 46,484 B（raw 预算仍 393 KB）。
+	// gzip 预算按 1.2.4 验收口径收紧到 100,000 B（不抬预算）；client.js 不得再含 zod（见上方 W3 WIRE 断言）。
 	if (bytes > 393000) sizeChecks.push(`client.js 仍偏大：${bytes} B（minify 后；当前预算 ≤ 393 KB）`);
-	if (gzip > 105000) sizeChecks.push(`gzip 仍偏大：${gzip} B（minify 后；当前预算 ≤ 105 KB）`);
+	if (gzip > 100000) sizeChecks.push(`gzip 仍偏大：${gzip} B（minify 后；当前预算 ≤ 100 KB）`);
 	// 未 minify 的产物是 1.8 万行；minify 后个位数~几十行
 	if (lines > 400) sizeChecks.push(`client.js 未 minify：${lines} 行（minify 后应 ≤ 400）`);
 	// React 必须仍在外部模块表（审计 P-01 确认 external 生效；本地构建不得回退成内联）
@@ -590,7 +627,8 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	if (!/require\("react"\)/.test(code)) sizeChecks.push('bundle 里没有 require("react")，external 契约疑似被破坏');
 	// 外部 sourcemap 仍生成（不进包，但调试需要）
 	if (!/\/\/# sourceMappingURL=client\.js\.map/.test(code)) sizeChecks.push("外部 sourcemap 引用丢失（build.mjs 的 sourcemap: true 被关掉？）");
-	// zod locale 裁剪：日文假名 / 希伯来文只可能来自被裁掉的 locale（保留的 en 是 ASCII、zh-CN 是汉字）
+	// 历史：zod locale 裁剪（日文假名 / 希伯来文只可能来自被裁掉的 locale）。W3 起客户端已不含 zod，
+	// 保留这两条防回归：任何日文/希伯来文 locale 若被重新打进包都会被抓出来。
 	const kana = (decoded.match(/[\u3040-\u30ff]/g) ?? []).length;
 	const hebrew = (decoded.match(/[\u0590-\u05ff]/g) ?? []).length;
 	if (kana > 0) sizeChecks.push(`仍含日文假名 ${kana} 处（ja 等 locale 未裁掉）`);
@@ -601,7 +639,7 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 		console.error("P-01 SIZE FAIL:\n - " + sizeChecks.join("\n - "));
 		process.exit(1);
 	}
-	console.log(`P-01 OK: ${bytes} B / gzip ${gzip} B / ${lines} 行（基线 796,658 B / 123,064 B / 18,529 行；React external 保持；zod locale 已裁至 en+zh-CN）`);
+	console.log(`P-01 OK: ${bytes} B / gzip ${gzip} B / ${lines} 行（基线 796,658 B / 123,064 B / 18,529 行；React external 保持；1.2.4/W3 去 zod 后无 locale）`);
 }
 
 // ---- P-02：宿主 snapshot() 的文件探测负缓存（可证伪：修复前 hot 调用 812 existsSync + 204 statSync = 1,016 次）
