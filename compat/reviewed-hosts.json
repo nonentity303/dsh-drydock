@@ -1,6 +1,6 @@
 {
 	"schema": "drydock-reviewed-hosts/1",
-	"updatedAt": "2026-12-03T00:00:00.000Z",
+	"updatedAt": "2026-12-16T00:00:00.000Z",
 	"defaultTtlDays": 30,
 	"hosts": [
 		{
@@ -8,9 +8,9 @@
 			"form": "web",
 			"kernelRange": ">=0.2.2-rc.5 <0.3.0-0",
 			"shellRange": null,
-			"reviewedAt": "2026-12-03T00:00:00.000Z",
-			"expiresAt": "2027-01-02T00:00:00.000Z",
-			"notes": "1.1.5 续期：2026-12-03 在 0.2.2-rc.5（web 形态）重跑隔离引擎验收 verify-isolated-engine 15 PASS/0 FAIL（真装 1.1.5 tgz + 起引擎 + 路由鉴权/404 断言）与 drydock-verify 5 项全过；范围上界沿用宿主自己的兼容线 <0.3.0-0；30 天后必须重新实测并续期，不构成永久背书。"
+			"reviewedAt": "2026-12-16T00:00:00.000Z",
+			"expiresAt": "2027-01-15T00:00:00.000Z",
+			"notes": "2026-12-16 实测范围：隔离 DSH_HOME（E:\\harness\\.dsh-tmp\\gate-w0-home）+ 临时端口 33090，候选 tgz dsh-drydock@1.2.3-desktop.1（sha256 1cf1baf7b6882b97…）在当前 web 宿主 0.2.2-rc.5 上运行 node tools/dev/verify-isolated-engine.mjs 得 15 PASS / 0 FAIL，含 /?token 登录后 200 并含 dsh-drydock/client.js、/plugins-launcher 与 /rescue 401 中文鉴权、/nope-xyz 404；浅档 drydock-verify 5 项全过。仅覆盖 web 形态，桌面与 0.3 未测。"
 		}
 	]
 }
