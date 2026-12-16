@@ -1,6 +1,7 @@
 // namespace import：shell 的 react 是 CJS（module.exports = React，无 default），
 // default 导入会被 esbuild 生成 .default 引用导致运行时崩溃（TabBoundary extends undefined）。
 import * as React from "react";
+import { DRYDOCK_README_URL, DRYDOCK_REPO_URL, MARKET_PROMO_DISMISSED, MARKET_PROMO_STORAGE_KEY, marketLinkForItem } from "../lib/market-links.mjs";
 const { useEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
 
 /**
@@ -2285,6 +2286,26 @@ const SELF_PACKAGE_NAME = "dsh-drydock";
 const marketNpmNameRe = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 
 /**
+ * W13（1.2.4）：自荐提示条「不再提示」的本地持久化。
+ * 用 try/catch 包住：隐私模式 / localStorage 被禁用时降级为仅本次隐藏，不抛错。
+ */
+function readMarketPromoDismissed() {
+	try {
+		return typeof window !== "undefined" && window.localStorage?.getItem(MARKET_PROMO_STORAGE_KEY) === MARKET_PROMO_DISMISSED;
+	} catch {
+		return false;
+	}
+}
+
+function persistMarketPromoDismissed() {
+	try {
+		if (typeof window !== "undefined" && window.localStorage) window.localStorage.setItem(MARKET_PROMO_STORAGE_KEY, MARKET_PROMO_DISMISSED);
+	} catch {
+		// 忽略：降级为仅本次隐藏
+	}
+}
+
+/**
  * C-09：版本信息缺失时按宿主给的 reason 说清原因 ——
  * 「网络不可达，可重试」与「源里没有此插件/无更新」不能共用一句「版本未知」。
  */
@@ -2326,6 +2347,10 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 	// 卸载守护：面板用 key 重挂载很频繁，卸载后不再 setState（避免无意义的重渲染/告警）
 	const alive = useRef(true);
 	useEffect(() => () => { alive.current = false; }, []);
+	// W13（1.2.4）：自荐/求 Star 提示条 —— ✕ 仅本次隐藏；「不再提示」写 localStorage 持久隐藏。
+	const [promoSessionHidden, setPromoSessionHidden] = useState(false);
+	const [promoDismissed, setPromoDismissed] = useState(() => readMarketPromoDismissed());
+	const showPromo = !promoSessionHidden && !promoDismissed;
 
 	const installedNames = useMemo(() => {
 		const names = new Set();
@@ -2453,6 +2478,29 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 			flexDirection: "column",
 			gap: 8
 		}}>
+			{showPromo ? (
+				<div data-market-promo role="note" style={{
+					display: "flex",
+					alignItems: "center",
+					gap: 8,
+					flexWrap: "wrap",
+					border: "1px solid var(--dsw-alias-border-l2)",
+					background: "var(--dsw-alias-bg-layer-1)",
+					borderRadius: 8,
+					padding: "6px 10px"
+				}}>
+					<span style={{ flex: "1 1 200px", minWidth: 0, fontSize: 11.5, color: "var(--dsw-alias-label-secondary, var(--dsw-alias-label-primary))" }}>{t("marketPromoText")}</span>
+					<a href={DRYDOCK_README_URL} target="_blank" rel="noopener noreferrer"
+						style={{ fontSize: 11, flex: "none", color: "var(--dsw-alias-state-business-primary, #4f8cff)" }}>{t("marketPromoReadme")}</a>
+					<a href={DRYDOCK_REPO_URL} target="_blank" rel="noopener noreferrer"
+						style={{ fontSize: 11, flex: "none", color: "var(--dsw-alias-state-business-primary, #4f8cff)" }}>{t("marketPromoGithub")}</a>
+					<button type="button" onClick={() => { persistMarketPromoDismissed(); setPromoDismissed(true); }}
+						style={{ ...buttonStyle, flex: "none", fontSize: 11, height: 24 }}>{t("marketPromoDismissForever")}</button>
+					<button type="button" aria-label={t("marketPromoDismissSession")} title={t("marketPromoDismissSession")}
+						onClick={() => setPromoSessionHidden(true)}
+						style={{ ...buttonStyle, flex: "none", width: 24, height: 24, padding: 0, display: "grid", placeItems: "center" }}>✕</button>
+				</div>
+			) : null}
 			<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 				<span style={{ fontSize: 13, fontWeight: 600 }}>{t("marketTitle")}</span>
 				<input
@@ -2521,6 +2569,7 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 					{result.items.map((item) => {
 						const installed = entryInstalled(item, installedNames, justInstalled);
 						const confirming = confirmEntry === item.name && installing !== item.name;
+						const link = marketLinkForItem(item);
 						return (
 							<div key={item.name} style={{ display: "flex", alignItems: "center", gap: 10, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", borderRadius: 8, padding: "8px 10px" }}>
 								<div style={{ flex: "1 1 auto", minWidth: 0 }}>
@@ -2536,8 +2585,13 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 										<p style={{ margin: "2px 0 0", fontSize: 10.5, color: "var(--dsw-alias-label-tertiary)" }}>{item.keywords.slice(0, 4).join(" · ")}</p>
 									) : null}
 								</div>
-								{item.repository ? (
-									<a href={item.repository} target="_blank" rel="noreferrer" style={{ fontSize: 11, color: "var(--dsw-alias-state-business-primary, #4f8cff)", flex: "none" }}>{t("marketRepo")}</a>
+								{link !== null ? (
+									<a href={link.href} target="_blank" rel="noopener noreferrer"
+										data-market-link={link.labelKind} data-market-link-source={link.source}
+										title={t("marketLinkSource").replace("{source}", link.source)}
+										style={{ fontSize: 11, color: "var(--dsw-alias-state-business-primary, #4f8cff)", flex: "none", whiteSpace: "nowrap" }}>
+										{t(link.labelKind === "github" ? "marketReadme" : link.labelKind === "repo" ? "marketRepo" : link.labelKind === "homepage" ? "marketHomepage" : "marketNpmPage")}
+									</a>
 								) : null}
 								{installed ? (
 									<span style={{ fontSize: 11, color: "var(--dsw-alias-state-success-primary, #22c55e)", flex: "none", whiteSpace: "nowrap" }}>✓ {t("marketInstalledBadge")}</span>
@@ -4174,6 +4228,15 @@ const zh = {
 	marketIdle: "输入关键词开始搜；想看全部可按关键词 dsh-plugin 搜一次。",
 	marketSearchRun: "立刻搜索",
 	marketRepo: "仓库",
+	marketReadme: "README",
+	marketHomepage: "主页",
+	marketNpmPage: "npm 页",
+	marketLinkSource: "来源：{source}",
+	marketPromoText: "DSH 引擎船坞 · 如果它帮你省过一次重启，欢迎给个 Star ⭐",
+	marketPromoReadme: "读 README",
+	marketPromoGithub: "GitHub",
+	marketPromoDismissForever: "不再提示",
+	marketPromoDismissSession: "关闭提示（本次）",
 	marketUnavailable: "当前宿主没有市场搜索 RPC（marketSearch），请升级宿主。",
 	marketLoading: "搜索中…",
 	marketLoadingFor: "正在搜「{q}」…",
@@ -4531,6 +4594,15 @@ const en = {
 	marketIdle: "Type a keyword to search; to see everything, search for dsh-plugin.",
 	marketSearchRun: "Search now",
 	marketRepo: "Repo",
+	marketReadme: "README",
+	marketHomepage: "Homepage",
+	marketNpmPage: "npm page",
+	marketLinkSource: "Source: {source}",
+	marketPromoText: "DSH engine drydock · If it saved you a restart, a GitHub star is appreciated ⭐",
+	marketPromoReadme: "README",
+	marketPromoGithub: "GitHub",
+	marketPromoDismissForever: "Don't show again",
+	marketPromoDismissSession: "Dismiss for this session",
 	marketUnavailable: "This host has no market search RPC (marketSearch); upgrade the host.",
 	marketLoading: "Searching…",
 	marketLoadingFor: "Searching for “{q}”…",
