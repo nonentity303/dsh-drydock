@@ -260,22 +260,26 @@ function staticChecks(runtime, repo) {
     let drydockChildren = [];
     const ddClient = readText(join(repo, "src", "client.jsx"));
     if (ddClient !== null) {
-      const seg = ddClient.match(/children:\s*\{([\s\S]*?)\}\s*\n\s*\}\)/);
-      drydockChildren = seg === null ? [] : [...new Set([...seg[1].matchAll(/"((?:plugins|settings)\.[a-zA-Z.]+)"/g)].map((x) => x[1]))];
+      // W4（1.3.0）：children 改为 LEGACY/MODERN 常量表，旧正则（children: { ... }）不再命中；
+      // 改为扫描全文件出现的槽位名字符串，并识别 settings.section 注册 / 旧 settings.plugins.tab 注册。
+      drydockChildren = [...new Set([...ddClient.matchAll(/"((?:plugins|settings)\.[a-zA-Z.]+)"/g)].map((x) => x[1]))];
     }
     const missingChildren = pluginManagerChildren.filter((c) => !drydockChildren.includes(c));
     const tabGone = counts["settings.plugins.tab"] === 0;
     const sectionExists = counts["settings.section"] > 0;
+    const ddRegistersSection = /\bsafeSlotInject\([^)]*"settings\.section"/.test(ddClient ?? "");
+    const ddRegistersLegacyTab = /\bsafeSlotInject\([^)]*"settings\.plugins\.tab"/.test(ddClient ?? "") || /\bregisterSettingsEntry\(\s*["']settings\.plugins\.tab["']/.test(ddClient ?? "");
+    const officialSlotsPass = tabGone && sectionExists && missingChildren.length === 0 && ddRegistersSection && !ddRegistersLegacyTab;
     add(
       "official-page-slots",
-      "官方插件页槽位：settings.plugins.tab 消失、settings.section 存在；10 children vs drydock 7",
-      tabGone && sectionExists ? "fail" : "unknown",
-      `0.3 运行时所有 @deepseek-ai/*/lib 中：settings.plugins.tab=${counts["settings.plugins.tab"]}（0=消失），settings.section=${counts["settings.section"]}（>0=存在）；0.3 官方插件页 children=${pluginManagerChildren.length} 个（${pluginManagerChildren.join(", ")}）；drydock src/client.jsx 声明=${drydockChildren.length} 个（${drydockChildren.join(", ") || "未解析"}）；0.3 有而 drydock 未声明的=${missingChildren.join(", ") || "无"}。结论：drydock 在 0.3 上仍注册已消失的 settings.plugins.tab，缺 ${missingChildren.length} 个新槽位 → W4 必改（settings.section 为 list 槽位，id/order/label/inject）。`,
+      "官方插件页槽位：settings.plugins.tab 消失、settings.section 存在；0.3 的 10 个 children 均被 drydock 声明且不再注册旧 tab",
+      officialSlotsPass ? "pass" : "fail",
+      `0.3 运行时所有 @deepseek-ai/*/lib 中：settings.plugins.tab=${counts["settings.plugins.tab"]}（0=消失），settings.section=${counts["settings.section"]}（>0=存在）；0.3 官方插件页 children=${pluginManagerChildren.length} 个（${pluginManagerChildren.join(", ")}）；drydock src/client.jsx 声明=${drydockChildren.length} 个槽位名（含 MODERN/LEGACY 表）；0.3 有而 drydock 未声明的=${missingChildren.join(", ") || "无"}；drydock 注册 settings.section=${ddRegistersSection}、仍注册旧 settings.plugins.tab=${ddRegistersLegacyTab} → ${officialSlotsPass ? "W4 已适配" : "W4 需改（settings.section 为 list 槽位，id/order/label/inject）"}。`,
       [
         { file: "@deepseek-ai/*/lib/*（0.3 运行时全部 lib js）", line: null, field: "settings.plugins.tab", count: counts["settings.plugins.tab"] },
         { file: "@deepseek-ai/*/lib/*（0.3 运行时全部 lib js）", line: null, field: "settings.section", count: counts["settings.section"] },
         { file: "@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js", line: 2, field: "children", values: pluginManagerChildren },
-        { file: "src/client.jsx", line: 4870, field: "children", values: drydockChildren }
+        { file: "src/client.jsx", line: 102, field: "children", values: drydockChildren }
       ]
     );
   }
@@ -294,15 +298,16 @@ function staticChecks(runtime, repo) {
     let ddNavKeys = [];
     if (dd !== null && ddNavLine !== null) {
       const lines = dd.split(/\r?\n/);
-      const seg = lines.slice(ddNavLine.line - 1, ddNavLine.line + 8).join("\n");
-      ddNavKeys = [...new Set([...seg.matchAll(/\b(openList|openItem|openBundle)\s*:/g)].map((x) => x[1]))];
+      // W4 起 provide("pluginNavigation", { openList, openItem: (id) => { ... }, openBundle: () => ... }) 跨十余行，窗口放宽到 60 行。
+      const seg = lines.slice(ddNavLine.line - 1, ddNavLine.line + 60).join("\n");
+      ddNavKeys = [...new Set([...seg.matchAll(/\b(openList|openItem|openBundle)\s*(?=[:,}])/g)].map((x) => x[1]))];
     }
     const missing = ["openList", "openItem", "openBundle"].filter((k) => !ddNavKeys.includes(k));
     add(
       "plugin-navigation-port",
-      "pluginNavigation 服务形状：0.3 提供 {openList, openItem, openBundle}，drydock 只 provide openBundle",
+      "pluginNavigation 服务形状：0.3 提供 {openList, openItem, openBundle}，drydock 提供三方法（W4 已适配）",
       missing.length === 0 ? "pass" : "fail",
-      `0.3 plugin-manager 提供 pluginNavigation：openList=${hasOpenList} openItem=${hasOpenItem} openBundle=${hasOpenBundle}；drydock src/client.jsx 的 provide("pluginNavigation") 键=${ddNavKeys.join(",") || "未解析"}；缺=${missing.join(",") || "无"}。0.3 另有消费者直接调用 openItem（dsh-cua/dsh-app-cast 的 openDetails），若 pluginNavigation 来自 drydock 会 TypeError → W4 必改。`,
+      `0.3 plugin-manager 提供 pluginNavigation：openList=${hasOpenList} openItem=${hasOpenItem} openBundle=${hasOpenBundle}；drydock src/client.jsx 的 provide("pluginNavigation") 键=${ddNavKeys.join(",") || "未解析"}；缺=${missing.join(",") || "无"}。0.3 另有消费者直接调用 openItem（dsh-cua/dsh-app-cast 的 openDetails）；W4 已提供 openItem → ${missing.length === 0 ? "已适配" : "W4 需改"}。`,
       [
         { file: "@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js", line: navLine?.line ?? null, keys: { openList: hasOpenList, openItem: hasOpenItem, openBundle: hasOpenBundle } },
         { file: "src/client.jsx", line: ddNavLine?.line ?? null, keys: ddNavKeys }

@@ -38,13 +38,15 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectHostKernelVersion } from "../lib/preflight.mjs";
-import { evaluateHostGate } from "../lib/compat.mjs";
+import { evaluateHostGate, satisfiesRange } from "../lib/compat.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WITH_ENGINE = process.argv.includes("--with-engine");
 
 const candidateManifest = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
 const DRYDOCK_ENGINES_DSH = candidateManifest?.engines?.dsh;
+// 模拟「0.3 拒载现场」用的不兼容区间：1.3.0-rc 起候选 engines.dsh 已包含 0.3.0-rc.2，不能用候选现值。
+const SIMULATED_REFUSAL_ENGINES = ">=0.0.1 <0.0.2";
 
 const results = [];
 async function check(name, fn) {
@@ -79,7 +81,7 @@ function writeJson(path, value) {
 
 /**
  * 造一个隔离 profile（`<home>/profiles/web`），模拟 W6 的「0.3 拒载现场」：
- *   - 假 drydock 包 `engines.dsh` 沿用候选值（`<0.3.0-0`，在 0.3.0-rc.2 上立即不满足）；
+ *   - 假 drydock 包 `engines.dsh` 用 SIMULATED_REFUSAL_ENGINES（在 0.3.0-rc.2 上立即不满足）；
  *   - 可选 `broken:true` 加一个没有 `dsh.bundle.patch` 的坏 bundle（供 verify/fix 用）；
  *   - 可选 `kernelVersion` 写 `@deepseek-ai/dsh-app-boot` manifest（缺省 = 内核版本未知）。
  */
@@ -108,7 +110,7 @@ function makeProfile(home, { kernelVersion = null, bundles = ["dsh-drydock"], br
 	writeJson(join(nodeModules, "dsh-drydock", "package.json"), {
 		name: "dsh-drydock",
 		version: candidateManifest.version,
-		engines: { dsh: DRYDOCK_ENGINES_DSH },
+		engines: { dsh: SIMULATED_REFUSAL_ENGINES },
 		dsh: { bundle: { patch: "./cordis.patch.yml" } }
 	});
 	writeFileSync(join(nodeModules, "dsh-drydock", "cordis.patch.yml"), "[]\n", "utf8");
@@ -273,10 +275,13 @@ process.exit(2);
 
 // ── 轻量断言（不启动服务）─────────────────────────────────────────────────────
 
-await check("门禁对照：0.3.0-rc.2 + 候选 drydock（engines.dsh 不满足）→ gate refuse requirements-unmet", () => {
+await check("门禁对照：候选 engines.dsh 已覆盖 0.3.0-rc.2；模拟旧区间在 0.3.0-rc.2 上 → gate refuse requirements-unmet", () => {
+	assert(typeof DRYDOCK_ENGINES_DSH === "string" && DRYDOCK_ENGINES_DSH.length > 0, "候选 package.json 缺 engines.dsh");
+	assert(satisfiesRange("0.3.0-rc.2", DRYDOCK_ENGINES_DSH), `候选 engines.dsh 应覆盖 0.3.0-rc.2，实际 ${DRYDOCK_ENGINES_DSH}`);
+	assert(satisfiesRange("0.2.2-rc.5", DRYDOCK_ENGINES_DSH), `候选 engines.dsh 应保持覆盖 0.2.2-rc.5，实际 ${DRYDOCK_ENGINES_DSH}`);
 	const gate = evaluateHostGate({
 		host: { form: "web", kernel: { version: "0.3.0-rc.2" }, source: "test/@deepseek-ai/dsh-app-boot" },
-		target: { name: "dsh-drydock", version: candidateManifest.version, engines: { dsh: DRYDOCK_ENGINES_DSH } },
+		target: { name: "dsh-drydock", version: candidateManifest.version, engines: { dsh: SIMULATED_REFUSAL_ENGINES } },
 		mode: "install",
 		table: { hosts: [] }
 	});

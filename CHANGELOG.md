@@ -12,6 +12,30 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.0-rc.1] - 2026-12-16（预发布）
+
+> 状态：待用户复核（未发布）。本说明在用户复核通过前不产生 tag / npm 发布 / GitHub Release。 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.4`、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0`；0.3 适配实测到 0.3.0-rc.2 web，0.3 桌面形态未测。
+
+### Added · 新增
+
+- `lib/bundles-official.mjs` 回落快照升级到 `0.3.0-rc.2`：`PROTECTED 16 / HIDDEN 11 / TEMPLATES 7`，新增 `RETIRED 4 / DESKTOP_ONLY 1 / CONNECTOR 7 / ON_DEMAND 2 / OPTIONAL 19 / EXTENSION 4 / EXPERIMENTAL 19 / MORE 12` 与 `INSTALLATION_OWNED_PROFILE_TUPLES`；退役包 `DRYDOCK_RETIRED_PACKAGES = ["@deepseek-ai/dsh-client-ui-settings-plugin-inventory"]`；`classifyBundle` 新增可选 `retiredSet` 参数、新增 `isRetiredBundle`；`officialCatalog`/`wireOfficialCatalog` 带 `discontinued`。新集合按可选校验（缺失=空集、坏类型=整包回落）。
+- 新增 `test/fixtures/bundles-official/{0.2.2-rc.5,0.3.0-rc.2}.json` 与 `test/test-bundles-03.mjs`；`test/test-bundle.mjs` 按 0.3 `DESKTOP_ONLY_BUNDLES` 判版本、`test/test-mod-list.mjs` 隐藏样本钉 `@deepseek-ai/dsh-headless`；`tools/dev/verify-dsh03.mjs` 的 `official-bundles-exports` 升级为 8 新集合。
+- 事实澄清：0.2.2-rc.5 官方包也导出部分新集合（RETIRED 2/OPTIONAL 16/EXPERIMENTAL 15/EXTENSION 3/MORE 11/ON_DEMAND 2/INSTALLATION_OWNED），缺 DESKTOP_ONLY/CONNECTOR；`dsh-experimental-terminal-bundle` 只是移出 HIDDEN，非退役。
+- `src/client.jsx` 只注册 `settings.section`（order 60）作为入口（0.2.2 与 0.3 都由它提供）；`pluginNavigation` 提供 `{ openList, openItem, openBundle }`；`sidebar.panellist`/`main` 走安全注入。
+- 版本探测：优先 `window.__DSH_BOOT__.release.version`，否则 `settings.section` 存在且 `settings.plugins.tab` 不存在 → 0.3，否则回落 0.2.x；0.3 走 `LEGACY_PLUGIN_CHILDREN`(7) / `MODERN_PLUGIN_CHILDREN`(10，含 `plugins.add.actions list/root`、`plugins.tab list/root`、`plugins.item.control keyed/root`)，槽位缺失/抛错降级不崩。
+- 新增 `test/test-slots03.mjs`（91 checks）；`test/test-desktop.mjs` / `test/test-render.mjs` 槽位预期同步。bundle `P-01 = 199,846 B / gzip 50,466 B`（预算内）。
+- `docs/RESCUE.md` 新增「十、逃生舱契约」：0.3 拒载（`engines.dsh` 不满足）时 3081 `/plugins`、3082 `/rescue` 仍可用，内核未知走 `warn` 放行不 fail-closed。
+- 新增 `test/test-escape-hatch.mjs`（默认 7 项 + `--with-engine` 8 项）；`package.json` 增加 `test:escape-hatch` / `test:escape-hatch-engine` 并把默认腿挂进 `npm test`。
+- 新增 `.github/workflows/canary-dsh03.yml`（Node 24.22.3，`continue-on-error: true`，workflow_dispatch / schedule / PR / push master+release/1.3.0）与 `tools/dev/verify-dsh03-canary.mjs`（未豁免 add 记录退出码 → 精确版本豁免后 add → 隔离 0.3 引擎启动 → 调 `verify-dsh03 --scenario exempt` → 证据 token 脱敏）。
+- 本地端到端：verdict=pass（W7 回执：未豁免 add=1、豁免后 add=0；引擎 49921；drydock 加载=true、官方插件页不加载、client.inject 4/4、`/rescue` 未登录 401 → cookie 200、`client.js` 200）。1.3.0-rc.1 最终候选 tgz 复跑：verdict=pass、未豁免 add 退出码=0（engines 已含 0.3，无需豁免）、动态 `drydockEntry=true officialPluginManagerEntry=false inject4=4/4 /rescue(noCookie)=401 /rescue(cookie)=200 client.js=200`、接触面 9 pass/1 fail/1 unknown。
+- 修复 `tools/dev/verify-dsh03.mjs` 的 platform 取值为 `process.platform`；`official-page-slots` 与 `plugin-navigation-port` 两条静态启发式按 W4 后的实现更新（children 改扫槽位名常量、pluginNavigation 键窗口放宽到 60 行），剩下 1 fail 为 `webserver-rescue`（0.3 鉴权语义变化，已知设计差异）、1 unknown 为 0.3 desktop；`tools/dev/README.md` 登记 canary 脚本。
+- `compat/reviewed-hosts.json` 新增 `dsh-web-0.3.0-rc.2` 行（form=web、`kernelRange=>=0.3.0-rc.2 <0.4.0-0`、`shellRange=null`、复核 2026-12-16、到期 2027-01-15；不写 desktop 0.3 行，notes 写明未覆盖 snapshot/RPC 实调、desktop、rc.2 之后版本）；`engines.dsh` 与 `peerDependencies`（`@deepseek-ai/dsh-home-paths`、`dsh-typert-protocol`）同步到新区间；版本切 `1.3.0-rc.1`。
+- 新增 `evidence/dsh-drydock@1.3.0-rc.1.json`（0.3.0-rc.2 web 浅档 5 项 pass，证据有效期至 2027-01-15）并重建 `matrix.json`（3 条、0 过期、工具 `1.3.0-rc.1`）。
+- 文档同步 1.3.0-rc.1 / `next` 通道与 0.3 口径：`docs/FAQ.md` 新增「DSH 0.3 升级前检查清单」（Node `^24.22.3 || >=26.13.1` → 备份 `~/.dsh` → 装 `dsh-drydock@1.3.0-rc.1`/`@next` → 再升引擎；附 drydock 消失时的就诊入口），`docs/COMPATIBILITY.md` 加 0.3 行与通道拆表，`docs/INSTALL.md` / `docs/USAGE.md` / `docs/SECURITY.md` / `docs/RESCUE.md` / `docs/版本与轨道.md` / `README.md`(119 行) / `README.en.md`(116 行) 同步；不改 1.2.4 发布说明。
+- `test/test-desktop.mjs` 版本/引擎断言与 `test/test-escape-hatch.mjs` 拒载模拟区间随 1.3 口径更新（拒载模拟改用显式不兼容区间，不再依赖候选 `engines.dsh`）。
+
+> 完整发布说明：[`docs/releases/1.3.0-rc.1.md`](docs/releases/1.3.0-rc.1.md)
+
 ## [1.2.4] - 2026-12-16
 
 > 状态：待用户复核（未发布）。本说明在用户复核通过前不产生 tag / npm 发布 / GitHub Release。 通道：`latest`（web 正式版）；`next` 仍为 `1.1.0-rc.2`、`desktop` 仍为 `1.2.3-desktop.1`，本版不动。 引擎范围不变：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0`，1.2.4 不支持 0.3（0.3 适配走 `release/1.3.0` / `next` 线）。
