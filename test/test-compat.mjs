@@ -14,7 +14,7 @@
 //  10) target 取不到 → warn 不拦；
 //  11) hostFromDescriptor：字段转换正确；社区客户端（form=unknown / readOnly）不得走桌面规则；
 //  12) 幂等：同一输入两次调用结果一致，且判定本身不写审计。
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,6 +107,16 @@ let failed = 0;
 function group(name, fn) {
 	try {
 		fn();
+		passed += 1;
+		console.log(`RESULT: PASS - ${name}`);
+	} catch (error) {
+		failed += 1;
+		console.error(`RESULT: FAIL - ${name}\n   ${error && error.stack ? error.stack.split("\n").slice(0, 5).join("\n   ") : error}`);
+	}
+}
+async function groupAsync(name, fn) {
+	try {
+		await fn();
 		passed += 1;
 		console.log(`RESULT: PASS - ${name}`);
 	} catch (error) {
@@ -552,6 +562,125 @@ group("reviewExpiry：ok / warning / expired / unknown 四态与边界", () => {
 	// 这条用例没有 target 元数据，evaluateHostGate 会附带 target-metadata-unavailable(warn)，
 	// 所以这里只断言"不是 refuse"——重点是预警不改变拒绝/放行语义。
 	assert(gate.verdict !== "refuse", `临近到期不应被拒绝（实测 verdict=${gate.verdict}）`);
+});
+
+// ---------------------------------------------------------------- 14. preflight 宿主事实（W1）
+// 口径：门禁宿主形态与 snapshot.hostForm 同源（引擎事实优先、首启画像缓存兜底）；
+// 桌面壳版本接 desktop-runtime.json 的 release.version（复用 host-descriptor 的 asar 只读解析），
+// 读不到 = shell null，不命中桌面行。
+
+/** 造一个真实 asar 归档（归档头 + 单条目），格式与 electron asar 一致。 */
+function writeAsar(resources, entryName, payload) {
+	const payloadBytes = Buffer.from(payload, "utf8");
+	const manifest =
+		entryName === "desktop-runtime.json"
+			? { files: { "desktop-runtime.json": { size: payloadBytes.length, offset: "0" } } }
+			: { files: { dsh: { files: { "desktop-runtime.json": { size: payloadBytes.length, offset: "0" } } } } };
+	const json = Buffer.from(JSON.stringify(manifest), "utf8");
+	const padded = Buffer.alloc(Math.ceil(json.length / 4) * 4);
+	json.copy(padded);
+	const headerSize = 8 + padded.length;
+	const header = Buffer.alloc(16 + padded.length);
+	header.writeUInt32LE(4, 0);
+	header.writeUInt32LE(headerSize, 4);
+	header.writeUInt32LE(headerSize - 4, 8);
+	header.writeUInt32LE(json.length, 12);
+	padded.copy(header, 16);
+	mkdirSync(resources, { recursive: true });
+	writeFileSync(join(resources, "app.asar"), Buffer.concat([header, payloadBytes]));
+}
+
+function desktopRule() {
+	return webRule({
+		id: "dsh-desktop-0.2.2-rc.5",
+		form: "desktop",
+		kernelRange: ">=0.2.2-rc.5 <0.3.0-0",
+		shellRange: ">=0.2.2-rc.5 <0.3.0-0",
+		notes: "fixture：桌面形态实测"
+	});
+}
+
+await groupAsync("preflight 宿主事实（W1）：引擎事实优先 + 缓存兜底 + shell 接 desktop-runtime.json", async () => {
+	const { preflightHostGate } = await import("../lib/preflight.mjs");
+
+	const preflightForm = async ({ profileName, suffix, cache, home = null, envExtra = {} } = {}) => {
+		const dshHome = home ?? tmpRoot("pf-home");
+		if (cache !== undefined) {
+			mkdirSync(join(dshHome, ".drydock"), { recursive: true });
+			writeFileSync(join(dshHome, ".drydock", "host-profile.json"), JSON.stringify({ form: cache }), "utf8");
+		}
+		const env = { ...envExtra };
+		if (suffix !== undefined) env.DSH_USER_AGENT_SUFFIX = suffix;
+		const result = await preflightHostGate({ target: null, mode: "install", env, dshHome, profileName, table: tableOf([]), now: NOW });
+		return result.host.form;
+	};
+
+	// 事实=desktop + 缓存=web 冲突：引擎事实赢（缓存只在引擎没给 profile 事实时兜底）
+	assertEq(await preflightForm({ profileName: "desktop", cache: "web" }), "desktop", "profileName=desktop + 缓存 web → desktop");
+	assertEq(await preflightForm({ profileName: "web", suffix: "dsh-profile/desktop", cache: "web" }), "desktop", "引擎 suffix=desktop + 缓存 web → desktop");
+	assertEq(await preflightForm({ profileName: "web", cache: "desktop" }), "web", "profileName=web + 缓存 desktop → web（克隆 profile 不能自证桌面）");
+	assertEq(await preflightForm({ profileName: "desktop-verify", cache: "desktop" }), "web", "desktop-verify 克隆 profile → web");
+	// 引擎没给 profile 事实时才用缓存
+	assertEq(await preflightForm({ profileName: "", cache: "desktop" }), "desktop", "缺 profile 名 → 缓存 desktop 兜底");
+	assertEq(await preflightForm({ profileName: "", cache: "web" }), "web", "缺 profile 名 → 缓存 web 兜底");
+	// 都没有 → unknown，不猜 web
+	assertEq(await preflightForm({ profileName: "" }), "unknown", "无 profile 名、无 suffix、无缓存 → unknown");
+	// DSH_DRYDOCK_HOST 覆盖不得改变门禁形态
+	assertEq(await preflightForm({ profileName: "web", envExtra: { DSH_DRYDOCK_HOST: "desktop" } }), "web", "DSH_DRYDOCK_HOST 覆盖不得改变 preflight 形态（web）");
+	assertEq(await preflightForm({ profileName: "desktop", envExtra: { DSH_DRYDOCK_HOST: "web" } }), "desktop", "DSH_DRYDOCK_HOST 覆盖不得改变 preflight 形态（desktop）");
+
+	// 内核 fixture（profileDir 下放假的 dsh-app-boot manifest）
+	const profileDir = tmpRoot("pf-profile");
+	mkdirSync(join(profileDir, "node_modules", "@deepseek-ai", "dsh-app-boot"), { recursive: true });
+	writeFileSync(join(profileDir, "node_modules", "@deepseek-ai", "dsh-app-boot", "package.json"), JSON.stringify({ name: "@deepseek-ai/dsh-app-boot", version: "0.2.2-rc.5" }), "utf8");
+
+	// fixture asar/desktop-runtime → shell 非空，命中桌面行
+	const homeA = tmpRoot("pf-home-asar");
+	const resourcesA = join(tmpRoot("pf-res-asar"), "resources");
+	writeAsar(resourcesA, "dsh/desktop-runtime.json", JSON.stringify({ schemaVersion: 1, release: { version: "0.2.2-rc.5", dshVersion: "0.2.2-rc.5" } }));
+	const withShell = await preflightHostGate({
+		target: { name: "dsh-x", version: "1.2.0", engines: { dsh: ">=0.1.7-rc.2 <0.3.0-0" }, peerDependencies: {} },
+		mode: "install",
+		table: tableOf([desktopRule()]),
+		now: NOW,
+		env: { DSH_DESKTOP_RESOURCES_DIR: resourcesA },
+		dshHome: homeA,
+		profileDir,
+		profileName: "desktop"
+	});
+	assertDeepEq(withShell.host.shell, { version: "0.2.2-rc.5" }, "fixture asar/desktop-runtime.json → shell 版本 = release.version");
+	assertEq(withShell.verdict, "pass", "desktop + shell 命中桌面复核行 → pass");
+	assertEq(withShell.ruleId, "dsh-desktop-0.2.2-rc.5", "命中的桌面规则 id");
+
+	// 读不到 → shell=null，不命中桌面行
+	const homeB = tmpRoot("pf-home-missing");
+	const noShell = await preflightHostGate({
+		target: null,
+		mode: "install",
+		table: tableOf([desktopRule()]),
+		now: NOW,
+		env: {},
+		dshHome: homeB,
+		profileDir,
+		profileName: "desktop"
+	});
+	assertEq(noShell.host.shell, null, "读不到 desktop-runtime.json 时 shell=null");
+	assertEq(noShell.verdict, "refuse", "shell 缺失不得命中桌面行（refuse）");
+	assertEq(noShell.code, "unreviewed-host", "shell 缺失按 unreviewed-host 拒绝");
+
+	// web 形态即使有桌面 runtime 资源也不填 shell
+	const webWithRes = await preflightHostGate({
+		target: null,
+		mode: "install",
+		table: tableOf([desktopRule()]),
+		now: NOW,
+		env: { DSH_DESKTOP_RESOURCES_DIR: resourcesA },
+		dshHome: homeA,
+		profileDir,
+		profileName: "web"
+	});
+	assertEq(webWithRes.host.form, "web", "profileName=web → form=web");
+	assertEq(webWithRes.host.shell, null, "web 形态不读桌面壳版本（shell=null）");
 });
 
 // ---------------------------------------------------------------- 汇总
