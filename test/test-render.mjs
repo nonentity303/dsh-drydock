@@ -440,6 +440,144 @@ try {
 	process.exitCode = 1;
 }
 
+// ---- 8c.（W13 / 1.2.4）市场卡片 README/仓库入口（F1）+ 自荐提示条（F2）
+let marketW13Error = null;
+try {
+	// 假 localStorage 挂到 vm 沙箱的 window 上（bundle 里的 `window` 即 sandbox.window）。
+	const promoStorage = new Map();
+	sandbox.window.localStorage = {
+		getItem: (key) => (promoStorage.has(key) ? promoStorage.get(key) : null),
+		setItem: (key, value) => { promoStorage.set(key, String(value)); },
+		removeItem: (key) => { promoStorage.delete(key); }
+	};
+	const PROMO_KEY = "dsh-drydock.marketPromo.v1";
+	if (promoStorage.size !== 0) throw new Error("W13: fake localStorage should start empty");
+
+	const w13Root = document.createElement("div");
+	document.body.appendChild(w13Root);
+	const w13RootInstance = createRoot(w13Root);
+	const w13Search = async () => ({
+		query: "market", source: "npm-search", hasMore: false, notice: null,
+		items: [
+			{ name: "dsh-market", version: "1.2.0", npm: "dshmarket", repository: "https://github.com/dsh-market/dsh-market", homepage: null, publisher: "fkysly", updatedAt: "2025-06-01", description: "Visual plugin market", keywords: ["dsh-plugin"], stars: null },
+			{ name: "dsh-theme-zen", version: "0.3.1", npm: "dsh-theme-zen", repository: null, homepage: null, publisher: "zen", updatedAt: "2025-06-01", description: "A calm theme", keywords: ["dsh-plugin"], stars: null },
+			{ name: "owner/dsh-wallpaper", version: null, npm: null, repository: "javascript:alert(1)", homepage: "data:text/html,<b>x</b>", publisher: "owner", updatedAt: "2025-06-01", description: "bad links only", keywords: ["dsh-plugin"], stars: null }
+		]
+	});
+	await act(async () => {
+		w13RootInstance.render(React.createElement(MarketPanel, {
+			marketSearch: w13Search,
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			busy: false, t, entries: [], initialQuery: "market"
+		}));
+	});
+	await settle(80);
+
+	// F2：提示条首次显示，链接新标签 + noopener/noreferrer，两个关闭入口
+	const promo = w13Root.querySelector("[data-market-promo]");
+	if (!promo) throw new Error("W13: market promo bar not rendered on first open");
+	if (promo.textContent.includes("marketPromoText") === false) throw new Error("W13: promo text missing");
+	const promoLinks = Array.from(promo.querySelectorAll("a"));
+	if (promoLinks.length !== 2) throw new Error(`W13: promo should have 2 links, got ${promoLinks.length}`);
+	for (const anchor of promoLinks) {
+		if (anchor.getAttribute("target") !== "_blank") throw new Error("W13: promo link target must be _blank");
+		const rel = anchor.getAttribute("rel") || "";
+		if (!rel.includes("noopener") || !rel.includes("noreferrer")) throw new Error(`W13: promo link rel insecure: ${rel}`);
+		if (!String(anchor.getAttribute("href")).startsWith("https://github.com/")) throw new Error("W13: promo link must be https github");
+	}
+	if (!promoLinks.some((a) => a.getAttribute("href") === "https://github.com/nonentity303/dsh-drydock#readme")) throw new Error("W13: README link wrong");
+	if (!promoLinks.some((a) => a.getAttribute("href") === "https://github.com/nonentity303/dsh-drydock")) throw new Error("W13: GitHub link wrong");
+	const foreverBtn = promo.querySelector("button[data-market-promo-forever]") ?? Array.from(promo.querySelectorAll("button")).find((b) => b.textContent.includes("marketPromoDismissForever"));
+	const sessionBtn = Array.from(promo.querySelectorAll("button")).find((b) => b.textContent.trim() === "✕");
+	if (!foreverBtn || !sessionBtn) throw new Error("W13: promo close buttons missing");
+
+	// F1：卡片入口优先级 —— repository 是 GitHub → README 链到规范化仓库；无仓库主页 → npm 页兜底；非法入口不渲染坏链接
+	const links = Array.from(w13Root.querySelectorAll("a[data-market-link]"));
+	const linkOfRow = (name) => {
+		const strong = Array.from(w13Root.querySelectorAll("strong")).find((s) => s.textContent === name);
+		if (!strong) return null;
+		const row = strong.closest("div").parentElement;
+		return Array.from(row.querySelectorAll("a[data-market-link]"))[0] ?? null;
+	};
+	const ghLink = linkOfRow("dsh-market");
+	if (!ghLink) throw new Error("W13: GitHub README link missing on dsh-market card");
+	if (ghLink.getAttribute("href") !== "https://github.com/dsh-market/dsh-market#readme") throw new Error("W13: github href not normalized: " + ghLink.getAttribute("href"));
+	if (ghLink.getAttribute("target") !== "_blank") throw new Error("W13: card link target must be _blank");
+	const ghRel = ghLink.getAttribute("rel") || "";
+	if (!ghRel.includes("noopener") || !ghRel.includes("noreferrer")) throw new Error("W13: card link rel insecure: " + ghRel);
+	if (ghLink.textContent !== "marketReadme") throw new Error("W13: GitHub card label should be README, got " + ghLink.textContent);
+	const npmLink = linkOfRow("dsh-theme-zen");
+	if (!npmLink) throw new Error("W13: npm fallback link missing on dsh-theme-zen card");
+	if (npmLink.getAttribute("href") !== "https://www.npmjs.com/package/dsh-theme-zen#readme") throw new Error("W13: npm fallback href wrong: " + npmLink.getAttribute("href"));
+	if (npmLink.textContent !== "marketNpmPage") throw new Error("W13: npm card label wrong: " + npmLink.textContent);
+	if (linkOfRow("owner/dsh-wallpaper") !== null) throw new Error("W13: entry with only unsafe URLs and invalid npm name must not render a link");
+	for (const anchor of links) {
+		const href = String(anchor.getAttribute("href"));
+		if (!href.startsWith("https://")) throw new Error("W13: rendered non-https card link: " + href);
+	}
+	console.log("RESULT: PASS - W13 market cards render normalized README/GitHub and safe npm fallback links");
+
+	// F2：✕ 当次隐藏（不写 localStorage），重挂载（刷新）后仍显示
+	await act(async () => {
+		sessionBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	if (w13Root.querySelector("[data-market-promo]")) throw new Error("W13: promo bar should hide after ✕");
+	if (promoStorage.size !== 0) throw new Error("W13: ✕ must not persist to localStorage");
+	await act(async () => { w13RootInstance.unmount(); });
+	const w13Root2 = document.createElement("div");
+	document.body.appendChild(w13Root2);
+	const w13Root2Instance = createRoot(w13Root2);
+	await act(async () => {
+		w13Root2Instance.render(React.createElement(MarketPanel, {
+			marketSearch: w13Search,
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			busy: false, t, entries: [], initialQuery: "market"
+		}));
+	});
+	await settle(80);
+	if (!w13Root2.querySelector("[data-market-promo]")) throw new Error("W13: promo bar should reappear after refresh when only ✕ was used");
+	console.log("RESULT: PASS - W13 promo ✕ hides only for the current mount (no persistence)");
+
+	// F2：「不再提示」写 localStorage 并持久隐藏（重挂载后也不显示）
+	const foreverBtn2 = Array.from(w13Root2.querySelectorAll("[data-market-promo] button")).find((b) => b.textContent.includes("marketPromoDismissForever"));
+	await act(async () => {
+		foreverBtn2.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	if (w13Root2.querySelector("[data-market-promo]")) throw new Error("W13: promo bar should hide after 不再提示");
+	if (promoStorage.get(PROMO_KEY) !== "dismissed") throw new Error(`W13: localStorage key/value wrong: ${promoStorage.get(PROMO_KEY)}`);
+	await act(async () => { w13Root2Instance.unmount(); });
+	const w13Root3 = document.createElement("div");
+	document.body.appendChild(w13Root3);
+	const w13Root3Instance = createRoot(w13Root3);
+	await act(async () => {
+		w13Root3Instance.render(React.createElement(MarketPanel, {
+			marketSearch: w13Search,
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			busy: false, t, entries: [], initialQuery: "market"
+		}));
+	});
+	await settle(80);
+	if (w13Root3.querySelector("[data-market-promo]")) throw new Error("W13: promo bar must stay hidden after 不再提示 + refresh");
+	await act(async () => { w13Root3Instance.unmount(); });
+	console.log("RESULT: PASS - W13 promo 不再提示 persists to localStorage dsh-drydock.marketPromo.v1 and stays hidden");
+
+	// i18n：新键在 zh/en 两份字典都存在（bundle 源码里每个键至少出现 2 次），并且两条语言文案都在
+	const bundleSrc = readFileSync("lib/client.js", "utf8");
+	for (const key of ["marketReadme", "marketHomepage", "marketNpmPage", "marketLinkSource", "marketPromoText", "marketPromoReadme", "marketPromoGithub", "marketPromoDismissForever", "marketPromoDismissSession"]) {
+		// 每条键在 zh 与 en 两份字典里各出现一次（对象字面量 `key: "..."`），共至少 2 次
+		const occurrences = bundleSrc.split(`${key}:`).length - 1;
+		if (occurrences < 2) throw new Error(`W13: i18n key ${key} missing in zh/en dictionaries (found ${occurrences})`);
+	}
+	// esbuild 把非 ASCII 转义成 \uXXXX，检查中文文案前先解码
+	const decodedBundle = bundleSrc.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+	if (!decodedBundle.includes("DSH 引擎船坞") || !bundleSrc.includes("DSH engine drydock")) throw new Error("W13: zh/en promo text missing in bundle");
+	console.log("RESULT: PASS - W13 i18n keys and zh/en promo copy exist in bundle");
+} catch (error) {
+	marketW13Error = error;
+	console.error("MARKET W13 ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
 // ---- 9. 第三方配置出口（0.1.7：plugins.row.config / plugins.bundle.config）
 //      验收点：只有**已注册**的键才产生按钮与出口；summary/page 走框架 renderSlot 三项签名；
 //      未注册键既不渲染也不调用 renderSlot（stub 对未知键直接抛错）。

@@ -123,6 +123,24 @@ const methods = new Map(TYPERT_REMOTE.descriptors.map((d) => [d.method, d]));
 	}
 	console.log(`W3 WIRE OK: 客户端线格式描述符 ${light.length} 个与宿主 zod 描述符一致；client.js 无 zod 痕迹`);
 }
+// ---- W13（1.2.4）：市场页 README/仓库入口与自荐提示条进包（纯函数模块被 client.js 引用）
+{
+	const w13Failures = [];
+	const decoded = code.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+	for (const needle of ["dsh-drydock.marketPromo.v1", "data-market-promo", "https://github.com/nonentity303/dsh-drydock", "https://www.npmjs.com/package/", "noopener noreferrer"]) {
+		if (!decoded.includes(needle)) w13Failures.push(`client.js 缺 ${needle}（W13 市场入口/提示条未进包？）`);
+	}
+	for (const key of ["marketReadme", "marketPromoText", "marketPromoDismissForever", "marketPromoDismissSession"]) {
+		const occurrences = decoded.split(`${key}:`).length - 1;
+		if (occurrences < 2) w13Failures.push(`client.js 的 zh/en 字典缺 ${key}（出现 ${occurrences} 次）`);
+	}
+	if (!decoded.includes("DSH 引擎船坞") || !decoded.includes("DSH engine drydock")) w13Failures.push("client.js 缺 zh/en 自荐提示文案");
+	if (w13Failures.length > 0) {
+		console.error("W13 BUNDLE FAIL:\n - " + w13Failures.join("\n - "));
+		process.exit(1);
+	}
+	console.log("W13 BUNDLE OK: 市场 README/仓库入口与自荐提示条（含 zh/en 文案与 localStorage 键）已进包");
+}
 const failures = [];
 if (methods.has("marketCatalog")) failures.push("legacy marketCatalog descriptor still present");
 
@@ -618,6 +636,8 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	// 2026-12-16（1.2.4 / W3）：客户端不再动态 import `lib/remote.js`（zod）→ 改 import 无 zod 的线格式描述符
 	// `lib/remote-wire.mjs`；体积从 392,002 B / gzip 104,766 B 降到 184,361 B / gzip 46,484 B（raw 预算仍 393 KB）。
 	// gzip 预算按 1.2.4 验收口径收紧到 100,000 B（不抬预算）；client.js 不得再含 zod（见上方 W3 WIRE 断言）。
+	// 2026-12-16（1.2.4 / W13）：市场页 README/仓库入口（lib/market-links.mjs）+ 自荐提示条 + zh/en 文案，
+	// 体积 189,010 B / gzip 47,926 B / 17 行（仍在 raw 393 KB、gzip 100 KB 内）。
 	if (bytes > 393000) sizeChecks.push(`client.js 仍偏大：${bytes} B（minify 后；当前预算 ≤ 393 KB）`);
 	if (gzip > 100000) sizeChecks.push(`gzip 仍偏大：${gzip} B（minify 后；当前预算 ≤ 100 KB）`);
 	// 未 minify 的产物是 1.8 万行；minify 后个位数~几十行

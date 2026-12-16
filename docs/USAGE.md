@@ -94,6 +94,7 @@
 - **搜不到时**：已装的会说明「已装在本机」；管理器自身不给「从 npm 直装」（那等于换回 registry 旧版）；
   其余情况给「从 npm 直装」兜底（合法 npm 名才显示）。
 - **装后防砖校验**：自动验证 `dsh.bundle` / `dsh.client` 清单，缺失自动卸载；pnpm hoist 漂移 / `minimumReleaseAge` 陷阱自动恢复。
+- **README / 仓库入口与自荐提示（1.2.4 起）**：结果卡片按「GitHub 仓库（`repository`/`homepage` 规范化）→ 其他 https 主页 → npm 包页」挑一个安全外链，统一新标签打开（`rel="noopener noreferrer"`）；列表顶部有「给个 Star」提示条，✕ 仅本次隐藏，「不再提示」把 `dsh-drydock.marketPromo.v1=dismissed` 写进浏览器 localStorage（清站点数据可恢复显示）。只作用于本管理器市场页，桌面官方页不显示。
 
 ## 六、兜底页（3081 `/plugins`，1.0 新增）
 
