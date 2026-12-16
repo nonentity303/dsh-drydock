@@ -290,7 +290,7 @@ const NARROW_ROW_LAYOUT = {
 	status: { display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 64, fontSize: 12 }
 };
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, onOpenMarket }) {
 	// 面板宽度自适应：半屏 / 小窗 / 缩放时切窄布局（见 NARROW_ROW_LAYOUT 的注释）。
 	// 用回调 ref 而非 useRef：section 要等 list() 回来才挂载，节点变化必须能重新触发观察。
 	const [panelNode, setPanelNode] = useState(null);
@@ -1102,7 +1102,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			{showSources ? <SourcesPanel sources={snapshot.sources} save={saveSources} busy={busy !== null} t={t} /> : null}
 
 			{/* 插件市场（轻量：ADP 精选目录 + 一键安装；key 随行内「市场详情」重挂载以接收预置关键词） */}
-			{showMarket ? <MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={marketSearch} marketInstall={marketInstall} busy={busy !== null} t={t} entries={state.status === "ready" ? state.snapshot.entries : []} /> : null}
+			{showMarket ? <MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={marketSearch} marketInstall={marketInstall} marketRehearse={marketRehearse} marketRehearseStatus={marketRehearseStatus} marketCommitInstall={marketCommitInstall} marketRehearseSupport={marketRehearseSupport} busy={busy !== null} t={t} entries={state.status === "ready" ? state.snapshot.entries : []} /> : null}
 
 			{/* 场景方案（保存/应用插件组合，切换前预览） */}
 			{showScenarios ? <ScenarioPanel
@@ -2333,7 +2333,7 @@ function entryInstalled(item, installedNames, justInstalled) {
  * 目录只覆盖一个子集（管理器自身都不在里头）、还要一次拉全量；而 DSH 插件基本都在 npm 上并统一打
  * `dsh-plugin` 关键词 —— 所以改成输入即搜（宿主 `marketSearch` 查 registry 搜索 API），结果分页加载。
  */
-function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQuery = "" }) {
+function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, busy, t, entries, initialQuery = "" }) {
 	const [query, setQuery] = useState(initialQuery);
 	const [debounced, setDebounced] = useState(initialQuery.trim());
 	const [result, setResult] = useState({ items: [], hasMore: false, source: null, notice: null });
@@ -2341,6 +2341,15 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 	const [loading, setLoading] = useState(false);
 	const [confirmEntry, setConfirmEntry] = useState(null);
 	const [installing, setInstalling] = useState(null);
+	// W14（1.2.4）：市场安装预演对话框 —— 目标与「预演中」名字（卡片禁用并显示「预演中…」）。
+	const [rehearseTarget, setRehearseTarget] = useState(null);
+	const [rehearsingName, setRehearsingName] = useState(null);
+	const rehearsalSupport = typeof marketRehearseSupport === "function" ? marketRehearseSupport() : null;
+	const canRehearse = typeof marketRehearse === "function"
+		&& typeof marketRehearseStatus === "function"
+		&& typeof marketCommitInstall === "function"
+		&& (rehearsalSupport === null || rehearsalSupport.available !== false);
+	const rehearsalUnavailableReason = rehearsalSupport?.available === false ? rehearsalSupport.reason : null;
 	const [justInstalled, setJustInstalled] = useState(() => new Set());
 	const [feedback, setFeedback] = useState(null);
 	const reqId = useRef(0);
@@ -2425,12 +2434,21 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 	// marketInstall 本就接受任意合法 npm 名，装后仍过 dsh 清单校验（非插件自动移除）。
 	const installDirectNpm = async () => {
 		const name = query.trim();
+		if (canRehearse) {
+			// 新宿主：走安装预演（隔离装起一次 → 通过后才提交同一份制品）。
+			setConfirmEntry(null);
+			setFeedback(null);
+			setRehearseTarget({ name, npm: name, url: "" });
+			return;
+		}
+		// 旧宿主：没有预演 RPC，明确提示后回退直装，不假装预演。
 		setInstalling(name);
 		setFeedback(null);
 		try {
 			const hit = await marketInstall({ name, npm: name, url: "" }, false);
 			const severity = hit.status === "installed" ? "success" : hit.status === "already-installed" ? "warning" : "error";
-			setFeedback({ severity, message: hit.message ?? hit.status });
+			const base = hit.message ?? hit.status;
+			setFeedback({ severity, message: rehearsalUnavailableReason ? `${rehearsalUnavailableReason}\n${base}` : base });
 			if (hit.status === "installed") {
 				setJustInstalled((prev) => {
 					const next = new Set(prev);
@@ -2446,12 +2464,21 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 	};
 
 	const install = async (item) => {
+		if (canRehearse) {
+			// 新宿主：打开安装预演对话框（确认安装之后）。
+			setConfirmEntry(null);
+			setFeedback(null);
+			setRehearseTarget({ name: item.name, npm: item.npm, url: item.repository ?? item.homepage ?? "" });
+			return;
+		}
+		// 旧宿主：没有预演 RPC，明确提示后回退直装。
 		setInstalling(item.name);
 		setFeedback(null);
 		try {
 			const hit = await marketInstall({ name: item.name, npm: item.npm, url: item.repository ?? item.homepage ?? "" }, false);
 			const severity = hit.status === "installed" ? "success" : hit.status === "already-installed" ? "warning" : "error";
-			setFeedback({ severity, message: hit.message ?? hit.status });
+			const base = hit.message ?? hit.status;
+			setFeedback({ severity, message: rehearsalUnavailableReason ? `${rehearsalUnavailableReason}\n${base}` : base });
 			if (hit.status === "installed") {
 				setJustInstalled((prev) => {
 					const next = new Set(prev);
@@ -2556,9 +2583,9 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 							<span style={{ fontSize: 12, color: "var(--dsw-alias-label-secondary, var(--dsw-alias-label-primary))" }}>
 								{t("marketDirectNpmHint")} <code style={{ font: "inherit" }}>{debounced}</code>
 							</span>
-							<button type="button" onClick={installDirectNpm} disabled={busy || installing !== null}
+							<button type="button" onClick={installDirectNpm} disabled={busy || installing !== null || rehearseTarget !== null}
 								style={{ ...buttonStyle, fontWeight: 600 }}>
-								{installing === debounced ? "…" : t("marketDirectNpm")}
+								{rehearsingName === debounced ? t("marketRehearsing") : installing === debounced ? "…" : t("marketDirectNpm")}
 							</button>
 						</div>
 					) : null}
@@ -2595,15 +2622,17 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 								) : null}
 								{installed ? (
 									<span style={{ fontSize: 11, color: "var(--dsw-alias-state-success-primary, #22c55e)", flex: "none", whiteSpace: "nowrap" }}>✓ {t("marketInstalledBadge")}</span>
+								) : rehearsingName === item.name ? (
+									<button type="button" disabled style={{ ...buttonStyle, flex: "none", fontWeight: 600, opacity: 0.6 }}>{t("marketRehearsing")}</button>
 								) : installing === item.name ? (
 									<button type="button" disabled style={{ ...buttonStyle, flex: "none", fontWeight: 600, opacity: 0.6 }}>{t("marketInstalling")}</button>
 								) : confirming ? (
-									<button type="button" onClick={() => install(item)} disabled={busy || installing !== null}
+									<button type="button" onClick={() => install(item)} disabled={busy || installing !== null || rehearseTarget !== null}
 										style={{ ...buttonStyle, flex: "none", fontWeight: 700, color: "#fff", background: "var(--dsw-alias-state-error-primary, #d64541)", borderColor: "var(--dsw-alias-state-error-primary, #d64541)" }}>
 										{t("marketConfirmInstall")}
 									</button>
 								) : (
-									<button type="button" onClick={() => setConfirmEntry(item.name)} disabled={busy || installing !== null}
+									<button type="button" onClick={() => setConfirmEntry(item.name)} disabled={busy || installing !== null || rehearseTarget !== null}
 										style={{ ...buttonStyle, flex: "none", fontWeight: 600, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)" }}>
 										{t("marketInstall")}
 									</button>
@@ -2618,6 +2647,29 @@ function MarketPanel({ marketSearch, marketInstall, busy, t, entries, initialQue
 					style={{ ...buttonStyle, alignSelf: "center" }}>
 					{t("marketMore")}
 				</button>
+			) : null}
+			{rehearseTarget !== null ? (
+				<ShadowUpdateDialog
+					mode="install"
+					target={rehearseTarget}
+					t={t}
+					marketRehearse={marketRehearse}
+					marketRehearseStatus={marketRehearseStatus}
+					marketCommitInstall={marketCommitInstall}
+					onPhaseChange={(phase) => { setRehearsingName(phase === "shadow" ? rehearseTarget.name : null); }}
+					onClose={() => { setRehearsingName(null); setRehearseTarget(null); }}
+					onInstalled={(hit) => {
+						setFeedback({ severity: hit.status === "installed" ? "success" : "warning", message: hit.message ?? hit.status });
+						setJustInstalled((prev) => {
+							const next = new Set(prev);
+							next.add(hit.packageName ?? rehearseTarget.name);
+							next.add(rehearseTarget.name);
+							return next;
+						});
+						setRehearsingName(null);
+						setRehearseTarget(null);
+					}}
+				/>
 			) : null}
 		</div>
 	);
@@ -3269,7 +3321,8 @@ function SettingsEntryPanel({ t, openSidebar }) {
  *   · `full`：全环境预演 —— 宿主把整份 profile 依赖集 + 本批目标版本一起装、一起起（键 `__full__`）。
  * 通过才出现「立即更新」；部分通过（single）时只更新通过项，失败项列出原因可重试。
  */
-function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modShadowTestStatus, runUpdate, onClose }) {
+function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest, modShadowTestStatus, runUpdate, onClose, target = null, marketRehearse, marketRehearseStatus, marketCommitInstall, onInstalled, onPhaseChange }) {
+	const installMode = mode === "install";
 	const [phase, setPhase] = useState("shadow"); // shadow | pass | partial | fail | updating | done | error
 	const [test, setTest] = useState(null);
 	const [message, setMessage] = useState(null);
@@ -3281,6 +3334,11 @@ function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modS
 	useEffect(() => () => {
 		alive.current = false;
 	}, []);
+	// 把当前阶段回传给宿主面板（市场安装卡片的「预演中…」按钮状态）。
+	useEffect(() => {
+		if (typeof onPhaseChange === "function") onPhaseChange(phase);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [phase]);
 	useEffect(() => {
 		if (phase !== "shadow") return undefined;
 		// setTimeout 自续而非 setInterval：受限沙箱（jsdom/vm）只保证 setTimeout（1.1.5 实测）。
@@ -3298,11 +3356,11 @@ function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modS
 		};
 	}, [phase]);
 
-	const isSingle = mode === "single";
-	const isFull = mode === "full";
-	const names = targets.map((entry) => entry.packageName);
+	const isSingle = !installMode && mode === "single";
+	const isFull = !installMode && mode === "full";
+	const names = installMode ? [] : targets.map((entry) => entry.packageName);
 	/** 一次请求/轮询用的槽位键（宿主侧：单包=包名 / 组合=__combined__ / 全环境=__full__）。 */
-	const shadowKey = isFull ? "__full__" : targets.length === 1 ? targets[0].packageName : "__combined__";
+	const shadowKey = installMode ? null : isFull ? "__full__" : targets.length === 1 ? targets[0].packageName : "__combined__";
 
 	/**
 	 * 1.1.6（复核修复 H1）：宿主对组合预演只保留一个 `__combined__` 槽。
@@ -3365,7 +3423,50 @@ function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modS
 		setPhase(passed === collected.length ? "pass" : passed > 0 ? "partial" : "fail");
 	};
 
+	/** 1.2.4（W14）市场安装预演：开始预演 → 轮询状态 → 通过才允许「立即安装」。 */
+	const runRehearse = async () => {
+		if (typeof marketRehearse !== "function" || typeof marketRehearseStatus !== "function") {
+			setPhase("error");
+			setMessage(t("marketRehearseUnavailable"));
+			return;
+		}
+		startedAt.current = Date.now();
+		setElapsed(0);
+		setPhase("shadow");
+		setMessage(null);
+		setTest(null);
+		setResults([]);
+		try {
+			let current = await marketRehearse(target);
+			if (!alive.current) return;
+			setTest(current);
+			const key = typeof current?.key === "string" ? current.key : "";
+			const deadline = Date.now() + 240000;
+			while (current?.state === "running" && Date.now() < deadline && key !== "") {
+				await new Promise((resolve) => setTimeout(resolve, 1500));
+				if (!alive.current) return;
+				current = await marketRehearseStatus(key);
+				if (alive.current) setTest(current);
+			}
+			if (!alive.current) return;
+			if (current?.state === "running") {
+				setPhase("fail");
+				setTest({ ...current, reason: t("marketRehearseTimeout") });
+				return;
+			}
+			setPhase(current?.state === "pass" ? "pass" : "fail");
+		} catch (error) {
+			if (!alive.current) return;
+			setPhase("error");
+			setMessage(String(error?.message ?? error));
+		}
+	};
+
 	const runShadow = async () => {
+		if (installMode) {
+			await runRehearse();
+			return;
+		}
 		if (typeof modShadowTest !== "function" || typeof modShadowTestStatus !== "function") {
 			setPhase("error");
 			setMessage(t("selfUpdateUnavailable"));
@@ -3419,6 +3520,34 @@ function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modS
 
 	const confirmUpdate = async (namesOverride) => {
 		if (phase === "updating") return; // 防御性重入守卫（按钮会随 phase 卸载，这里再兜一层）
+		if (installMode) {
+			// 提交安装：沿用同一份预演制品（宿主侧按 key 取回并校验是否过期/变更）。
+			const key = typeof test?.key === "string" ? test.key : "";
+			if (key === "") {
+				setPhase("error");
+				setMessage(t("marketRehearseStale"));
+				return;
+			}
+			setPhase("updating");
+			setMessage(t("marketRehearseInstalling"));
+			try {
+				const outcome = await marketCommitInstall(key);
+				if (!alive.current) return;
+				if (outcome && (outcome.status === "installed" || outcome.status === "already-installed")) {
+					setPhase("done");
+					setMessage(outcome.message ?? t("shadowUpdateDoneHint"));
+					if (typeof onInstalled === "function") onInstalled(outcome);
+					return;
+				}
+				setPhase("error");
+				setMessage(outcome?.message || t("marketRehearseCommitFailed"));
+			} catch (error) {
+				if (!alive.current) return;
+				setPhase("error");
+				setMessage(String(error?.message ?? error));
+			}
+			return;
+		}
 		const wanted = Array.isArray(namesOverride) && namesOverride.length > 0 ? namesOverride : passedNames();
 		if (wanted.length === 0) return;
 		setPhase("updating");
@@ -3466,12 +3595,18 @@ function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modS
 
 	return (
 		<div data-shadow-update-dialog data-shadow-update-mode={mode} style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-			<div role="dialog" aria-modal="true" aria-label={t("shadowUpdateDialogTitle")} style={{ width: "min(680px, 96vw)", maxHeight: "86vh", overflow: "auto", borderRadius: 12, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-0, var(--dsw-alias-bg-layer-1))", color: "var(--dsw-alias-label-primary)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12, boxShadow: "0 18px 60px rgba(0,0,0,0.45)" }}>
+			<div role="dialog" aria-modal="true" aria-label={installMode ? t("marketRehearseDialogTitle") : t("shadowUpdateDialogTitle")} style={{ width: "min(680px, 96vw)", maxHeight: "86vh", overflow: "auto", borderRadius: 12, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-0, var(--dsw-alias-bg-layer-1))", color: "var(--dsw-alias-label-primary)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12, boxShadow: "0 18px 60px rgba(0,0,0,0.45)" }}>
 				<div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-					<h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{t("shadowUpdateDialogTitle")}</h3>
+					<h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{installMode ? t("marketRehearseDialogTitle") : t("shadowUpdateDialogTitle")}</h3>
 					<span data-shadow-update-targets style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
-						<span data-shadow-update-mode-label>{modeLabel}</span>
-						{targets.length === 1 ? (
+						<span data-shadow-update-mode-label>{installMode ? t("marketRehearseMode") : modeLabel}</span>
+						{installMode ? (
+							<>
+								{" · "}
+								<code style={{ fontFamily: "var(--ds-font-family-code)" }}>{target?.name ?? test?.packageName ?? "?"}</code>
+								{test?.version ? ` v${test.version}` : ""}
+							</>
+						) : targets.length === 1 ? (
 							<>
 								{" · "}
 								<code style={{ fontFamily: "var(--ds-font-family-code)" }}>{targets[0].packageName}</code>
@@ -3485,11 +3620,11 @@ function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modS
 						)}
 					</span>
 					<span data-shadow-update-dialog-state style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, color: stateColor }}>
-						{busyTesting ? `${t("selfUpdateTesting")} ${elapsed}s` : pass ? t("selfUpdateTestPassed") : partial ? t("shadowUpdatePartial") : phase === "fail" ? t("selfUpdateTestFailed") : phase === "updating" ? t("shadowUpdateUpdating") : phase === "done" ? t("shadowUpdateDone") : t("selfUpdateErrorShort")}
+						{busyTesting ? `${installMode ? t("marketRehearseTesting") : t("selfUpdateTesting")} ${elapsed}s` : pass ? t("selfUpdateTestPassed") : partial ? t("shadowUpdatePartial") : phase === "fail" ? t("selfUpdateTestFailed") : phase === "updating" ? (installMode ? t("marketRehearseInstallingShort") : t("shadowUpdateUpdating")) : phase === "done" ? t("shadowUpdateDone") : t("selfUpdateErrorShort")}
 					</span>
 				</div>
 
-				{targets.length > 1 ? (
+				{!installMode && targets.length > 1 ? (
 					<ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2, maxHeight: 132, overflowY: "auto" }}>
 						{targets.map((entry) => {
 							const result = results.find((item) => item.packageName === entry.packageName);
@@ -3536,7 +3671,7 @@ function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modS
 					{pass ? (
 						<button type="button" data-shadow-update-now onClick={() => void confirmUpdate()} disabled={phase === "updating"}
 							style={{ ...buttonStyle, fontWeight: 700, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "transparent", color: "#fff" }}>
-							{t("shadowUpdateNow")}
+							{installMode ? t("marketRehearseInstallNow") : t("shadowUpdateNow")}
 						</button>
 					) : partial ? (
 						<button type="button" data-shadow-update-partial onClick={() => void confirmUpdate(results.filter((item) => item.ok).map((item) => item.packageName))} disabled={phase === "updating"}
@@ -3546,7 +3681,7 @@ function ShadowUpdateDialog({ t, targets, mode = "combined", modShadowTest, modS
 					) : phase === "fail" || phase === "error" ? (
 						<button type="button" data-shadow-update-retry onClick={() => void runShadow()} style={buttonStyle}>{t("selfUpdateRetry")}</button>
 					) : null}
-					{pass ? <span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("shadowUpdatePassHint")}</span> : null}
+					{pass ? <span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{installMode ? t("marketRehearsePassHint") : t("shadowUpdatePassHint")}</span> : null}
 					{partial ? <span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("shadowUpdatePartialHint")}</span> : null}
 					{/* 1.1.6（复核修复 M7）：更新中也能关 —— 之前 updating 时禁用且遮罩不可关，单包最长要卡 150s；
 					    关闭只是收掉弹窗，更新/下载监视在后台继续（进度块与反馈条仍在页面上）。 */}
@@ -3853,7 +3988,7 @@ function PluginManagerProPage(props) {
 
 			{tab === "market" ? (
 				<TabBoundary>
-					<MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} busy={busy !== null} t={t} entries={entries} />
+					<MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} marketRehearse={props.marketRehearse} marketRehearseStatus={props.marketRehearseStatus} marketCommitInstall={props.marketCommitInstall} marketRehearseSupport={props.marketRehearseSupport} busy={busy !== null} t={t} entries={entries} />
 				</TabBoundary>
 			) : null}
 
@@ -4252,6 +4387,18 @@ const zh = {
 	marketLoadFail: "搜索失败",
 	marketRetry: "重试",
 	marketUpdated: "更新于",
+	marketRehearseDialogTitle: "预演并安装",
+	marketRehearseMode: "市场安装",
+	marketRehearseTesting: "预演中…",
+	marketRehearseInstallNow: "立即安装",
+	marketRehearsePassHint: "预演通过：隔离环境装得起、起得来。确认后才会安装到当前环境。",
+	marketRehearseInstalling: "正在安装…",
+	marketRehearseInstallingShort: "安装中",
+	marketRehearseCommitFailed: "安装失败，请重试。",
+	marketRehearseTimeout: "安装预演超时，请重试。",
+	marketRehearseStale: "预演结果已过期或目标已变化，请重新预演。",
+	marketRehearseUnavailable: "当前宿主没有安装预演能力，已直接安装。",
+	marketRehearsing: "预演中…",
 	verifyTitle: "启动前自检",
 	verifyRun: "运行检查",
 	verifyOk: "✓ profile 配置正常，引擎可以正常启动。",
@@ -4618,6 +4765,18 @@ const en = {
 	marketLoadFail: "Search failed",
 	marketRetry: "Retry",
 	marketUpdated: "Updated",
+	marketRehearseDialogTitle: "Rehearse & install",
+	marketRehearseMode: "Market install",
+	marketRehearseTesting: "Rehearsing…",
+	marketRehearseInstallNow: "Install now",
+	marketRehearsePassHint: "Rehearsal passed: it installs and boots in isolation. Nothing is installed until you confirm.",
+	marketRehearseInstalling: "Installing…",
+	marketRehearseInstallingShort: "Installing",
+	marketRehearseCommitFailed: "Install failed. Please retry.",
+	marketRehearseTimeout: "Install rehearsal timed out. Please retry.",
+	marketRehearseStale: "The rehearsal result has expired or the target changed. Please rehearse again.",
+	marketRehearseUnavailable: "This host has no install rehearsal RPC; installed directly.",
+	marketRehearsing: "Rehearsing…",
 	verifyTitle: "Pre-boot check",
 	verifyRun: "Run check",
 	verifyOk: "✓ Profile configuration is healthy; the engine can boot.",
@@ -4750,6 +4909,25 @@ async function apply(ctx) {
 			marketSearch: async (query, options) => unwrap(await withTimeout(scope.remote.pluginManagerPro.marketSearch(query, options), "搜索插件市场", 30000)),
 			// 市场安装走 pnpm，可能下载 + 编译数分钟：超时放宽到 4 分钟
 			marketInstall: async (target, dryRun) => unwrap(await withTimeout(scope.remote.pluginManagerPro.marketInstall(target, dryRun), "安装插件", 240000)),
+			// —— 1.2.4（W14）：市场安装预演（解析/预检 → 隔离装起一次 → 通过后提交同一份制品）——
+			marketRehearse: async (target) => {
+				if (typeof scope.remote?.pluginManagerPro?.marketRehearse !== "function") throw new Error("当前宿主没有安装预演 RPC（marketRehearse）");
+				return unwrap(await withTimeout(scope.remote.pluginManagerPro.marketRehearse(target), "启动安装预演", 30000));
+			},
+			marketRehearseStatus: async (key) => {
+				if (typeof scope.remote?.pluginManagerPro?.marketRehearseStatus !== "function") throw new Error("当前宿主没有安装预演状态 RPC（marketRehearseStatus）");
+				return unwrap(await withTimeout(scope.remote.pluginManagerPro.marketRehearseStatus(key), "读取安装预演状态", 20000));
+			},
+			marketCommitInstall: async (key) => {
+				if (typeof scope.remote?.pluginManagerPro?.marketCommitInstall !== "function") throw new Error("当前宿主没有安装预演提交 RPC（marketCommitInstall）");
+				return unwrap(await withTimeout(scope.remote.pluginManagerPro.marketCommitInstall(key), "安装插件", 240000));
+			},
+			/** 能力探测：安装预演 RPC 是否齐备（旧宿主据此明确提示后回退直装）。 */
+			marketRehearseSupport: () => (typeof scope.remote?.pluginManagerPro?.marketRehearse === "function"
+				&& typeof scope.remote?.pluginManagerPro?.marketRehearseStatus === "function"
+				&& typeof scope.remote?.pluginManagerPro?.marketCommitInstall === "function"
+				? { available: true, reason: null }
+				: { available: false, reason: "当前宿主没有安装预演 RPC（marketRehearse），已直接安装；升级宿主后可用「预演并安装」。" }),
 			// 1.1.0：管理器自身更新（host 转发 bin/drydock-update.mjs；执行入口只有一处）
 			selfUpdateStatus: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateStatus(), "读取自更新状态", 45000)),
 			// 检查 = 查权威源 + 下载 + 摘要校验 + 暂存：放宽到 5 分钟

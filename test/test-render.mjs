@@ -578,6 +578,127 @@ try {
 	process.exitCode = 1;
 }
 
+// ---- 8d.（W14 / 1.2.4）市场安装预演：确认 → 预演（pass）→ 点「立即安装」提交同一 key → 徽标；旧宿主提示后回退直装
+let marketW14Error = null;
+try {
+	const reserve14 = document.createElement("div");
+	document.body.appendChild(reserve14);
+	const reserve14Instance = createRoot(reserve14);
+	const w14 = { rehearseCalls: [], statusCalls: [], commitCalls: [], installCalls: [] };
+	const passState = {
+		key: "mkt-w14", state: "pass", ok: true, phase: "cleanup", ms: 1200, port: 33111, profile: "p",
+		spec: "dshmarket@1.2.1", reason: null, logTail: null, startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:01.000Z",
+		steps: [{ phase: "prepare", ok: true, ms: 5 }], packageName: "dshmarket", method: "npm", version: "1.2.1", code: null, expiresAt: "2099-01-01T00:00:00.000Z"
+	};
+	await act(async () => {
+		reserve14Instance.render(React.createElement(MarketPanel, {
+			marketSearch: async () => marketSearchFixture,
+			marketInstall: async (target, dryRun) => { w14.installCalls.push({ target, dryRun }); return { status: "installed", packageName: target.npm ?? target.name, url: "", method: "npm", message: "direct ok" }; },
+			marketRehearse: async (target) => { w14.rehearseCalls.push(target); return passState; },
+			marketRehearseStatus: async (key) => { w14.statusCalls.push(key); return passState; },
+			marketCommitInstall: async (key) => { w14.commitCalls.push(key); return { status: "installed", packageName: "dshmarket", url: "https://registry.npmjs.org/dshmarket", method: "npm", message: "rehearsed-installed ok", code: null }; },
+			marketRehearseSupport: () => ({ available: true, reason: null }),
+			busy: false, t, entries: [], initialQuery: "market"
+		}));
+	});
+	await settle(80);
+	await act(async () => { findButton(reserve14, "marketInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	if (!reserve14.textContent.includes("marketConfirmInstall")) throw new Error("W14: confirm state not armed");
+	await act(async () => { findButton(reserve14, "marketConfirmInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(80);
+	if (w14.installCalls.length !== 0) throw new Error(`W14: direct marketInstall called despite rehearsal support (${w14.installCalls.length})`);
+	if (w14.rehearseCalls.length !== 1) throw new Error(`W14: marketRehearse not called exactly once (${w14.rehearseCalls.length})`);
+	const target0 = w14.rehearseCalls[0];
+	if (target0.name !== "dsh-market" || target0.npm !== "dshmarket" || target0.url !== "https://github.com/dsh-market/dsh-market") {
+		throw new Error("W14: rehearsal target wrong: " + JSON.stringify(target0));
+	}
+	const dialog = reserve14.querySelector('[data-shadow-update-dialog][data-shadow-update-mode="install"]');
+	if (!dialog) throw new Error("W14: install rehearsal dialog not rendered");
+	if (!dialog.textContent.includes("marketRehearseDialogTitle") || !dialog.textContent.includes("marketRehearseMode")) throw new Error("W14: dialog title/mode label missing: " + dialog.textContent.slice(0, 200));
+	if (!dialog.textContent.includes("dsh-market")) throw new Error("W14: dialog target name missing");
+	if (!dialog.textContent.includes("v1.2.1")) throw new Error("W14: dialog target version missing: " + dialog.textContent.slice(0, 200));
+	if (!dialog.textContent.includes("marketRehearsePassHint")) throw new Error("W14: pass hint missing");
+	// 预演通过不安装
+	if (w14.commitCalls.length !== 0) throw new Error("W14: pass alone must not commit install");
+	const nowBtn = dialog.querySelector("[data-shadow-update-now]");
+	if (!nowBtn) throw new Error("W14: install-now button missing");
+	await act(async () => { nowBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(80);
+	if (w14.commitCalls.length !== 1 || w14.commitCalls[0] !== "mkt-w14") throw new Error("W14: commit key wrong: " + JSON.stringify(w14.commitCalls));
+	if (w14.installCalls.length !== 0) throw new Error("W14: fallback direct marketInstall must not be called");
+	if (!reserve14.textContent.includes("rehearsed-installed ok")) throw new Error("W14: installed feedback missing");
+	if (!reserve14.textContent.includes("marketInstalledBadge")) throw new Error("W14: installed badge missing after commit");
+	if (reserve14.querySelector('[data-shadow-update-dialog][data-shadow-update-mode="install"]')) throw new Error("W14: dialog should close after successful commit");
+	console.log("RESULT: PASS - W14 install rehearsal: confirm → rehearse pass → install-now commits same key → badge");
+	await act(async () => { reserve14Instance.unmount(); });
+
+	// 预演失败：对话框显示 fail 与原因，不出现「立即安装」，不提交
+	const reserve14b = document.createElement("div");
+	document.body.appendChild(reserve14b);
+	const reserve14bInstance = createRoot(reserve14b);
+	let commitFailCount = 0;
+	await act(async () => {
+		reserve14bInstance.render(React.createElement(MarketPanel, {
+			marketSearch: async () => marketSearchFixture,
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			marketRehearse: async () => ({ ...passState, key: "mkt-fail", state: "fail", ok: false, reason: "隔离环境启动失败", code: "rehearsal-failed", version: null }),
+			marketRehearseStatus: async () => ({ ...passState, key: "mkt-fail", state: "fail", ok: false, reason: "隔离环境启动失败", code: "rehearsal-failed", version: null }),
+			marketCommitInstall: async () => { commitFailCount += 1; return { status: "installed", packageName: "dsh-market", url: "", method: "npm", message: "oops" }; },
+			marketRehearseSupport: () => ({ available: true, reason: null }),
+			busy: false, t, entries: [], initialQuery: "market"
+		}));
+	});
+	await settle(80);
+	await act(async () => { findButton(reserve14b, "marketInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await act(async () => { findButton(reserve14b, "marketConfirmInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(80);
+	const failDialog = reserve14b.querySelector('[data-shadow-update-dialog][data-shadow-update-mode="install"]');
+	if (!failDialog) throw new Error("W14: fail dialog missing");
+	if (!failDialog.textContent.includes("隔离环境启动失败")) throw new Error("W14: fail reason not shown: " + failDialog.textContent.slice(0, 300));
+	if (failDialog.querySelector("[data-shadow-update-now]")) throw new Error("W14: install-now must not appear on failed rehearsal");
+	if (commitFailCount !== 0) throw new Error("W14: failed rehearsal must not commit");
+	await act(async () => { reserve14bInstance.unmount(); });
+	console.log("RESULT: PASS - W14 failed rehearsal shows reason and blocks install");
+
+	// 旧宿主（无预演 RPC）：明确提示后回退直装
+	const reserve14c = document.createElement("div");
+	document.body.appendChild(reserve14c);
+	const reserve14cInstance = createRoot(reserve14c);
+	const oldCalls = [];
+	await act(async () => {
+		reserve14cInstance.render(React.createElement(MarketPanel, {
+			marketSearch: async () => marketSearchFixture,
+			marketInstall: async (target, dryRun) => { oldCalls.push({ target, dryRun }); return { status: "installed", packageName: target.npm ?? target.name, url: "", method: "npm", message: "old-host ok" }; },
+			marketRehearseSupport: () => ({ available: false, reason: "old-host-no-rehearse" }),
+			busy: false, t, entries: [], initialQuery: "market"
+		}));
+	});
+	await settle(80);
+	await act(async () => { findButton(reserve14c, "marketInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await act(async () => { findButton(reserve14c, "marketConfirmInstall").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(80);
+	if (oldCalls.length !== 1) throw new Error(`W14: old-host fallback should call marketInstall once (${oldCalls.length})`);
+	if (!reserve14c.textContent.includes("old-host-no-rehearse")) throw new Error("W14: old-host fallback prompt missing");
+	if (!reserve14c.textContent.includes("old-host ok")) throw new Error("W14: old-host install feedback missing");
+	if (reserve14c.querySelector('[data-shadow-update-dialog][data-shadow-update-mode="install"]')) throw new Error("W14: old host must not open rehearsal dialog");
+	await act(async () => { reserve14cInstance.unmount(); });
+	console.log("RESULT: PASS - W14 old host without RPC prompts clearly then falls back to direct install");
+
+	// i18n：W14 新键在 zh/en 两份字典都存在
+	const bundleSrc14 = readFileSync("lib/client.js", "utf8");
+	for (const key of ["marketRehearseDialogTitle", "marketRehearseMode", "marketRehearseTesting", "marketRehearseInstallNow", "marketRehearsePassHint", "marketRehearseInstalling", "marketRehearseInstallingShort", "marketRehearseCommitFailed", "marketRehearseTimeout", "marketRehearseStale", "marketRehearseUnavailable", "marketRehearsing"]) {
+		const occurrences = bundleSrc14.split(`${key}:`).length - 1;
+		if (occurrences < 2) throw new Error(`W14: i18n key ${key} missing in zh/en dictionaries (found ${occurrences})`);
+	}
+	const decoded14 = bundleSrc14.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+	if (!decoded14.includes("预演并安装") || !bundleSrc14.includes("Rehearse & install")) throw new Error("W14: zh/en rehearsal dialog copy missing in bundle");
+	console.log("RESULT: PASS - W14 i18n keys and zh/en rehearsal copy exist in bundle");
+} catch (error) {
+	marketW14Error = error;
+	console.error("MARKET W14 ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
 // ---- 9. 第三方配置出口（0.1.7：plugins.row.config / plugins.bundle.config）
 //      验收点：只有**已注册**的键才产生按钮与出口；summary/page 走框架 renderSlot 三项签名；
 //      未注册键既不渲染也不调用 renderSlot（stub 对未知键直接抛错）。
