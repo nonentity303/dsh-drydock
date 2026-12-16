@@ -123,3 +123,7 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 2. **开机自启管理仅 Windows**（macOS / Linux 用 `--supervise` + 自己的服务管理器）。
 3. **端口不漂移是有意设计**：被占用即报错，需要你手工处理占用者或改端口。
 4. 3080 / 3081 / 3082 只绑回环地址，跨机器访问不在支持范围。
+
+## 十、逃生舱契约（W6）
+
+隔离 profile 模拟 0.3 拒载现场（drydock `engines.dsh` 不满足 `0.3.0-rc.2`）时，3081（`app=dsh-open-boot`）与 3082（`app=dsh-rescue-daemon`）仍能起且 `/api/status`、`/plugins`、`verify`/`fix` 可用（3081 还能完成 drydock 自卸载）；内核版本未知（无 `@deepseek-ai/dsh-app-boot` manifest）时两者同样可用，不走宿主门禁的 refuse 分支。真实 0.3.0-rc.2 引擎 `--dump-config` 输出 `skipping profile bundle "dsh-drydock"` 且配置树无 drydock patch 行，启动后首页 HTML drydock count 0 而官方插件页条目仍在（`test/test-escape-hatch.mjs` 覆盖；轻量跑 `node test/test-escape-hatch.mjs`，真实引擎腿 `node test/test-escape-hatch.mjs --with-engine`，需本机 0.3 runtime / profile 模板，可用 `ESCAPE_HATCH_ENGINE_RUNTIME` / `ESCAPE_HATCH_PROFILE_TEMPLATE` 覆盖）。
