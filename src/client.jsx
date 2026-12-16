@@ -4579,7 +4579,8 @@ function shouldTakeOverPluginPage(protocol, hostForm) {
 
 /** 挂载远程面并注册「插件管理」tab（替换只读清单页）。 */
 async function apply(ctx) {
-	const TYPERT_REMOTE = (await import("../lib/remote.js")).TYPERT_REMOTE;
+	// W3（1.2.4）：客户端只挂载线格式描述符（不依赖 zod）；宿主侧校验仍走 lib/remote.js 的 TYPERT。
+	const TYPERT_REMOTE = (await import("../lib/remote-wire.mjs")).TYPERT_REMOTE;
 	const disposeRemote = await ctx.remote.$mount(TYPERT_REMOTE);
 	const disposeLocale = ctx.locale.register(NS, { zh, en });
 	/**
