@@ -1,6 +1,6 @@
 # 常见问题与排错（docs/FAQ.md）
 
-> 适用版本：**dsh-drydock 1.2.4**（**0.3.x 尚未支持**：`engines.dsh` 上界 `<0.3.0-0`，0.3 适配在 `release/1.3.0` / `next` 线；升级 DSH 0.3 前先看 [COMPATIBILITY.md](COMPATIBILITY.md)）。安装细节见 [INSTALL.md](INSTALL.md)；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用版本：**dsh-drydock 1.3.0-rc.1**（web 预发布 / `next` 通道；实测宿主 0.2.2-rc.5 与 0.3.0-rc.2 web）。通道口径：`latest` = **1.2.4**（不含 0.3）、`next` = **1.3.0-rc.1**（含 0.3 适配，0.3.0-rc.2 起）、桌面通道 `desktop` = **1.2.3-desktop.1**（不含 0.3）。安装细节见 [INSTALL.md](INSTALL.md)；升级 0.3 先看下方「0.3 升级前检查清单」；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
 
 ## 一、安装与升级
 
@@ -15,6 +15,19 @@
 | 在 profile 里 `npm install` 报 `ERESOLVE` | 不要在 profile 里用 npm 装；用 `dsh plugin --profile web add`（pnpm 复用引擎自带的 `@deepseek-ai/*`），详见 [INSTALL.md](INSTALL.md) §2 |
 | 刚发版装不到 | pnpm 24 小时冷静期，见上；或改用离线 tgz |
 | 卸载后自启 / 守护还在 | `npx dsh-drydock --uninstall-autostart`，必要时 `npx dsh-drydock --uninstall`（退出码 2 = 归属未确认，不动任何进程） |
+
+## 一之二、DSH 0.3 升级前检查清单
+
+> 适用：准备把 DSH 引擎从 0.2.x 升到 **0.3.0-rc.2**（web 形态已实测）的用户。**顺序：先装 drydock 适配版，再升引擎**——反过来 0.3 宿主会因 `engines.dsh` 不满足而跳过整个 drydock bundle（连它的 patch 一起）。
+
+1. **先把 Node 升到位**：DSH 0.3 要求 Node `^24.22.3 || >=26.13.1`（本包 `engines.node` 仍是 `>=22.12.0`）。
+2. **备份 `~/.dsh`**（profile、配置与凭据都在里面）。
+3. **装 drydock 的 0.3 适配版**：`dsh plugin --profile web add dsh-drydock@1.3.0-rc.1`（显式版本号不受 24 小时冷静期影响；或 `dsh-drydock@next`）。不要用 `latest` 的 **1.2.4**——它**不含 0.3**（`engines.dsh` 上界仍 `<0.3.0-0`）；也不要对 1.2.x 用 `compatibility.json` / `dsh plugin --profile web allow-version` 强行豁免当作已适配。
+4. **再升 DSH 引擎**：1.3.0-rc.1 的 `engines.dsh` 区间为 `>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0`（`package.json` 由发布前整合切换），覆盖 0.3.0-rc.2 起。
+
+**实测范围（只写已验证的）**：0.3 适配仅在 **0.3.0-rc.2 的 web 形态**做过隔离 canary 实测（未豁免 add 被拒、精确版本豁免后加载；`client.inject` 4/4；`/rescue` 未登录 401 → 带 `dsh-auth-*` cookie 200；`/plugins-launcher` 同样未登录 401、登录后 200（0.3 会话实测）；3081 独立可用）；旧版 **0.2.2-rc.5 web** 仍兼容。**未覆盖**：0.3 桌面形态（**不写 desktop 0.3 行**）、0.3.0-rc.2 之后的 0.3 版本与 0.3 稳定版、0.3 上的 snapshot / RPC 实调。
+
+**升级后 drydock 不见了 / 引擎起不来**：先开 **3081** `http://127.0.0.1:3081/`（独立进程，0.3 下仍可用）→ 自检 → 修复 → 启动；0.3 的 3080 `/rescue` 需先登录引擎（未登录 401，带 `dsh-auth-*` cookie 后 200）；看 `<DSH_HOME>/logs/web.log`，或跑 `npx dsh-drydock-doctor` 离线诊断。兼容复核表见 [COMPATIBILITY.md](COMPATIBILITY.md) §二。
 
 ## 二、使用与界面
 
