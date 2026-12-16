@@ -14,14 +14,14 @@
 
 ## [1.2.4] - 2026-12-16
 
-> 状态：待用户复核（未发布）。本说明在用户复核通过前不产生 tag / npm 发布 / GitHub Release。 通道：`latest`（web 正式版）；`next` 仍为 `1.1.0-rc.2`、`desktop` 仍为 `1.2.3-desktop.1`，本版不动。 引擎范围不变：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0`，1.2.4 不支持 0.3（0.3 适配走 `release/1.3.0` / `next` 线）。
+> 状态：待用户复核（未发布）。本地自更新（1.2.3 → 1.2.4）+ 重启已在隔离引擎与真实生产环境（3080 Web 正式 profile）验证通过（见「测试证据」）；用户复核通过前不产生 tag / npm 发布 / GitHub Release。 ✅ 已在真实生产环境验证（2026-12-16）：3080 正式 profile 经本地自更新（1.2.3 → 1.2.4）+ 重启安装成功，期间发现并修复「管理器页面消失」回归（见 Fixed · 四），修复后 3080 管理器页面恢复并复核通过。 通道：…
 
 ### Added · 新增
 
 - 市场卡片新增 README / 仓库外链（`lib/market-links.mjs` 纯函数：GitHub README/仓库 → https 主页 → npm 页，`noopener noreferrer` + 新标签）。
 - 市场页顶部自荐/求 Star 提示条：✕ 当次隐藏，「不再提示」持久化到 localStorage `dsh-drydock.marketPromo.v1`；zh/en；桌面官方页不显示。
 - 客户端不再打包 `zod`：改用 `lib/remote-wire.mjs` 无 zod 线格式描述符（48 个，与宿主 zod 描述符逐项一致；host 端校验仍用 zod，wire 格式 / RPC 名称不变）。
-- 体积：raw `392,002 → 195,659 B`，gzip `104,766 → 49,252 B`（预算保持 raw ≤393,000 / gzip ≤100,000，未抬预算、未加运行时依赖）。
+- 体积：raw `392,002 → 198,007 B`，gzip `104,766 → 49,823 B`（预算保持 raw ≤393,000 / gzip ≤100,000，未抬预算、未加运行时依赖）。
 - 在隔离 web 宿主 0.2.2-rc.5 上续期 `compat/reviewed-hosts.json` 的 `web` 行（TTL 30 天，到期 2027-01-15，`kernelRange` 不变），`matrix.json` 对齐，并新增隔离验证证据（`evidence/dsh-drydock@1.2.3-desktop.1.json`）。
 - CI 新增实验性 `macos-latest` 腿（`continue-on-error: true`），平台相关用例显式 skip；README/README.en 的平台表述同步改为「Windows 已实测；macOS/Linux 仅 Node 层实验性 CI，未实测」。
 - `docs/ARCHITECTURE.md` 去写死版本行与行号锚点；清理 `docs/`（含历史发布说明）里失效的 `dev-docs/` 引用，新增 `docs/dev-notes/README.md` 并登记索引。
@@ -35,6 +35,12 @@
 - **文档**：`docs/FAQ.md`、`docs/RESCUE.md` 改为「启动器拉起的引擎会落 web.log；手工/其他路径启动的不会；升级到含修复版本后，`/rescue` 重启引擎一次即可恢复」。
 - `lib/preflight.mjs` 的 `detectHostForm` 改为与 `lib/index.js` 的 `hostFormForSnapshot()` 同源：`DSH_USER_AGENT_SUFFIX === "dsh-profile/desktop"` 或 profile 名 `desktop` → desktop；其它非空 profile → web；无 profile 事实时回落 `<DSH_HOME>/.drydock/host-profile.json`；仍无 → `unknown`（不再猜 web）。不再用 `DSH_DRYDOCK_HOST` / `ELECTRON_RUN_AS_NODE` 当桌面证据。
 - `assembleHostFacts()` 的 `shell` 接入 `desktop-runtime.json` 的 `release.version`（复用既有 asar 只读解析，读不到返回 `null` 不命中桌面行）。
+- **现象**：在 3080 正式 profile 用 `drydock-update --accept-local ... --now --force-restart` 从 1.2.3 升 1.2.4 时，worker 停在「预演新版本 — 通过」后消失，状态文件卡在 `running`，引擎停着、高版本未安装。
+- **根因**：Windows 下引擎子进程位于 DSH 的 Job Object（`KILL_ON_JOB_CLOSE`），自更新停引擎时 worker 也被连带杀掉。
+- **修复**：`lib/self-update.mjs` 的 `spawnDetachedWorker` 在 Windows 通过 WMI `Win32_Process.Create`（PowerShell 调用，脱离 Job）拉起 worker，失败回退普通 detached spawn；`bin/drydock-update.mjs --log <file>` 给 worker 落日志。回归测试：`test/test-self-update.mjs`（WMI 路径 / 回退 / 日志）。
+- **现象**：1.2.4 装上并重启后，3080 侧边栏「插件管理」入口与 main/plugins 面板全部消失（页面只剩部分导航）。
+- **根因**：W3 的 `lib/remote-wire.mjs` 轻量描述符只有 `{ mode: "strict", typeSymbol }`；0.2.2 的 `@deepseek-ai/dsh-typert-registry` 在 `ctx.remote.$mount()` 校验每个 strict codec 必须有 `create()` 工厂，缺失即抛 `strict codec has no create() factory`，导致客户端插件 apply 中断。
+- **修复**：`strict()` 补回零依赖轻量 `create()`（返回 `parse` 透传 / `safeParse` 成功对象，不引入 zod）；`test/test-bundle.mjs` 断言所有 result/参数 codec 均带 `create()` 且不是 zod 结构。
 
 > 完整发布说明：[`docs/releases/1.2.4.md`](docs/releases/1.2.4.md)
 
