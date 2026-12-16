@@ -1270,21 +1270,27 @@ const stripVolatile = (text) => text
 ok("open-boot --autostart-status: 幂等（两次输出完全一致，忽略心跳/共享端口状态等动态行）",
 	stripVolatile(st1.stdout) === stripVolatile(st2.stdout) && st1.code === st2.code,
 	`exit=${st1.code}/${st2.code}`);
-ok("open-boot --autostart-status: 每次都打印「最近心跳」行（诊断信息不丢）",
-	/最近心跳：/.test(st1.stdout) && /最近心跳：/.test(st2.stdout));
-ok("open-boot --autostart-status: 启动器状态行取值合法（在跑 / 被占用 / 未运行，三选一）",
-	/启动器（3081）：(✔ 在跑（open-boot）|✘ 端口被 pid \S+ 占用，不是本启动器|✘ 未运行)/.test(st1.stdout)
-	&& /启动器（3081）：(✔ 在跑（open-boot）|✘ 端口被 pid \S+ 占用，不是本启动器|✘ 未运行)/.test(st2.stdout),
-	st1.stdout.split("\n").filter((l) => l.includes("启动器（3081）")).join(" | "));
-skipOk("open-boot --autostart-status: 只读（用例作用域键顺序无关比较：全部值 name/type/data 不变）",
-	regBefore !== null && regBefore === regAfter, `before=${regBefore === null ? "(读取失败)" : regBefore.slice(0, 160)} after=${regAfter === null ? "(读取失败)" : regAfter.slice(0, 160)}`);
-skipOk("t10: --autostart-status 未写**真实** HKCU Run 键（只读，逐值签名前后一致）",
-	realRegBefore !== null && realRegBefore === realRegAfter,
-	`before=${realRegBefore === null ? "(读取失败)" : dshWebEntriesText(regListRunValues(REAL_RUN_KEY))} after=${realRegAfter === null ? "(读取失败)" : dshWebEntriesText(regListRunValues(REAL_RUN_KEY))}`);
 if (WIN) {
+	ok("open-boot --autostart-status: 每次都打印「最近心跳」行（诊断信息不丢）",
+		/最近心跳：/.test(st1.stdout) && /最近心跳：/.test(st2.stdout));
+	ok("open-boot --autostart-status: 启动器状态行取值合法（在跑 / 被占用 / 未运行，三选一）",
+		/启动器（3081）：(✔ 在跑（open-boot）|✘ 端口被 pid \S+ 占用，不是本启动器|✘ 未运行)/.test(st1.stdout)
+		&& /启动器（3081）：(✔ 在跑（open-boot）|✘ 端口被 pid \S+ 占用，不是本启动器|✘ 未运行)/.test(st2.stdout),
+		st1.stdout.split("\n").filter((l) => l.includes("启动器（3081）")).join(" | "));
+	skipOk("open-boot --autostart-status: 只读（用例作用域键顺序无关比较：全部值 name/type/data 不变）",
+		regBefore !== null && regBefore === regAfter, `before=${regBefore === null ? "(读取失败)" : regBefore.slice(0, 160)} after=${regAfter === null ? "(读取失败)" : regAfter.slice(0, 160)}`);
+	skipOk("t10: --autostart-status 未写**真实** HKCU Run 键（只读，逐值签名前后一致）",
+		realRegBefore !== null && realRegBefore === realRegAfter,
+		`before=${realRegBefore === null ? "(读取失败)" : dshWebEntriesText(regListRunValues(REAL_RUN_KEY))} after=${realRegAfter === null ? "(读取失败)" : dshWebEntriesText(regListRunValues(REAL_RUN_KEY))}`);
 	ok("open-boot --autostart-status: Windows 下退出码 0/1 且输出含状态词",
 		st1.code === 0 || st1.code === 1, `exit=${st1.code} out=${st1.stdout.slice(0, 160)}`);
 } else {
+	// 非 Windows：--autostart-status 提前返回「仅支持 Windows」并退出 1（下方真实断言），
+	// 因此心跳行 / 启动器状态行 / 注册表只读签名都无对象可测 → 显式记 SKIP。
+	envSkip("open-boot --autostart-status: 每次都打印「最近心跳」行（诊断信息不丢）", "Windows 专属：非 Windows 的 --autostart-status 只打印「仅支持 Windows」并退出 1");
+	envSkip("open-boot --autostart-status: 启动器状态行取值合法（在跑 / 被占用 / 未运行，三选一）", "Windows 专属：同上前提不成立");
+	envSkip("open-boot --autostart-status: 只读（用例作用域键顺序无关比较：全部值 name/type/data 不变）", "Windows 专属：非 Windows 无 HKCU Run 注册表");
+	envSkip("t10: --autostart-status 未写**真实** HKCU Run 键（只读，逐值签名前后一致）", "Windows 专属：非 Windows 无 HKCU Run 注册表");
 	ok("open-boot --autostart-status: 非 Windows 明确提示不支持（退出 1）",
 		st1.code === 1 && /Windows/.test(st1.stdout), `exit=${st1.code} out=${st1.stdout.slice(0, 160)}`);
 }
@@ -1436,6 +1442,14 @@ const regSnapshot = snapshotDshWebRunValues();
 const regSignatureBefore = regSignature(regSnapshot, /^DSHWeb/i);
 const r13Leftovers = [];
 try {
+	if (!WIN) {
+		// 非 Windows：这一段是 Windows 专属的「安装自启 → 真实启动器 → 卸载」闭环，
+		// 依赖 .vbs shim + HKCU Run 键 + tasklist/netstat 归属探测。**显式记 SKIP**（不是静默通过）；
+		// 非 Windows 的「明确提示不支持」行为已在 t17 与 §4 --autostart-status 用真实断言覆盖。
+		envSkip("R13: --install-autostart 成功（临时 profile + 非默认端口）", "Windows 专属：--install-autostart 只写 Windows .vbs shim + HKCU Run 键；非 Windows 已在 t17 / §4 真实断言「明确提示不支持」");
+		envSkip("R13: 卸载闭环（--ensure 拉起 / --uninstall 停止 + pid/shim 清理 / 归属校验场景 A·B·C）", "Windows 专属：依赖安装自启产物与 Windows 进程归属探测（tasklist/netstat）；跨平台部分（F2 桩注入、t20 裸跑）仍在下方照跑");
+		envSkip("R13: 真机 3081 常驻启动器 pid 未被牵连", "非 Windows 无真机 3081 常驻启动器可断言；该归属探测仅在 Windows 门禁腿验证（Linux Node 24 的 /proc/<pid>/comm 为线程名 mainthread，见 C-07 分支）");
+	} else {
 	// 8.1 装自启 → 起一个真实启动器 → 卸载
 	const unProfile = writeProfile(tempDir("pm-launcher-uninstall-"), ["@deepseek-ai/dsh-base"]);
 	const unPort = await freePort();
@@ -1559,6 +1573,16 @@ try {
 	ok("R13: 没有 .open-boot.pid 时明确提示「无可定位的守护」且 exit 0（幂等）",
 		freshRun.code === 0 && /无可定位的守护/.test(freshRun.stdout), `exit=${freshRun.code} out=${freshRun.stdout.replace(/\s+/g, " ").slice(0, 160)}`);
 
+	// 8.4 收尾：把测试自己拉起的第二套启动器结束掉（放进 else 块内：otherPort/otherPidInfo 在此作用域声明）
+	killTree(otherPidInfo?.pid);
+	let released = false;
+	for (let i = 0; i < 15 && !released; i++) {
+		await wait(200);
+		released = (await portOpen(otherPort, 400)) === false;
+	}
+	ok("R13: 测试夹具自身的启动器已回收（端口释放）", released === true, `port=${otherPort}`);
+	}
+
 	// 8.5 F2（t8 终审）：探测能力缺失 ≠ 没有守护。用**桩注入**确定性覆盖两种情形，
 	// 不依赖真实 netstat/tasklist（在沙箱里它们本来就被拦，桩让两个方向都可在本会话复现）。
 	const f2PidFile = (dir, port) => writeFileSync(join(dir, ".open-boot.pid"), JSON.stringify({
@@ -1635,14 +1659,6 @@ try {
 			`files=${readdirSync(fakeDefault).sort().join(",")}`);
 	}
 
-	// 8.4 收尾：把测试自己拉起的第二套启动器结束掉
-	killTree(otherPidInfo?.pid);
-	let released = false;
-	for (let i = 0; i < 15 && !released; i++) {
-		await wait(200);
-		released = (await portOpen(otherPort, 400)) === false;
-	}
-	ok("R13: 测试夹具自身的启动器已回收（端口释放）", released === true, `port=${otherPort}`);
 } finally {
 	restoreDshWebRunValues(regSnapshot);
 	if (WIN) {
@@ -1865,15 +1881,18 @@ console.log("== 10. P1-5 --status 健康留痕（health.log + 最近自检）=="
 		ok("P1-5: 启动器健康时 --status 退出码 0", st2.code === 0, `exit=${st2.code}`);
 		ok("P1-5: --status 声明日志路径与轮转策略（7 天 / 1000 行）",
 			st2.stdout.includes(healthLog) && /保留最近 7 天 \/ 最多 1000 行/.test(st2.stdout));
+		// 注意：POSIX 上 kill/SIGTERM 会触发 bin/open-boot.mjs 的 signal handler 写 open-boot-supervisor.log
+		// （Windows 的 killTree 走 TerminateProcess，不触发）。因此该断言放在 kill 之前：
+		// 此前只有「--status 自检」跑过，启动器尚未进入退出收尾，才能真实断言启动器没写 supervisor 日志。
+		ok("P1-5: --status 不写 .open-boot.pid / 不写 supervisor 日志",
+			!existsSync(join(healthProfile, ".open-boot.pid")) && !existsSync(join(healthProfile, "open-boot-supervisor.log")),
+			`pid=${existsSync(join(healthProfile, ".open-boot.pid"))} supLog=${existsSync(join(healthProfile, "open-boot-supervisor.log"))}`);
 	} finally {
 		await killChild(healthLauncher.child);
 	}
 	const configAfter = ["package.json", "cordis.patch.yml"].map((name) => readFileSync(join(healthProfile, name), "utf8"));
 	ok("P1-5: --status 不改 profile 配置（package.json / cordis.patch.yml 逐字节一致）",
 		configBefore[0] === configAfter[0] && configBefore[1] === configAfter[1]);
-	ok("P1-5: --status 不写 .open-boot.pid / 不写 supervisor 日志",
-		!existsSync(join(healthProfile, ".open-boot.pid")) && !existsSync(join(healthProfile, "open-boot-supervisor.log")),
-		`pid=${existsSync(join(healthProfile, ".open-boot.pid"))} supLog=${existsSync(join(healthProfile, "open-boot-supervisor.log"))}`);
 }
 
 // ---------------------------------------------------------------- 11. R7 救援入口与端口分工
@@ -2135,10 +2154,19 @@ console.log("== 13. --profile 输入校验与全局动作目标闸门（t17）==
 
 		// 全局性写入（安装自启）同样受闸门保护
 		const installRefused = runNode([openBootBin, "--install-autostart", "--profile", notProfile, "--port", "63001"], { timeoutMs: 60000 });
-		ok("t17: --install-autostart 目标不合法 → exit 1 + 拒绝 + 不写任何 .vbs",
-			installRefused.code === 1 && /拒绝安装开机自启/.test(installRefused.stdout)
-			&& !existsSync(join(notProfile, "open-boot-autostart.vbs")) && !existsSync(join(notProfile, "open-boot-ui.vbs")),
-			`exit=${installRefused.code}`);
+		if (WIN) {
+			ok("t17: --install-autostart 目标不合法 → exit 1 + 拒绝 + 不写任何 .vbs",
+				installRefused.code === 1 && /拒绝安装开机自启/.test(installRefused.stdout)
+				&& !existsSync(join(notProfile, "open-boot-autostart.vbs")) && !existsSync(join(notProfile, "open-boot-ui.vbs")),
+				`exit=${installRefused.code}`);
+		} else {
+			// 非 Windows：开机自启仅支持 Windows（lib/platform.js / bin/open-boot.mjs 的真实行为），
+			// 用真实断言固定「明确提示不支持」而不是靠 job 级豁免掩盖。
+			ok("t17: 非 Windows 的 --install-autostart 明确提示仅支持 Windows（exit 1 + 不写 .vbs）",
+				installRefused.code === 1 && /仅支持 Windows/.test(installRefused.stdout)
+				&& !existsSync(join(notProfile, "open-boot-autostart.vbs")) && !existsSync(join(notProfile, "open-boot-ui.vbs")),
+				`exit=${installRefused.code} out=${installRefused.stdout.replace(/\s+/g, " ").slice(0, 160)}`);
+		}
 		const uninstallAutostartRefused = runNode([openBootBin, "--uninstall-autostart", "--profile", notProfile], { timeoutMs: 60000 });
 		ok("t17: --uninstall-autostart 目标不合法 → exit 1 + 拒绝（不删全局 DSHWeb*）",
 			uninstallAutostartRefused.code === 1 && /拒绝移除开机自启/.test(uninstallAutostartRefused.stdout), `exit=${uninstallAutostartRefused.code}`);
@@ -2472,11 +2500,20 @@ console.log("== 16. 自启注册表按 profile 作用域清理（t31/F6）==");
 	// 16.1 extractShimPath：从自启值数据里解析脚本路径
 	ok("t31: extractShimPath 解析 wscript 引号形态",
 		openBoot.extractShimPath(wscript(join(profileA, "open-boot-autostart.vbs"))) === join(profileA, "open-boot-autostart.vbs"));
-	ok("t31: extractShimPath 容错（未加引号的 .vbs / 纯路径 / 非 .vbs 返回 null）",
-		openBoot.extractShimPath(`wscript //nologo ${join(profileA, "open-boot-ui.vbs")}`) === join(profileA, "open-boot-ui.vbs")
-		&& openBoot.extractShimPath("C:\\x\\y.vbs") === "C:\\x\\y.vbs"
-		&& openBoot.extractShimPath("C:\\tools\\other.exe --run") === null
-		&& openBoot.extractShimPath("") === null);
+	ok("t31: extractShimPath 容错（未加引号的 .vbs / 纯路径 / 非 .vbs 返回 null）", (() => {
+		const unquotedPosix = `wscript //nologo ${join(profileA, "open-boot-ui.vbs")}`;
+		// 未加引号分支的 bare 正则只认 Windows 盘符（自启值只在 Windows 注册表产生），
+		// 因此非 Windows 上对 POSIX 路径的真实返回值是 null —— 显式断言，而不是跳过整条用例。
+		const unquotedOk = WIN
+			? openBoot.extractShimPath(unquotedPosix) === join(profileA, "open-boot-ui.vbs")
+			: openBoot.extractShimPath(unquotedPosix) === null;
+		return unquotedOk
+			&& openBoot.extractShimPath("wscript //nologo C:\\x\\y.vbs") === "C:\\x\\y.vbs"
+			&& openBoot.extractShimPath("C:\\x\\y.vbs") === "C:\\x\\y.vbs"
+			&& openBoot.extractShimPath("C:\\tools\\other.exe --run") === null
+			&& openBoot.extractShimPath("") === null;
+	})(),
+		`win=${WIN} posixUnquoted=${JSON.stringify(openBoot.extractShimPath(`wscript //nologo ${join(profileA, "open-boot-ui.vbs")}`))}`);
 
 	// 16.2 classifyAutostartValue：作用域判定矩阵（纯函数，不碰注册表）
 	const matrix = [
@@ -2591,11 +2628,15 @@ console.log("== 16. 自启注册表按 profile 作用域清理（t31/F6）==");
 			const residue = [decoyA, decoyB].filter((name) => regQueryRunValue(name) !== null);
 			ok(`t10(${scope}): 诱饵值清理后无残留（有残留即失败并打印键名）`,
 				residue.length === 0, `残留键名=${residue.join(",") || "无"}`);
-		} else {
+		} else if (WIN) {
 			// t11：受限会话里 reg add 写不进去 → **两条断言都记 SKIP**（而不是各少一条），
 			// 这样"受限态 / 无限制态"的断言总数保持一致（便于比对）。
 			skipOk(`t31(${scope}): 诱饵值作用域用例（需要可用的 reg add/query）`, false, "reg add 未成功（受限会话）");
 			skipOk(`t10(${scope}): 诱饵值清理后无残留（有残留即失败并打印键名）`, false, "reg add 未成功（受限会话）");
+		} else {
+			// 非 Windows：没有 HKCU Run 注册表，诱饵值用例不适用 → 显式记 SKIP（仍保留两条计数）。
+			envSkip(`t31(${scope}): 诱饵值作用域用例（需要可用的 reg add/query）`, "Windows 专属：HKCU Run 注册表（非 Windows 无 DSHWeb* 自启值）");
+			envSkip(`t10(${scope}): 诱饵值清理后无残留（有残留即失败并打印键名）`, "Windows 专属：HKCU Run 注册表（非 Windows 无 DSHWeb* 自启值）");
 		}
 	}
 }
@@ -3014,8 +3055,14 @@ console.log("== 17. 跨平台与工具类修复（t4：C-05 弹窗假成功 / C-
 			})());
 		{
 			const selfProbe = processImageProbe(process.pid);
+			// Linux 的 /proc/<pid>/comm 在 Node 24 上是线程名（实测 "MainThread"），不是进程名；
+			// 因此 linux 上接受 node/mainthread 两种真实值并在此注明 —— 不写假断言、也不 skip。
+			const nodeRe = /node/i;
+			const selfImageOk = process.platform === "linux"
+				? /^(node|mainthread)$/i.test(selfProbe.image ?? "")
+				: nodeRe.test(selfProbe.image ?? "");
 			sandboxAwareOk("C-07: 真实平台 processImageProbe(自己) 仍能拿到镜像名",
-				selfProbe.ok === true && /node/.test(selfProbe.image ?? ""),
+				selfProbe.ok === true && selfImageOk,
 				JSON.stringify(selfProbe).slice(0, 200), selfProbe.reason);
 		}
 	}
@@ -3273,12 +3320,18 @@ if (openBoot) {
 {
 	const realRunValuesAtEnd = WIN ? regListRunValues(REAL_RUN_KEY) : null;
 	const realRunSignatureAtEnd = realRunValuesAtEnd === null ? null : regSignature(realRunValuesAtEnd);
-	skipOk("t10: 全程真实 HKCU Run 键逐值不变（跑前/跑后签名一致，DSHWeb* 逐条 name/type/data）",
-		realRunSignatureAtStart !== null && realRunSignatureAtStart === realRunSignatureAtEnd,
-		`before=${realRunValuesAtStart === null ? "(读取失败)" : dshWebEntriesText(realRunValuesAtStart)} after=${realRunValuesAtEnd === null ? "(读取失败)" : dshWebEntriesText(realRunValuesAtEnd)}`);
-	const decoyResidue = (realRunValuesAtEnd || []).filter((v) => /^DSHWebT31Decoy/i.test(v.name)).map((v) => v.name);
-	skipOk("t10: 真实 Run 键内无诱饵残留（DSHWebT31DecoyA/B 必须不存在；有残留即失败并打印键名）",
-		realRunValuesAtEnd !== null && decoyResidue.length === 0, `残留键名=${decoyResidue.join(",") || "无"}`);
+	if (WIN) {
+		skipOk("t10: 全程真实 HKCU Run 键逐值不变（跑前/跑后签名一致，DSHWeb* 逐条 name/type/data）",
+			realRunSignatureAtStart !== null && realRunSignatureAtStart === realRunSignatureAtEnd,
+			`before=${realRunValuesAtStart === null ? "(读取失败)" : dshWebEntriesText(realRunValuesAtStart)} after=${realRunValuesAtEnd === null ? "(读取失败)" : dshWebEntriesText(realRunValuesAtEnd)}`);
+		const decoyResidue = (realRunValuesAtEnd || []).filter((v) => /^DSHWebT31Decoy/i.test(v.name)).map((v) => v.name);
+		skipOk("t10: 真实 Run 键内无诱饵残留（DSHWebT31DecoyA/B 必须不存在；有残留即失败并打印键名）",
+			realRunValuesAtEnd !== null && decoyResidue.length === 0, `残留键名=${decoyResidue.join(",") || "无"}`);
+	} else {
+		// 非 Windows 没有 HKCU Run 注册表 → 显式记 SKIP（非 job 级豁免）。
+		envSkip("t10: 全程真实 HKCU Run 键逐值不变（跑前/跑后签名一致，DSHWeb* 逐条 name/type/data）", "Windows 专属：HKCU Run 注册表");
+		envSkip("t10: 真实 Run 键内无诱饵残留（DSHWebT31DecoyA/B 必须不存在；有残留即失败并打印键名）", "Windows 专属：HKCU Run 注册表");
+	}
 	// ② 测试专用键：清理 + 断言无残留（默认模式）；真机模式：打印备份路径供人工回滚
 	if (WIN && !REAL_REG_TESTS) {
 		const scopeBefore = regListRunValues(TEST_RUN_KEY);
