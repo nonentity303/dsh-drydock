@@ -1,10 +1,10 @@
 # 环境要求与兼容矩阵（docs/COMPATIBILITY.md）
 
-> 适用版本：**dsh-drydock 1.2.3**（桌面通道预览：**1.2.3-desktop.1**）。口径以 `package.json` 的 `version`、`engines.node`、`engines.dsh` 为准；本文是便于阅读的说明。
+> 适用版本：**dsh-drydock 1.2.4**（桌面通道预览：**1.2.3-desktop.1**）。口径以 `package.json` 的 `version`、`engines.node`、`engines.dsh` 为准；本文是便于阅读的说明。
 
 ## 一、环境要求
 
-- **平台**：Windows 10/11 · macOS · Linux（`/rescue` 与三个 bin 工具全平台可用；**开机自启管理目前为 Windows**，macOS / Linux 请用 `--supervise` 配合 systemd / launchd）。
+- **平台**：Windows 10/11（已实测）· macOS / Linux（仅 Node 层实验性 CI，全局根路径与开机自启未实测；`/rescue` 与三个 bin 工具设计上跨平台，macOS / Linux 请用 `--supervise` 配合 systemd / launchd）。
 - **Node.js**：`engines.node` 声明 **`>=22.12.0`**（1.1.0 起收紧；`build.mjs` 在 `npm test` / `prepack` 里做同口径门禁，低于下限直接拒绝构建/打包）。Node 18 已 EOL、pnpm 11 也不再支持 18/20/21；DSH 本体要求 Node ≥24.9，**实际请用 Node 24.x**。
 - **DeepSeek Harness**：`dsh`（全局安装或 npx），引擎版本要求见下方矩阵。
 - **pnpm**：`dsh plugin` 与更新功能依赖 pnpm（`dsh plugin add` 底层即 pnpm）。
@@ -23,11 +23,11 @@
 
 | 你的 DSH 引擎 | 本管理器版本 | 说明 |
 | --- | --- | --- |
-| **≥ 0.1.7-rc.2**（含 0.2.x，`<0.3.0-0`） | **1.2.3**（推荐）／ 1.1.x / 1.0.x | 独立插件页 + 兜底页 + 救援工具链全套；1.1.x 实测于 0.2.2-rc.5（运维内核 / 性能收口 / 自更新收口），1.0.x 实测于 0.2.x 引擎（三分区 / 统一口径 / 事务卸载，隔离环境 + 主环境双验证）；桌面通道预览 1.2.3-desktop.1 完成隔离引擎验证，真实桌面 UI 复核待完成 |
-| 0.1.6 及以后 | **1.2.3**（推荐）／ 1.1.x / 1.0.x | 官方 0.1.6 起内置插件管理页，本包在网页形态接管（停用 `ui-plugin-manager` + 用自己的行 id `drydock`）；官方桌面形态保留官方插件页；0.1.6-alpha.x 未单独实测 |
+| **≥ 0.1.7-rc.2**（含 0.2.x，`<0.3.0-0`） | **1.2.4**（推荐）／ 1.2.3 / 1.1.x / 1.0.x | 独立插件页 + 兜底页 + 救援工具链全套；1.2.4 修复 Windows `.cmd` 启动引擎日志丢失 + 市场页 README 入口/自荐条/安装预演 + 客户端减重；1.1.x 实测于 0.2.2-rc.5，1.0.x 实测于 0.2.x 引擎；桌面通道预览 1.2.3-desktop.1 完成隔离引擎验证，真实桌面 UI 复核（C6-③）待完成 |
+| 0.1.6 及以后 | **1.2.4**（推荐）／ 1.2.3 / 1.1.x / 1.0.x | 官方 0.1.6 起内置插件管理页，本包在网页形态接管（停用 `ui-plugin-manager` + 用自己的行 id `drydock`）；官方桌面形态保留官方插件页；0.1.6-alpha.x 未单独实测 |
 | **0.1.7-rc.2 之前**（0.1.0-rc.6 ~ 0.1.5） | **不支持** | 本包的 `engines.dsh` 下界就是 `0.1.7-rc.2`；旧引擎请留在旧包名的历史版本（该包已挂弃用提示，包未删除） |
 
-> **一句话**：引擎 ≥ 0.1.7-rc.2 且 `<0.3.0-0` 用 1.2.3（网页 `latest`；桌面通道预览 1.2.3-desktop.1）。**0.3.x 尚未支持**；1.2.x 之间回退同一包名：`dsh plugin --profile web add dsh-drydock@1.2.1`。
+> **一句话**：引擎 ≥ 0.1.7-rc.2 且 `<0.3.0-0` 用 1.2.4（网页 `latest`；桌面通道预览 1.2.3-desktop.1）。**0.3.x 尚未支持**；1.2.x 之间回退同一包名：`dsh plugin --profile web add dsh-drydock@1.2.3`。
 
 - `engines.dsh` = `>=0.1.7-rc.2 <0.3.0-0`（`package.json`）。
 - 「已实测」记录来自彩排环境、干净环境装机报告与真机安装存档（`docs/releases/0.9.0-verify.md` 等）；开发工作区的 `upgrade-rehearsal/`、`audit/install-090/` 不进 npm 包。
@@ -40,7 +40,7 @@
 | 通道（dist-tag） | 宿主形态 | 状态 | 验证程度 |
 | --- | --- | --- | --- |
 | `latest` / `next` | 网页 / 引擎宿主（3080 + 3081 启动器） | ✅ 正式支持 | 真机 + 隔离环境 + CI 全量回归 |
-| `desktop` | 官方桌面宿主（Windows / macOS，`dsh-app://app`） | ⚠️ 预发布通道 | **2026-12-15 真机安装/重启验证通过（部分），C6 未全项**：官方插件页仍在、drydock 显示于插件列表、doctor EXIT 0（hostDescriptor form=desktop、shell 0.2.2-rc.5）；图标修复经官方 `readPluginMeta` 验证（返回 data URL）。隔离引擎另验证网页 profile 仍停用官方页、官方 client 模块不在启动图。C6 其余项（能力表快照/救援预演/控制台核对）与复核表 desktop 行待补；预发布通道，尚非完整认证 |
+| `desktop` | 官方桌面宿主（Windows / macOS，`dsh-app://app`） | ⚠️ 预发布通道 | **2026-12-15 真机安装/重启验证通过（部分），C6 未全项**：官方插件页仍在、drydock 显示于插件列表、doctor EXIT 0（hostDescriptor form=desktop、shell 0.2.2-rc.5）；图标修复经官方 `readPluginMeta` 验证（返回 data URL）。门禁形态改引擎事实优先 + 桌面壳版本接入（1.2.4），C6 ①②在隔离环境预演通过；**C6-③ 真机控制台无同名 slot 报错 / 侧边栏无第二入口待用户复核**，复核表 desktop 行未写；预发布通道，尚非完整认证 |
 | `community` | 社区桌面发行版 | ⛔ **占位**（`enabled: false`） | 未定义形态；恢复前需先补宿主定义与核对表 |
 
 **首启环境探测（1.1.0 起）**：装完第一次启动会把判定结果写进 `<DSH_HOME>/.drydock/host-profile.json`
@@ -59,7 +59,7 @@
 ## 三、旧版本（0.9.1 之前）为什么不支持
 
 - `dsh-plugin-manager-pro` 的 0.9.1 之前版本（含 `0.9.1-rc2`）**已淘汰**：存在已知供应链风险，且 Node < 22.14 加载即崩；npm 上已挂**强化弃用提示**（不删包，历史版本仍可安装，但不要用）。
-- 升级路径：`dsh plugin --profile web remove dsh-plugin-manager-pro && dsh plugin --profile web add dsh-drydock@^1.2.3`，详见 [INSTALL.md](INSTALL.md) §10。
+- 升级路径：`dsh plugin --profile web remove dsh-plugin-manager-pro && dsh plugin --profile web add dsh-drydock@^1.2.4`，详见 [INSTALL.md](INSTALL.md) §10。
 - 同一台机器上并存旧包与新包时，请只保留一个（旧包会与新版抢同一个插件页入口）。
 
 ## 四、运行期依赖与体积

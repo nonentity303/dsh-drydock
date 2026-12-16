@@ -1,6 +1,6 @@
 # 常见问题与排错（docs/FAQ.md）
 
-> 适用版本：**dsh-drydock 1.1.4**。安装细节见 [INSTALL.md](INSTALL.md)；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用版本：**dsh-drydock 1.2.4**（**0.3.x 尚未支持**：`engines.dsh` 上界 `<0.3.0-0`，0.3 适配在 `release/1.3.0` / `next` 线；升级 DSH 0.3 前先看 [COMPATIBILITY.md](COMPATIBILITY.md)）。安装细节见 [INSTALL.md](INSTALL.md)；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
 
 ## 一、安装与升级
 

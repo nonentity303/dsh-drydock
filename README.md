@@ -9,9 +9,9 @@
 ![dsh](https://img.shields.io/badge/dsh-0.1.7%20~%200.2.x-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 ![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) ![npm](https://img.shields.io/npm/dt/dsh-drydock)
 
-> 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
+> 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows 已实测；macOS / Linux 仅 Node 层实验性 CI，全局根路径与开机自启未实测）
 >
-> **本页对应版本：1.2.3-desktop.1（桌面通道预览）**；网页正式版 `latest` = **1.2.3**。线上 `latest` / `desktop` / `next` 的当前版本以三个实时徽章为准（npm 页面或第三方目录（ADP 等）里的文档快照可能滞后）。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
+> **本页对应版本：1.2.4**；网页正式版 `latest` = **1.2.4**（桌面通道预览仍为 `1.2.3-desktop.1`）。线上 `latest` / `desktop` / `next` 的当前版本以三个实时徽章为准（npm 页面或第三方目录（ADP 等）里的文档快照可能滞后）。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
 >
 > ⛔ **DSH 0.3.x 尚未支持（含即将发布的 0.3 稳定版）**：`engines.dsh` 上界仍是 `<0.3.0-0`，0.3 宿主会跳过整个 bundle（连它的 patch 一起）。升级 DSH 前先等 drydock 适配版发布；当前验证宿主是 **0.2.2-rc.5**。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) §六。
 
@@ -96,7 +96,7 @@ dsh web                                                   # 重启生效
 
 ## 环境与端口
 
-Windows 10/11 · macOS · Linux；Node ≥ 22.12（建议 24.x）；DSH 引擎 ≥ 0.1.7-rc.2（`<0.3.0-0`，**0.3.x 未支持**；DSH 0.3 另要求 Node `^24.22.3 || >=26.13.1`）+ pnpm。端口仅监听 `127.0.0.1`：**3080** 引擎 · **3081** 启动器 · **3082** 备份救援 · **4081** 守护锁。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
+Windows 10/11（已实测）· macOS / Linux（仅 Node 层实验性 CI，未实测）；Node ≥ 22.12（建议 24.x）；DSH 引擎 ≥ 0.1.7-rc.2（`<0.3.0-0`，**0.3.x 未支持**；DSH 0.3 另要求 Node `^24.22.3 || >=26.13.1`）+ pnpm。端口仅监听 `127.0.0.1`：**3080** 引擎 · **3081** 启动器 · **3082** 备份救援 · **4081** 守护锁。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
 
 ## 文档索引
 

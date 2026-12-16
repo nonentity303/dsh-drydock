@@ -9,9 +9,9 @@
 ![dsh](https://img.shields.io/badge/dsh-0.1.7%20~%200.2.x-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 ![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) ![npm](https://img.shields.io/npm/dt/dsh-drydock)
 
-> Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, deprecated on npm but not deleted) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows / macOS / Linux).
+> Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, deprecated on npm but not deleted) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows tested; macOS / Linux have experimental Node-layer CI only — global root paths and autostart are untested).
 >
-> **Current version: 1.2.3-desktop.1 (desktop channel preview)**; web stable (`latest`) = **1.2.3**. Trust the badges: they show the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
+> **Current version: 1.2.4**; web stable (`latest`) = **1.2.4** (desktop channel preview remains `1.2.3-desktop.1`). Trust the badges: they show the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
 >
 > ⛔ **DSH 0.3.x is not supported yet (including the upcoming 0.3 stable)**: the `engines.dsh` upper bound is still `<0.3.0-0`, and DSH 0.3 skips the whole bundle (including its patch). Wait for a drydock release adapted to DSH 0.3 before upgrading; the currently validated host is **0.2.2-rc.5**. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
@@ -97,7 +97,7 @@ More: [docs/RESCUE.md](docs/RESCUE.md) · [docs/FAQ.md](docs/FAQ.md); desktop en
 
 ## Environment and ports
 
-Windows 10/11 · macOS · Linux; Node ≥ 22.12 (24.x recommended); DSH engine ≥ 0.1.7-rc.2 (`<0.3.0-0`, **0.3.x not supported yet**; DSH 0.3 itself requires Node `^24.22.3 || >=26.13.1`) plus pnpm. Ports (loopback only): **3080** engine · **3081** launcher · **3082** backup rescue · **4081** supervisor lock. Details: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+Windows 10/11 (tested) · macOS / Linux (experimental Node-layer CI only, untested); Node ≥ 22.12 (24.x recommended); DSH engine ≥ 0.1.7-rc.2 (`<0.3.0-0`, **0.3.x not supported yet**; DSH 0.3 itself requires Node `^24.22.3 || >=26.13.1`) plus pnpm. Ports (loopback only): **3080** engine · **3081** launcher · **3082** backup rescue · **4081** supervisor lock. Details: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## Docs
 

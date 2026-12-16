@@ -12,6 +12,32 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.2.4] - 2026-12-16
+
+> 状态：待用户复核（未发布）。本说明在用户复核通过前不产生 tag / npm 发布 / GitHub Release。 通道：`latest`（web 正式版）；`next` 仍为 `1.1.0-rc.2`、`desktop` 仍为 `1.2.3-desktop.1`，本版不动。 引擎范围不变：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0`，1.2.4 不支持 0.3（0.3 适配走 `release/1.3.0` / `next` 线）。
+
+### Added · 新增
+
+- 市场卡片新增 README / 仓库外链（`lib/market-links.mjs` 纯函数：GitHub README/仓库 → https 主页 → npm 页，`noopener noreferrer` + 新标签）。
+- 市场页顶部自荐/求 Star 提示条：✕ 当次隐藏，「不再提示」持久化到 localStorage `dsh-drydock.marketPromo.v1`；zh/en；桌面官方页不显示。
+- 客户端不再打包 `zod`：改用 `lib/remote-wire.mjs` 无 zod 线格式描述符（48 个，与宿主 zod 描述符逐项一致；host 端校验仍用 zod，wire 格式 / RPC 名称不变）。
+- 体积：raw `392,002 → 195,659 B`，gzip `104,766 → 49,252 B`（预算保持 raw ≤393,000 / gzip ≤100,000，未抬预算、未加运行时依赖）。
+- 在隔离 web 宿主 0.2.2-rc.5 上续期 `compat/reviewed-hosts.json` 的 `web` 行（TTL 30 天，到期 2027-01-15，`kernelRange` 不变），`matrix.json` 对齐，并新增隔离验证证据（`evidence/dsh-drydock@1.2.3-desktop.1.json`）。
+- CI 新增实验性 `macos-latest` 腿（`continue-on-error: true`），平台相关用例显式 skip；README/README.en 的平台表述同步改为「Windows 已实测；macOS/Linux 仅 Node 层实验性 CI，未实测」。
+- `docs/ARCHITECTURE.md` 去写死版本行与行号锚点；清理 `docs/`（含历史发布说明）里失效的 `dev-docs/` 引用，新增 `docs/dev-notes/README.md` 并登记索引。
+
+### Fixed · 修复
+
+- **现象**：3081 启动器/3082 守护在 Windows 上拉起引擎后，`<DSH_HOME>/logs/web.log` 里没有本次 token 行，3081 显示「引擎已运行，但拿不到登录链接」。
+- **根因**：`lib/enginectl.mjs` 的 `.cmd/.bat` 分支用 `detached: true` + stdio 文件描述符启动时，Windows 下（经 shim 再拉起 node 的双层进程）子进程写入 stdout 的令牌行没有落到 `web.log`。
+- **修复**：`.cmd/.bat` 分支去掉 `detached: true`，保留 `windowsHide: true`、`windowsVerbatimArguments: true` 与 stdio fd，`child.unref()` 照旧；`.exe/.com` 直接 spawn 与非 Windows 路径不变。新增 `test/test-boot-spawn.mjs`（修复前 1/5 通过 → 修复后 5/5）。
+- **兼容行为**：`bin/open-boot.mjs` 的登录链接等待从 2s 放宽到 10s（轮询 `web.log` 大小/mtime/新行）；`/api/status` 增加 `loginLink` 诊断（只记状态：`logPath/exists/mtime/hasTokenLine/lastTokenValid/lastTokenCheckedAt`，**不记 token 值**）；确认「引擎已运行但拿不到 token」时给出「到 `/rescue` 重启引擎一次」的出路文案（升级到本版后的语义）。
+- **文档**：`docs/FAQ.md`、`docs/RESCUE.md` 改为「启动器拉起的引擎会落 web.log；手工/其他路径启动的不会；升级到含修复版本后，`/rescue` 重启引擎一次即可恢复」。
+- `lib/preflight.mjs` 的 `detectHostForm` 改为与 `lib/index.js` 的 `hostFormForSnapshot()` 同源：`DSH_USER_AGENT_SUFFIX === "dsh-profile/desktop"` 或 profile 名 `desktop` → desktop；其它非空 profile → web；无 profile 事实时回落 `<DSH_HOME>/.drydock/host-profile.json`；仍无 → `unknown`（不再猜 web）。不再用 `DSH_DRYDOCK_HOST` / `ELECTRON_RUN_AS_NODE` 当桌面证据。
+- `assembleHostFacts()` 的 `shell` 接入 `desktop-runtime.json` 的 `release.version`（复用既有 asar 只读解析，读不到返回 `null` 不命中桌面行）。
+
+> 完整发布说明：[`docs/releases/1.2.4.md`](docs/releases/1.2.4.md)
+
 ## [1.2.3-desktop.1] - 2026-12-15（预发布·桌面通道）
 
 > 预发布（桌面通道）：`1.2.3-desktop.1` 的 semver 低于同核心正式版 `1.2.3`，不会顶掉 `latest`；本版只发布到 npm dist-tag `desktop`。 安装（桌面 profile 必须用桌面版自带 CLI `resources\runtime\cli\bin\dsh.cmd`）：`dsh plugin --profile desktop add dsh-drydock@desktop`（或显式 `@1.2.3-desktop.1`；桌面通道不要写“装最新版”）。n…

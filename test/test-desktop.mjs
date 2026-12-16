@@ -47,7 +47,7 @@ ok(/- insert:\s*\n\s*- id: drydock\s*\n\s*name: 'dsh-drydock'/.test(patch), "ins
 // ---- 2) engines 范围承诺（0.2.2 在范围内、0.3 不承诺）----
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 ok(pkg.engines?.dsh === ">=0.1.7-rc.2 <0.3.0-0", `engines.dsh 应为 >=0.1.7-rc.2 <0.3.0-0（0.2.2 在范围内、0.3 未承诺），实际 ${pkg.engines?.dsh}`);
-ok(pkg.version.includes("-desktop."), `桌面通道版本号应带 -desktop.N，实际 ${pkg.version}`);
+ok(/^\d+\.\d+\.\d+$/.test(pkg.version) || pkg.version.includes("-desktop."), `工作副本版本应是网页正式版 X.Y.Z 或桌面通道预发布 X.Y.Z-desktop.N，实际 ${pkg.version}`);
 
 // ---- 2bis) 官方插件页图标：包根 manifest.icon 必须在包内且是可解码的 SVG ----
 // 官方插件页（含桌面形态）由 @deepseek-ai/dsh-app-boot 的 readPluginMeta 读取 icon 字段并转 data URL；
