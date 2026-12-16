@@ -385,7 +385,7 @@ tar -xOzf dsh-plugin-manager-pro-0.8.3.tgz package/lib/index.js     | grep -c 'A
 
 | 类别 | 检查什么 | 怎么验 | 命中后的动作 |
 |---|---|---|---|
-| **行 id** | 官方 `dsh-base` / `dsh-web-app` 的 patch 里是否新增/改名了 `plugin-manager`、`ui-plugin-manager` 等行 | 读引擎安装目录的 `@deepseek-ai/dsh-base/cordis.patch.yml`、`@deepseek-ai/dsh-web-app/cordis.patch.yml`，与 `dev-docs/管理器适配0.1.7新UI方案.md` 的记录对比 | 调整包内 `cordis.patch.yml`（停用哪一行 / 自己用什么 id），并跑一遍彩排 |
+| **行 id** | 官方 `dsh-base` / `dsh-web-app` 的 patch 里是否新增/改名了 `plugin-manager`、`ui-plugin-manager` 等行 | 读引擎安装目录的 `@deepseek-ai/dsh-base/cordis.patch.yml`、`@deepseek-ai/dsh-web-app/cordis.patch.yml`，与仓库内已有引擎适配记录（`docs/releases/`）对比 | 调整包内 `cordis.patch.yml`（停用哪一行 / 自己用什么 id），并跑一遍彩排 |
 | **槽位** | `main` 的 `key`、`sidebar.panellist` 的 `id`、7 个 `plugins.*` 子槽位的名字与 kind 是否变化 | 用探针脚本抓 `__DSH_BOOT__` 与槽位注册表；对照 `src/client.jsx` 的 `children` 声明 | 改客户端注册面（`main` / `sidebar.panellist` / `children`）并重建 `lib/client.js` |
 | **包存在性** | `dsh.client.inject` 引用的 `@deepseek-ai/*` 包是否还在（0.1.7 删掉过 `dsh-client-runtime`）、typert strict codec 是否需要新工厂 | `upgrade-rehearsal/tools/scan-compat.mjs --target <引擎 node_modules>`（逐 mod 扫全版本历史）+ 启动日志里查 `did not activate` / `no create() factory` | 改 `package.json` 的 `dsh.client.inject` / `lib/remote.js` 的 codec，重打包后在彩排环境复跑 |
 

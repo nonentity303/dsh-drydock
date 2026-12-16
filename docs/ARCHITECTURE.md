@@ -3,7 +3,7 @@
 > 面向读者：想知道「它由哪些进程、文件、槽位组成，边界在哪」的人。
 > 命令与退出码见 [LAUNCHER.md](LAUNCHER.md)；发布与打包见 [RELEASING.md](RELEASING.md)；使用说明见仓库根 [README.md](../README.md)；版本变更见 [CHANGELOG.md](../CHANGELOG.md)。
 >
-> 本文描述 **v0.9.1（当前开发树）**。代码锚点写的是「文件 + 符号名」，括号里的行号是 2026-10 的工作树快照 —— 行号会随源码变动，符号名不会。
+> 本文描述**当前开发树**（`master` 分支）的实现；版本号以 `package.json` / `status.json` 与 README 徽章为准，不在正文写死。代码锚点一律写「文件 + 符号名」——行号会随源码变动，不写入文档。
 
 ## 1. 一图看懂
 
@@ -30,7 +30,7 @@
                      （自检/修复/隔离只碰这几个文件 + node_modules）
 ```
 
-**为什么要有独立进程**：`/rescue`（3080）是本包 host 侧通过引擎 `webServer` 注册的（`lib/index.js` 的 `ctx.inject(["webServer"])` → `webServer.register({ path: "/rescue" })`，行号约 1351–1361），**引擎起不来它就一起没了**。3081/3082 的服务是纯 Node 进程，不 import 引擎，所以引擎宕机时仍能自检、修复、把引擎拉起来。
+**为什么要有独立进程**：`/rescue`（3080）是本包 host 侧通过引擎 `webServer` 注册的（`lib/index.js` 的 `ctx.inject(["webServer"])` → `webServer.register({ path: "/rescue" })`），**引擎起不来它就一起没了**。3081/3082 的服务是纯 Node 进程，不 import 引擎，所以引擎宕机时仍能自检、修复、把引擎拉起来。
 
 ## 2. 进程 / 端口一览
 
@@ -38,7 +38,7 @@
 |---|---|---|---|---|
 | **3080** | dsh 引擎 | 主界面 + 本包 host + `/rescue` | 引擎自身 | **HTTP 握手 + 身份指纹**（`enginectl.engineHealth`） |
 | **3081** | `bin/open-boot.mjs` | **唯一网页入口**：启动页 `/`、救援页 `/rescue`、`/api/status`、`POST /api/boot`、`/rescue/api/*` | `bin/open-boot.mjs` | `GET /api/status` 的 JSON `app === "dsh-open-boot"`（`enginectl.launcherHealth`） |
-| **3081+1000 = 4081** | `bin/open-boot.mjs --supervise` | **守护单实例锁**（`--port N` → 锁端口 `N+1000`，只 bind 回环） | `open-boot.mjs` 的 `acquireLock`（约 395）/ `--supervise`（约 515） | 能 bind 锁端口 = 本机没有第二个守护 |
+| **3081+1000 = 4081** | `bin/open-boot.mjs --supervise` | **守护单实例锁**（`--port N` → 锁端口 `N+1000`，只 bind 回环） | `open-boot.mjs` 的 `acquireLock` / `--supervise` | 能 bind 锁端口 = 本机没有第二个守护 |
 | **3082** | `bin/rescue-daemon.mjs` | **独立备份救援入口**（`verify/fix/start/stop/status` API） | `bin/rescue-daemon.mjs` 的 `PORT_DEFAULT` | `app === "dsh-rescue-daemon"` |
 
 - 端口被**非本工具进程**占用 → 明确报错退出，**不静默漂移**（`open-boot` exit 1；`rescue-daemon` exit 1）。
@@ -71,7 +71,7 @@
 
 ### 3.3 槽位契约：声明 7 个，真正渲染 3 个
 
-`main` 注册时用 `children` **声明内置页原来的 7 个 `plugins.*` 子槽位**（`src/client.jsx` 约 2925–2932），保证第三方插件往这些槽位注入的配置卡片有家可归：
+`main` 注册时用 `children` **声明内置页原来的 7 个 `plugins.*` 子槽位**（`src/client.jsx` 的 `main` 注册），保证第三方插件往这些槽位注入的配置卡片有家可归：
 
 | 子槽位 | kind | 本页是否渲染 | 渲染出口（代码） |
 |---|---|---|---|
@@ -134,7 +134,7 @@
 
 **裸 TCP 监听器一律判不健康**——这是刻意的：避免把"端口上有别的程序"误报成"引擎已就绪"。同理，`stopEngine()` 结束进程前做三重校验（pid 存活 / 进程镜像是 node·dsh / 端口占用者与记录的 pid 一致），不过就拒绝（需要时页面可"强制停止"）。
 
-> ⚠️ **已知限制（1.1.0 待修，2026-11-25 实录）**：引擎进程被**不写 PID 文件的路径**替换（引擎自重启 / 外部 restart helper 孤儿化新进程）后，`.rescue-daemon.pid` 陈旧 → 三重校验必然拒绝 → `/plugins` 重启引擎死锁，只能 rescue 页人工「强制停止」。校验逻辑本身正确（PID 复用误杀保护），缺的是：① 记录 pid 已死 + 端口有主时的**收养分支**（对端口主人跑镜像/命令行/身份指纹同强度校验，全过则改写 PID 文件再结束）；② 旁路重启路径与 open-boot 心跳的 **PID 补写**（端口主人 ≠ 记录 pid 且记录已死 → 刷新 `pidSource=portOwner`）。完整时间线与取证见工作区 `SESSION_SUMMARY.md` §14·六。
+> ⚠️ **已知限制（1.1.0 待修，2026-11-25 实录）**：引擎进程被**不写 PID 文件的路径**替换（引擎自重启 / 外部 restart helper 孤儿化新进程）后，`.rescue-daemon.pid` 陈旧 → 三重校验必然拒绝 → `/plugins` 重启引擎死锁，只能 rescue 页人工「强制停止」。校验逻辑本身正确（PID 复用误杀保护），缺的是：① 记录 pid 已死 + 端口有主时的**收养分支**（对端口主人跑镜像/命令行/身份指纹同强度校验，全过则改写 PID 文件再结束）；② 旁路重启路径与 open-boot 心跳的 **PID 补写**（端口主人 ≠ 记录 pid 且记录已死 → 刷新 `pidSource=portOwner`）。完整时间线与取证见工作区内部会话总结（不随仓库分发）。
 
 ## 6. 卸载事务（数据流）
 

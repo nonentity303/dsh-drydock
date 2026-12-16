@@ -55,6 +55,7 @@
 | [releases/](releases/) | 每个版本的发布说明（含历史 `RELEASE_NOTES_*` 与 0.9.0 装机验收报告）；`CHANGELOG.md` 由脚本汇总 |
 | [bench/停机预算基线-2026-12-03.md](bench/停机预算基线-2026-12-03.md) | 停机预算基线（n=3，不是 SLA） |
 | [images/](images/) | README / 文档用图（不进 npm 包） |
+| [dev-notes/README.md](dev-notes/README.md) | 开发笔记目录说明；工作区内部 `dev-docs/`（不随仓库分发）的历史出处说明 |
 
 > 0.9.x 的审计报告、1.0.0-rc.2 审查快照、1.1.0 桌面移植设计稿与 1.0.0 发布清单已移出仓库（留在工作区归档），避免把历史当现状。
 
