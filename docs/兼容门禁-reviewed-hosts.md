@@ -141,7 +141,7 @@ node tools/dev/renew-reviewed-hosts.mjs --write --notes "1.1.5 续期：2026-12-
 - **到期预警**：`lib/compat.mjs` 的 `reviewExpiry(rule, now)` 给四态（`ok` / `warning` / `expired` / `unknown`），
   预警阈值 `REVIEW_WARNING_DAYS = 14` 天。`node bin/drydock-doctor.mjs` 的「兼容门禁」段会打印
   `⚠ … 将在 N 天后到期`；它**只做体检、不改变门禁判定**（临近到期仍按 `pass` 放行，只有真的过期才 `review-expired` 拒绝）。
-- 维护日历：每次续期后把"下次续期日"写进 `dev-docs/drydock-后续路线图与决策记录.md` 的体检日历；
+- 维护日历：每次续期后把"下次续期日"写进工作区内部维护记录（不随仓库分发）；
   当前这条规则 `dsh-web-0.2.2-rc.5` 到期日为 **2027-01-02**。
 
 ## 8. 代码接口（`lib/compat.mjs`）
