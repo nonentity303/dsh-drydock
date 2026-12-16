@@ -119,7 +119,7 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 
 ## 九、已知限制
 
-1. **入口 token URL 依赖日志落盘**：只有引擎 stdout 落到 `<DSH_HOME>/logs/web.log` 时 3081 才拿得到可直接跳转的链接（启动器经 `enginectl` 拉起时正常落盘）。若引擎由其他路径拉起（如 `dsh-boot` 的弹窗路径），3081 可能给不出链接——到 `/rescue` 执行一次「重启引擎」即可恢复。
+1. **入口 token URL 依赖日志落盘**：启动器拉起的引擎会把 token 行写进 `<DSH_HOME>/logs/web.log`，3081 才拿得到可直接跳转的链接；手工/其他路径启动的引擎不会。升级到含修复的版本后，到 `/rescue` 执行一次「重启引擎」即可恢复。
 2. **开机自启管理仅 Windows**（macOS / Linux 用 `--supervise` + 自己的服务管理器）。
 3. **端口不漂移是有意设计**：被占用即报错，需要你手工处理占用者或改端口。
 4. 3080 / 3081 / 3082 只绑回环地址，跨机器访问不在支持范围。
