@@ -1,6 +1,6 @@
 {
 	"schema": "drydock-reviewed-hosts/1",
-	"updatedAt": "2026-12-16T00:00:00.000Z",
+	"updatedAt": "2026-12-16T12:00:00.000Z",
 	"defaultTtlDays": 30,
 	"hosts": [
 		{
@@ -11,6 +11,15 @@
 			"reviewedAt": "2026-12-16T00:00:00.000Z",
 			"expiresAt": "2027-01-15T00:00:00.000Z",
 			"notes": "2026-12-16 实测范围：隔离 DSH_HOME（E:\\harness\\.dsh-tmp\\gate-w0-home）+ 临时端口 33090，候选 tgz dsh-drydock@1.2.3-desktop.1（sha256 1cf1baf7b6882b97…）在当前 web 宿主 0.2.2-rc.5 上运行 node tools/dev/verify-isolated-engine.mjs 得 15 PASS / 0 FAIL，含 /?token 登录后 200 并含 dsh-drydock/client.js、/plugins-launcher 与 /rescue 401 中文鉴权、/nope-xyz 404；浅档 drydock-verify 5 项全过。仅覆盖 web 形态，桌面与 0.3 未测。"
+		},
+		{
+			"id": "dsh-web-0.3.0-rc.2",
+			"form": "web",
+			"kernelRange": ">=0.3.0-rc.2 <0.4.0-0",
+			"shellRange": null,
+			"reviewedAt": "2026-12-16T12:00:00.000Z",
+			"expiresAt": "2027-01-15T00:00:00.000Z",
+			"notes": "2026-12-16 实测范围：0.3.0-rc.2 隔离引擎（E:\\harness\\.dsh-tmp\\dsh03-w5-canary，127.0.0.1:49921，精确版本豁免 compatibility.json）+ Node v26.15.0，候选 tgz dsh-drydock@1.2.4（sha512 2S2Kz9zPsqVuR…）。node tools/dev/verify-dsh03-canary.mjs verdict=pass：drydock 条目加载、官方插件页条目停用、client.inject 4/4、/?token 登录后 200、/rescue 未登录 401（unauthorized）、带 dsh-auth cookie 200（RESCUE_HTML 15923 B）、client.js 200（199866 B）；接触面静态 pass=7/fail=3/unknown=1（official-page-slots 与 plugin-navigation-port 为 W2 静态检查对 W4 后源码的旧启发式，webserver-rescue 为 0.3 无 connection.requestRejection 的语义变化，均非运行期失败）。未覆盖：snapshot/RPC 实调、0.3 桌面形态、0.3.0-rc.2 之后的 0.3 版本与 0.3 稳定版。"
 		}
 	]
 }

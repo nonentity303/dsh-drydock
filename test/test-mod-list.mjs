@@ -118,7 +118,9 @@ check("引擎自带的 core bundle 即使不在 dependencies 里也不算「悬�
 });
 
 check("官方 hidden 集里的包声明了但没装 → 也算引擎自带（不是悬空）", () => {
-	const hidden = FALLBACK_HIDDEN_BUNDLES.find((name) => !DRYDOCK_LOCKED_CORE_PACKAGES.includes(name));
+	// 取两代官方清单都在 HIDDEN 里的包（0.2.2 与 0.3 都有 headless）；旧宿主（npm 全局 0.2.2）
+	// 的目录与 0.3 fallback 的 hidden 不一致，用 0.3 独有的 desktop-host 会误判为 user。
+	const hidden = "@deepseek-ai/dsh-headless";
 	const manifest = { dependencies: {}, dsh: { profile: { bundles: [hidden] } } };
 	const row = classifyProfileBundles(manifest).find((r) => r.name === hidden);
 	eq([row.engineProvided, row.state], [true, "enabled"], `${hidden} 的判定`);
@@ -168,7 +170,9 @@ check("核心组件两页同一口径（dsh-base / dsh-web-app）", () => {
 });
 
 check("官方隐藏集里的包判 builtin（两页一致），不是 core 也不是 user", () => {
-	const hidden = FALLBACK_HIDDEN_BUNDLES.find((name) => !DRYDOCK_LOCKED_CORE_PACKAGES.includes(name));
+	// 取两代官方清单都在 HIDDEN 里的包（0.2.2 与 0.3 都有 headless）；旧宿主（npm 全局 0.2.2）
+	// 的目录与 0.3 fallback 的 hidden 不一致，用 0.3 独有的 desktop-host 会误判为 user。
+	const hidden = "@deepseek-ai/dsh-headless";
 	const manifest = { dependencies: { [hidden]: "1.0.0" }, dsh: { profile: { bundles: [hidden] } } };
 	const row = classifyProfileBundles(manifest).find((r) => r.name === hidden);
 	eq(row.section, "builtin", `3081 section(${hidden})`);
