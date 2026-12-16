@@ -624,6 +624,14 @@ const pidPathOf = (args) => join(args.profile, ".open-boot.pid");
 const logPathOf = (args) => join(args.profile, "open-boot.log");
 const engineLogPathOf = (args) => join(args.profile, "rescue-daemon.log");
 /**
+ * W12 诊断状态（只记状态，**绝不记 token 值**）：最近一次 token 校验是否通过及时间。
+ * 供 /api/status 的 loginLink 字段做诊断（web.log 有无 / mtime / 最后 token 是否校验通过）。
+ */
+let lastTokenCheck = { at: null, valid: null };
+// 同一个旧 token 的校验结果缓存（只在本进程内存；web.log 追加新 token 后 URL 变化 → 重新校验）
+const tokenCheckCache = new Map();
+
+/**
  * 2026-11-24 启动器补丁（自 v0.9.1 运行时补丁移植）：给启动页一个**可直接用的**入口 URL。
  * 引擎每次进程重启都会换新的 launchToken（每进程随机，只打印在自己的 stdout 上），而 web.log
  * 可能是上一个进程写的 → 拿旧 token 去跳只会撞 401。所以必须先验证：0.2.x 有效 token 返回
@@ -637,24 +645,64 @@ async function latestTokenUrl() {
 		const all = [...text.matchAll(tokenRe)].map((m) => m[0]);
 		if (!all.length) return null;
 		const url = all[all.length - 1];
+		const cached = tokenCheckCache.get(url);
+		if (cached !== undefined) {
+			lastTokenCheck = { at: new Date().toISOString(), valid: cached };
+			return cached ? url : null;
+		}
 		const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(2500) });
 		const body = await res.text();
-		return res.status === 303 || (res.status === 200 && body.includes("__DSH_BOOT__")) ? url : null;
+		const valid = res.status === 303 || (res.status === 200 && body.includes("__DSH_BOOT__"));
+		if (tokenCheckCache.size > 64) tokenCheckCache.clear();
+		tokenCheckCache.set(url, valid);
+		lastTokenCheck = { at: new Date().toISOString(), valid };
+		return valid ? url : null;
 	} catch { return null; }
+}
+
+/** web.log 的轻量状态戳（存在性 + size + mtime）；轮询时只在文件变化后才重新读取/校验。 */
+function webLogStamp() {
+	try {
+		const st = statSync(webLogPath());
+		return `${st.size}:${st.mtimeMs}`;
+	} catch { return "missing"; }
+}
+
+/**
+ * 诊断用（W12）：只含状态，**不含 token 值与链接**。
+ * - exists / mtime：web.log 是否存在与最后修改时间
+ * - hasTokenLine：web.log 尾部是否有 token 行（只判有无，不返回值）
+ * - lastTokenValid / lastTokenCheckedAt：最近一次 token 校验是否通过
+ */
+function loginLinkStatus() {
+	const file = webLogPath();
+	let exists = false, mtime = null, hasTokenLine = false;
+	try {
+		const st = statSync(file);
+		exists = true;
+		mtime = new Date(st.mtimeMs).toISOString();
+		hasTokenLine = new RegExp("http:\\/\\/127\\.0\\.0\\.1:" + ENGINE_PORT + "\\/\\?token=[A-Za-z0-9_\\-.]+").test(readWebLogTail(256 * 1024));
+	} catch { /* 不存在/不可读：保持 exists=false */ }
+	return { logPath: file, exists, mtime, hasTokenLine, lastTokenValid: lastTokenCheck.valid, lastTokenCheckedAt: lastTokenCheck.at };
 }
 
 /**
  * G03/G04（rc.3 候选·token 链路可靠性）：引擎只在 config.printUrl 时 console.log 登录链接，且
  * announceReady 在连接就绪后才触发 → 重启场景 web.log 可能暂时没有新 token 行，latestTokenUrl()
- * 返回 null。这里在 null 时于 2s 内再轮询几次 web.log（每次启动是追加写，晚一点就有了）；
+ * 返回 null。这里在 null 时于 extraWaitMs（W12：默认 10s，原 2s 对慢机/引擎晚打印不够）内轮询 web.log：
+ * 只有 web.log 状态变化（出现/追加）才重新读取+校验，避免对同一个旧 token 反复 fetch；
  * 仍拿不到就如实返回 null，**页面走降级指引，绝不渲染假 token 链接**。
  */
-async function latestTokenUrlWithRetry(extraWaitMs = 2000) {
+async function latestTokenUrlWithRetry(extraWaitMs = 10000) {
+	let seen = webLogStamp();
 	const first = await latestTokenUrl();
 	if (first) return first;
 	const startedAt = Date.now();
 	while (Date.now() - startedAt < extraWaitMs) {
 		await sleep(400);
+		const cur = webLogStamp();
+		if (cur === seen) continue;
+		seen = cur;
 		const retry = await latestTokenUrl();
 		if (retry) return retry;
 	}
@@ -2308,9 +2356,10 @@ function goEntry(r){
 	stopSpin();
 	if (r && r.entryUrl) { location.href = r.entryUrl; return; }
 	// G03：entryUrl=null（引擎本次启动没打印/没写可读的 token 行）→ 降级指引，不渲染假 token 链接。
-	log("⚠ 未捕获到本次启动的登录链接（entryUrl=null，引擎可能没有把 token 行写进 web.log）。", "warn");
+	log("⚠ 未捕获到本次启动的登录链接（entryUrl=null，引擎没有把 token 行写进 logs/web.log）。", "warn");
 	log("① 已登录过的浏览器：直接打开 http://127.0.0.1:${enginePort}/ 即可（登录 cookie 仍有效）。", "warn");
-	log("② 新浏览器/新设备：查看引擎控制台输出的 dsh web: …?token=…，或到 ~/.dsh/logs/web.log 末尾查找最后一次启动追加的链接。", "warn");
+	log("② 新浏览器/新设备：查看引擎控制台输出的 dsh web: …?token=…；或到 ~/.dsh/logs/web.log 末尾查找最后一次启动追加的链接。注意：启动器拉起的引擎会落 web.log；手工/其他路径启动的不会。", "warn");
+	log("③ 引擎已在运行但拿不到登录链接：到 /rescue → 重启引擎一次即可恢复（升级到含修复的版本后，由启动器重启的引擎会把本次 token 行写进 web.log）。", "warn");
 	var link = document.createElement("a");
 	link.href = "http://127.0.0.1:${enginePort}/";
 	link.textContent = "→ 打开 http://127.0.0.1:${enginePort}/";
@@ -3790,7 +3839,7 @@ document.getElementById("restartBtn").addEventListener("click", async function()
 			else toast(failText("重启引擎失败", r), "bad");
 			setEngineState(r.ok);
 			// G03：entryUrl=null 时的降级指引（不渲染假 token 链接）
-			if (r.ok && !r.entryUrl) toast("未捕获到本次启动的登录链接：① 已登录过的浏览器直接打开 http://127.0.0.1:" + ENGINE_PORT + "/（cookie 仍有效）；② 新浏览器请看引擎控制台输出的 dsh web: …?token=…，或到 ~/.dsh/logs/web.log 末尾查找最后一次启动追加的链接。", "warn");
+			if (r.ok && !r.entryUrl) toast("未捕获到本次启动的登录链接：① 已登录过的浏览器直接打开 http://127.0.0.1:" + ENGINE_PORT + "/（cookie 仍有效）；② 新浏览器请看引擎控制台输出的 dsh web: …?token=…，或到 ~/.dsh/logs/web.log 末尾查找最后一次启动追加的链接（启动器拉起的引擎会落 web.log；手工/其他路径启动的不会）；③ 若仍拿不到，升级到含修复的版本后到 /rescue → 重启引擎一次即可恢复。", "warn");
 		});
 	} finally {
 		setBusy(document.getElementById("restartBtn"), false);
@@ -4182,6 +4231,8 @@ function startServer(args) {
 				profile: args.profile, startedAt, version: readVersion(),
 				engineUp: engine.ok, enginePort: ENGINE_PORT,
 				engineMarker: engine.marker || null, engineHttpStatus: engine.status ?? null,
+				// 2026-12-16 W12：登录链接诊断（只记状态：web.log 有无/mtime/token 行有无/最后校验结果，不含 token 值）
+				loginLink: loginLinkStatus(),
 				// 2026-11-28：引擎"外灾"可观测性——掉线起点、自动拉起次数、下次重试时间、用户意图
 				watchdog: watchdogStatus(wd, { intent }),
 				engineIntent: intent,
