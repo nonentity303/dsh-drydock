@@ -699,7 +699,7 @@ async function main() {
   const evidence = {
     schema: "drydock-dsh03-contact/1",
     tool: { name: "dsh-drydock", version: repoPkg?.version ?? "unknown" },
-    runtime: { dsh: runtimeVersion, node: process.version, platform: "win32" },
+    runtime: { dsh: runtimeVersion, node: process.version, platform: process.platform },
     testedAt: now.toISOString(),
     expiresAt: expires.toISOString(),
     scenario: dynamic.enabled ? dynamic.scenario : null,
