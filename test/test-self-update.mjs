@@ -14,6 +14,7 @@
  * 用法：node test-self-update.mjs
  * 退出码：0 = 全绿；1 = 有 FAIL。
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,6 +45,7 @@ import {
 	receiptsDir,
 	runWorker,
 	scrubReceipt,
+	spawnDetachedWorker,
 	stageCandidate,
 	statePath,
 	statusText,
@@ -808,6 +810,49 @@ await verify("临时 home 清理：所有测试产物都在 mkdtemp 目录下（
 	const dir = receiptsDir(DSH_HOME);
 	rmSync(dir, { recursive: true, force: true });
 	eq(existsSync(dir), false, "目录已清理");
+});
+
+// ── 1.2.4：Windows 脱离 Job Object 拉起 worker（WMI）+ worker --log 回归 ──
+await verify("1.2.4：spawnDetachedWorker 注入 spawn 时走 detached spawn，并把 --log 传进 worker 参数", () => {
+	let captured = null;
+	const fakeSpawn = (cmd, args, opts) => {
+		captured = { cmd, args, opts, unref: false };
+		return { pid: 4242, unref() { captured.unref = true; } };
+	};
+	const logFile = join(TMP, "worker-spawn", "worker.log");
+	const r = spawnDetachedWorker({ selfPath: "C:/x/bin/drydock-update.mjs", dshHome: DSH_HOME, spawn: fakeSpawn, logFile, platform: "win32" });
+	eq(r.ok, true, "ok");
+	eq(r.via, "spawn", "via");
+	eq(r.pid, 4242, "pid");
+	if (!captured || captured.cmd !== process.execPath) throw new Error("应以 process.execPath 启动 worker");
+	eq(captured.args, ["C:/x/bin/drydock-update.mjs", "--worker", "--home", DSH_HOME, "--log", logFile], "args");
+	eq(captured.opts.detached, true, "detached");
+	eq(captured.opts.windowsHide, true, "windowsHide");
+	if (captured.unref !== true) throw new Error("子进程必须 unref，父引擎退出时不能等它");
+});
+
+await verify("1.2.4：spawnDetachedWorker 启动失败返回 { ok:false, error } 而不是抛异常", () => {
+	const fakeSpawn = () => { throw new Error("spawn EPERM"); };
+	const r = spawnDetachedWorker({ selfPath: "x.mjs", dshHome: DSH_HOME, spawn: fakeSpawn, platform: "win32" });
+	eq(r.ok, false, "ok=false");
+	if (!String(r.error).includes("spawn EPERM")) throw new Error(`error 丢失：${r.error}`);
+});
+
+await verify("1.2.4：--worker/--log 被 parseArgs 识别（--log 取值，不进 unknown）", () => {
+	const a = parseArgs(["--worker", "--home", DSH_HOME, "--log", "C:/tmp/w.log"]);
+	eq(a.worker, true, "worker");
+	eq(a.log, "C:/tmp/w.log", "log");
+	eq(a.unknown, [], "unknown");
+});
+
+await verify("1.2.4：worker --log 把「没有待处理更新」写进日志文件（WMI 无 stdout 也能留痕）", () => {
+	const home = join(TMP, "worker-log-home");
+	const logFile = join(TMP, "worker-log", "self-update-worker.log");
+	const r = spawnSync(process.execPath, ["bin/drydock-update.mjs", "--worker", "--home", home, "--log", logFile], { encoding: "utf8", timeout: 30000 });
+	eq(r.status, 1, "exit code");
+	if (!existsSync(logFile)) throw new Error("--log 文件未创建");
+	const text = readFileSync(logFile, "utf8");
+	if (!text.includes("没有待处理更新")) throw new Error(`日志内容缺失：${JSON.stringify(text)}`);
 });
 
 // ── 汇总 ──────────────────────────────────────────────────

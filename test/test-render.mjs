@@ -584,7 +584,7 @@ try {
 	const reserve14 = document.createElement("div");
 	document.body.appendChild(reserve14);
 	const reserve14Instance = createRoot(reserve14);
-	const w14 = { rehearseCalls: [], statusCalls: [], commitCalls: [], installCalls: [] };
+	const w14 = { rehearseCalls: [], statusCalls: [], commitCalls: [], installCalls: [], restartCalls: 0 };
 	const passState = {
 		key: "mkt-w14", state: "pass", ok: true, phase: "cleanup", ms: 1200, port: 33111, profile: "p",
 		spec: "dshmarket@1.2.1", reason: null, logTail: null, startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:01.000Z",
@@ -598,6 +598,7 @@ try {
 			marketRehearseStatus: async (key) => { w14.statusCalls.push(key); return passState; },
 			marketCommitInstall: async (key) => { w14.commitCalls.push(key); return { status: "installed", packageName: "dshmarket", url: "https://registry.npmjs.org/dshmarket", method: "npm", message: "rehearsed-installed ok", code: null }; },
 			marketRehearseSupport: () => ({ available: true, reason: null }),
+			restartHarness: async () => { w14.restartCalls += 1; return { accepted: true, message: "restart-queued-ok" }; },
 			busy: false, t, entries: [], initialQuery: "market"
 		}));
 	});
@@ -628,8 +629,22 @@ try {
 	if (w14.installCalls.length !== 0) throw new Error("W14: fallback direct marketInstall must not be called");
 	if (!reserve14.textContent.includes("rehearsed-installed ok")) throw new Error("W14: installed feedback missing");
 	if (!reserve14.textContent.includes("marketInstalledBadge")) throw new Error("W14: installed badge missing after commit");
-	if (reserve14.querySelector('[data-shadow-update-dialog][data-shadow-update-mode="install"]')) throw new Error("W14: dialog should close after successful commit");
-	console.log("RESULT: PASS - W14 install rehearsal: confirm → rehearse pass → install-now commits same key → badge");
+	// 安装完成后弹窗留在 done 阶段：提供显式「重启引擎生效」入口（不自动重启，避免打断会话）
+	const doneDialog = reserve14.querySelector('[data-shadow-update-dialog][data-shadow-update-mode="install"]');
+	if (!doneDialog) throw new Error("W14: dialog should stay open in done phase to offer restart");
+	if (!doneDialog.querySelector("[data-shadow-update-restart]")) throw new Error("W14: restart-engine button missing after install");
+	if (!doneDialog.querySelector("[data-shadow-update-restart-hint]")) throw new Error("W14: restart hint missing after install");
+	if (w14.restartCalls !== 0) throw new Error("W14: restart must not be automatic after install");
+	await act(async () => { doneDialog.querySelector("[data-shadow-update-restart]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(50);
+	if (w14.restartCalls !== 1) throw new Error(`W14: restartHarness not called exactly once (${w14.restartCalls})`);
+	if (!reserve14.textContent.includes("restart-queued-ok")) throw new Error("W14: restart result feedback missing");
+	const closeDone14 = Array.from(doneDialog.querySelectorAll("button")).find((b) => b.textContent.trim() === "selfUpdateClose");
+	if (!closeDone14) throw new Error("W14: close button missing in done phase");
+	await act(async () => { closeDone14.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(50);
+	if (reserve14.querySelector('[data-shadow-update-dialog][data-shadow-update-mode="install"]')) throw new Error("W14: dialog should close after explicit close click");
+	console.log("RESULT: PASS - W14 install rehearsal: confirm → rehearse pass → install-now commits same key → badge → explicit restart engine → close");
 	await act(async () => { reserve14Instance.unmount(); });
 
 	// 预演失败：对话框显示 fail 与原因，不出现「立即安装」，不提交
@@ -686,7 +701,7 @@ try {
 
 	// i18n：W14 新键在 zh/en 两份字典都存在
 	const bundleSrc14 = readFileSync("lib/client.js", "utf8");
-	for (const key of ["marketRehearseDialogTitle", "marketRehearseMode", "marketRehearseTesting", "marketRehearseInstallNow", "marketRehearsePassHint", "marketRehearseInstalling", "marketRehearseInstallingShort", "marketRehearseCommitFailed", "marketRehearseTimeout", "marketRehearseStale", "marketRehearseUnavailable", "marketRehearsing"]) {
+	for (const key of ["marketRehearseDialogTitle", "marketRehearseMode", "marketRehearseTesting", "marketRehearseInstallNow", "marketRehearsePassHint", "marketRehearseInstalling", "marketRehearseInstallingShort", "marketRehearseCommitFailed", "marketRehearseTimeout", "marketRehearseStale", "marketRehearseUnavailable", "marketRehearsing", "marketSearchDone", "shadowUpdateRestart", "shadowUpdateRestartHint", "shadowUpdateRestarting", "shadowUpdateRestartQueued"]) {
 		const occurrences = bundleSrc14.split(`${key}:`).length - 1;
 		if (occurrences < 2) throw new Error(`W14: i18n key ${key} missing in zh/en dictionaries (found ${occurrences})`);
 	}
@@ -1817,6 +1832,55 @@ try {
 } catch (error) {
 	marketAltError = error;
 	console.error("MARKET ALT ERROR:", error && error.stack ? error.stack : error);
+	process.exitCode = 1;
+}
+
+// ---- 19c.（1.2.4）市场刷新按钮反馈：搜索中按钮显示「…」+ 加载提示（即使已有结果），完成后显示耗时/条数
+let marketRefreshError = null;
+try {
+	const root18d = document.createElement("div");
+	document.body.appendChild(root18d);
+	const root18dInstance = createRoot(root18d);
+	let resolveSearch = null;
+	let searchCalls18d = 0;
+	await act(async () => {
+		root18dInstance.render(React.createElement(MarketPanel, {
+			marketSearch: (query) => {
+				searchCalls18d += 1;
+				return new Promise((resolve) => {
+					resolveSearch = () => resolve({ query, source: "npm-search", items: [{ name: "dshmarket", packageName: "dshmarket", version: "1.2.1", description: "m", url: "https://github.com/dsh-market/dsh-market", npm: "dshmarket" }], hasMore: false, notice: null });
+				});
+			},
+			marketInstall: async () => ({ status: "failed", packageName: null, url: null, method: null, message: "n/a" }),
+			busy: false, t, entries: [],
+			initialQuery: "market"
+		}));
+	});
+	await settle(60);
+	const refreshBtn = root18d.querySelector("[data-market-refresh]");
+	if (!refreshBtn) throw new Error("market refresh: refresh button missing");
+	if (refreshBtn.textContent.trim() !== "…") throw new Error("market refresh: button should show … while searching, got " + refreshBtn.textContent);
+	if (!root18d.querySelector("[data-market-loading]")) throw new Error("market refresh: loading hint missing while searching");
+	await act(async () => { resolveSearch(); });
+	await settle(80);
+	if (!root18d.querySelector("[data-market-refresh-feedback]")) throw new Error("market refresh: completion feedback missing");
+	const feedbackText = root18d.querySelector("[data-market-refresh-feedback]").textContent;
+	if (!feedbackText.includes("marketSearchDone")) throw new Error("market refresh: feedback should mention marketSearchDone: " + feedbackText);
+	if (!/\d+\.\ds|\(\d+\)/.test(feedbackText)) throw new Error("market refresh: feedback should include elapsed time / count: " + feedbackText);
+	if (refreshBtn.textContent.trim() !== "↻") throw new Error("market refresh: button should restore to ↻ after search");
+	// 已有结果时再点刷新：加载提示仍应出现（之前只在空结果时显示），按钮回到「…」
+	await act(async () => { refreshBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	await settle(40);
+	if (searchCalls18d !== 2) throw new Error("market refresh: clicking refresh should re-search (calls=" + searchCalls18d + ")");
+	if (refreshBtn.textContent.trim() !== "…") throw new Error("market refresh: button should show … on manual refresh");
+	if (!root18d.querySelector("[data-market-loading]")) throw new Error("market refresh: loading hint should show even with existing results");
+	await act(async () => { resolveSearch(); });
+	await settle(60);
+	console.log("RESULT: PASS - market refresh button shows loading/feedback (… → search → elapsed/count)");
+	await act(async () => { root18dInstance.unmount(); });
+} catch (error) {
+	marketRefreshError = error;
+	console.error("MARKET REFRESH ERROR:", error && error.stack ? error.stack : error);
 	process.exitCode = 1;
 }
 

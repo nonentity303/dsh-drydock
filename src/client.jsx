@@ -1180,7 +1180,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			{showSources ? <SourcesPanel sources={snapshot.sources} save={saveSources} busy={busy !== null} t={t} /> : null}
 
 			{/* 插件市场（轻量：ADP 精选目录 + 一键安装；key 随行内「市场详情」重挂载以接收预置关键词） */}
-			{showMarket ? <MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={marketSearch} marketInstall={marketInstall} marketRehearse={marketRehearse} marketRehearseStatus={marketRehearseStatus} marketCommitInstall={marketCommitInstall} marketRehearseSupport={marketRehearseSupport} busy={busy !== null} t={t} entries={state.status === "ready" ? state.snapshot.entries : []} /> : null}
+			{showMarket ? <MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={marketSearch} marketInstall={marketInstall} marketRehearse={marketRehearse} marketRehearseStatus={marketRehearseStatus} marketCommitInstall={marketCommitInstall} marketRehearseSupport={marketRehearseSupport} restartHarness={restartHarness} busy={busy !== null} t={t} entries={state.status === "ready" ? state.snapshot.entries : []} /> : null}
 
 			{/* 场景方案（保存/应用插件组合，切换前预览） */}
 			{showScenarios ? <ScenarioPanel
@@ -1658,6 +1658,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			{shadowUpdateTarget ? (
 				<ShadowUpdateDialog
 					t={t}
+					restartHarness={restartHarness}
 					targets={shadowUpdateTarget.targets}
 					mode={shadowUpdateTarget.mode ?? "combined"}
 					modShadowTest={typeof modShadowTest === "function" ? modShadowTest : null}
@@ -2411,12 +2412,14 @@ function entryInstalled(item, installedNames, justInstalled) {
  * 目录只覆盖一个子集（管理器自身都不在里头）、还要一次拉全量；而 DSH 插件基本都在 npm 上并统一打
  * `dsh-plugin` 关键词 —— 所以改成输入即搜（宿主 `marketSearch` 查 registry 搜索 API），结果分页加载。
  */
-function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, busy, t, entries, initialQuery = "" }) {
+function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, busy, t, entries, initialQuery = "", restartHarness }) {
 	const [query, setQuery] = useState(initialQuery);
 	const [debounced, setDebounced] = useState(initialQuery.trim());
 	const [result, setResult] = useState({ items: [], hasMore: false, source: null, notice: null });
 	const [loadError, setLoadError] = useState(null);
 	const [loading, setLoading] = useState(false);
+	// 刷新按钮反馈：搜索完成后的耗时/条数提示（与插件页「检查更新完成」同风格）。
+	const [searchFeedback, setSearchFeedback] = useState(null);
 	const [confirmEntry, setConfirmEntry] = useState(null);
 	const [installing, setInstalling] = useState(null);
 	// W14（1.2.4）：市场安装预演对话框 —— 目标与「预演中」名字（卡片禁用并显示「预演中…」）。
@@ -2459,6 +2462,7 @@ function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehear
 			setResult({ items: [], hasMore: false, source: null, notice: null });
 			setLoadError(null);
 			setLoading(false);
+			setSearchFeedback(null);
 			return;
 		}
 		if (typeof marketSearch !== "function") {
@@ -2466,12 +2470,18 @@ function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehear
 			return;
 		}
 		const id = ++reqId.current;
+		const startedAt = Date.now();
 		setLoading(true);
 		setLoadError(null);
+		setSearchFeedback(null);
 		try {
 			const hit = await marketSearch(q, { size: MARKET_PAGE_SIZE, from });
 			if (id !== reqId.current || !alive.current) return; // 已有更新的查询 / 组件已卸载 → 丢弃
 			const items = Array.isArray(hit?.items) ? hit.items : [];
+			if (from === 0) {
+				const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+				setSearchFeedback({ severity: "success", message: `${t("marketSearchDone")}（${seconds}s，${items.length}）` });
+			}
 			setResult((prev) => {
 				// 追加时按包名去重（兜底源没有 offset，重复拉同一批时不至于刷出一屏重复行）
 				const merged = from === 0 ? items : [...prev.items];
@@ -2626,11 +2636,14 @@ function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehear
 						font: "inherit"
 					}}
 				/>
-				<button type="button" onClick={() => void runSearch(query, 0)} disabled={busy || loading}
-					title={t("marketSearchRun")} style={{ ...buttonStyle, height: 30, display: "grid", placeItems: "center" }}>↻</button>
+				<button type="button" data-market-refresh onClick={() => void runSearch(query, 0)} disabled={busy || loading}
+					title={loading ? t("marketLoading") : t("marketSearchRun")} style={{ ...buttonStyle, height: 30, display: "grid", placeItems: "center" }}>{loading ? "…" : "↻"}</button>
 			</div>
 			<p className="muted" style={{ margin: 0, fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketHint")}</p>
 			{feedback ? <p role="alert" style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap", color: feedback.severity === "error" ? "var(--dsw-alias-state-error-primary)" : feedback.severity === "warning" ? "var(--dsw-alias-state-warning-primary, #f59e0b)" : "var(--dsw-alias-state-success-primary, #22c55e)" }}>{feedback.message}</p> : null}
+			{searchFeedback !== null ? (
+				<p data-market-refresh-feedback role="status" style={{ margin: 0, fontSize: 12, color: searchFeedback.severity === "error" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-state-success-primary, #22c55e)" }}>{searchFeedback.message}</p>
+			) : null}
 			{loadError ? (
 				<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-state-error-primary)" }}>
 					{t("marketLoadFail")}: {loadError}
@@ -2638,7 +2651,7 @@ function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehear
 				</p>
 			) : null}
 			{result.notice ? <p style={{ margin: 0, fontSize: 11.5, color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }}>{result.notice}</p> : null}
-			{loading && result.items.length === 0 && !loadError ? (
+			{loading && !loadError ? (
 				<p data-market-loading style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>
 					{debounced !== "" ? t("marketLoadingFor").replace("{q}", debounced) : t("marketLoading")}
 				</p>
@@ -2734,6 +2747,7 @@ function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehear
 					marketRehearse={marketRehearse}
 					marketRehearseStatus={marketRehearseStatus}
 					marketCommitInstall={marketCommitInstall}
+					restartHarness={restartHarness}
 					onPhaseChange={(phase) => { setRehearsingName(phase === "shadow" ? rehearseTarget.name : null); }}
 					onClose={() => { setRehearsingName(null); setRehearseTarget(null); }}
 					onInstalled={(hit) => {
@@ -2744,8 +2758,7 @@ function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehear
 							next.add(rehearseTarget.name);
 							return next;
 						});
-						setRehearsingName(null);
-						setRehearseTarget(null);
+						// 不自动关窗：done 阶段还要展示「重启引擎生效」入口（W14 改造）。
 					}}
 				/>
 			) : null}
@@ -3409,11 +3422,12 @@ function SettingsEntryPanel({ t, openSidebar }) {
  *   · `full`：全环境预演 —— 宿主把整份 profile 依赖集 + 本批目标版本一起装、一起起（键 `__full__`）。
  * 通过才出现「立即更新」；部分通过（single）时只更新通过项，失败项列出原因可重试。
  */
-function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest, modShadowTestStatus, runUpdate, onClose, target = null, marketRehearse, marketRehearseStatus, marketCommitInstall, onInstalled, onPhaseChange }) {
+function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest, modShadowTestStatus, runUpdate, onClose, target = null, marketRehearse, marketRehearseStatus, marketCommitInstall, onInstalled, onPhaseChange, restartHarness }) {
 	const installMode = mode === "install";
 	const [phase, setPhase] = useState("shadow"); // shadow | pass | partial | fail | updating | done | error
 	const [test, setTest] = useState(null);
 	const [message, setMessage] = useState(null);
+	const [restarting, setRestarting] = useState(false);
 	const [elapsed, setElapsed] = useState(0);
 	// single 模式：逐包结果（[{ packageName, ok, reason }]）
 	const [results, setResults] = useState([]);
@@ -3658,6 +3672,27 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 		}
 	};
 
+	/**
+	 * 更新/安装完成后的引擎热重启（显式按钮，不自动触发）：
+	 * 宿主 restartHarness 没有活跃 turn 门禁（自更新的 --now 才有），
+	 * 自动重启会直接打断正在进行的会话，所以这里只给用户一键入口。
+	 */
+	const restartEngine = async () => {
+		if (restarting || typeof restartHarness !== "function") return;
+		setRestarting(true);
+		setMessage(t("shadowUpdateRestarting"));
+		try {
+			const result = await restartHarness();
+			if (!alive.current) return;
+			setMessage(result?.message || t("shadowUpdateRestartQueued"));
+		} catch (error) {
+			if (!alive.current) return;
+			setMessage(String(error?.message ?? error));
+		} finally {
+			if (alive.current) setRestarting(false);
+		}
+	};
+
 	const PHASES = [
 		["prepare", "selfUpdatePhasePrepare"],
 		["install", "selfUpdatePhaseInstall"],
@@ -3748,6 +3783,9 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 					<div data-shadow-update-reason role="alert" style={{ maxHeight: 160, overflowY: "auto", margin: 0, padding: "8px 10px", borderRadius: 8, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", fontSize: 12.5, lineHeight: 1.5, color: "var(--dsw-alias-state-error-primary)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{test.reason}</div>
 				) : null}
 				{message !== null ? <p role="status" style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-secondary)" }}>{message}</p> : null}
+				{phase === "done" && typeof restartHarness === "function" ? (
+					<p data-shadow-update-restart-hint style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("shadowUpdateRestartHint")}</p>
+				) : null}
 				{typeof test?.logTail === "string" && test.logTail !== "" ? (
 					<details>
 						<summary style={{ cursor: "pointer", fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateTestLog")}</summary>
@@ -3773,6 +3811,12 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 					{partial ? <span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("shadowUpdatePartialHint")}</span> : null}
 					{/* 1.1.6（复核修复 M7）：更新中也能关 —— 之前 updating 时禁用且遮罩不可关，单包最长要卡 150s；
 					    关闭只是收掉弹窗，更新/下载监视在后台继续（进度块与反馈条仍在页面上）。 */}
+					{phase === "done" && typeof restartHarness === "function" ? (
+						<button type="button" data-shadow-update-restart onClick={() => void restartEngine()} disabled={restarting}
+							style={{ ...buttonStyle, fontWeight: 700, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "transparent", color: "#fff" }}>
+							{t("shadowUpdateRestart")}
+						</button>
+					) : null}
 					<button type="button" onClick={onClose} style={{ ...buttonStyle, marginLeft: "auto" }}
 						title={phase === "updating" ? t("shadowUpdateCloseWhileUpdating") : undefined}>
 						{closed ? t("selfUpdateClose") : phase === "updating" ? t("shadowUpdateKeepInBackground") : t("selfUpdateCancel")}
@@ -4109,7 +4153,7 @@ function PluginManagerProPage(props) {
 
 			{tab === "market" ? (
 				<TabBoundary>
-					<MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} marketRehearse={props.marketRehearse} marketRehearseStatus={props.marketRehearseStatus} marketCommitInstall={props.marketCommitInstall} marketRehearseSupport={props.marketRehearseSupport} busy={busy !== null} t={t} entries={entries} />
+					<MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} marketRehearse={props.marketRehearse} marketRehearseStatus={props.marketRehearseStatus} marketCommitInstall={props.marketCommitInstall} marketRehearseSupport={props.marketRehearseSupport} restartHarness={props.restartHarness} busy={busy !== null} t={t} entries={entries} />
 				</TabBoundary>
 			) : null}
 
@@ -4270,6 +4314,10 @@ const zh = {
 	shadowUpdateUpdating: "更新中…",
 	shadowUpdateDone: "已更新",
 	shadowUpdateDoneHint: "更新指令已执行：逐包结果见列表上方进度块与反馈条；若宿主仍在后台执行，进度块会继续显示直至完成。",
+	shadowUpdateRestart: "重启引擎生效",
+	shadowUpdateRestartHint: "重启后新版本/新插件才会生效：引擎约 2 秒后重新启动，页面可能短暂断连。",
+	shadowUpdateRestarting: "正在重启引擎…",
+	shadowUpdateRestartQueued: "已请求重启引擎；若页面断连，请稍后刷新。",
 	shadowUpdateCombinedCount: "{n} 个包（组合预演）",
 	shadowUpdateStaleSpec: "上一批预演还在跑且目标不同，本结果不可信；稍后重试。",
 	shadowUpdateUpdateFailed: "更新未返回结果，请看进度块后重试。",
@@ -4498,6 +4546,7 @@ const zh = {
 	marketHint: "直接查 npm 上打了 dsh-plugin 关键词的插件：输入即搜（300ms 防抖），回车或点 ↻ 立刻重搜；完整包名一定命中。",
 	marketIdle: "输入关键词开始搜；想看全部可按关键词 dsh-plugin 搜一次。",
 	marketSearchRun: "立刻搜索",
+	marketSearchDone: "搜索完成",
 	marketRepo: "仓库",
 	marketReadme: "README",
 	marketHomepage: "主页",
@@ -4648,6 +4697,10 @@ const en = {
 	shadowUpdateUpdating: "Updating…",
 	shadowUpdateDone: "Updated",
 	shadowUpdateDoneHint: "Update dispatched: per-package results appear in the progress block and feedback bar above; if the host is still running it in the background, the progress block keeps reporting until done.",
+	shadowUpdateRestart: "Restart engine to apply",
+	shadowUpdateRestartHint: "Restart the engine for the new version/plugin to take effect: the engine restarts in about 2 seconds and the page may briefly disconnect.",
+	shadowUpdateRestarting: "Restarting engine…",
+	shadowUpdateRestartQueued: "Restart requested; refresh the page if it disconnects.",
 	shadowUpdateCombinedCount: "{n} packages (combined dry run)",
 	shadowUpdateStaleSpec: "Another batch with different targets is still running; retry later.",
 	shadowUpdateUpdateFailed: "The update returned no result; check the progress block and retry.",
@@ -4876,6 +4929,7 @@ const en = {
 	marketHint: "Searches npm for packages tagged dsh-plugin: type to search (300ms debounce), press Enter or ↻ to search now; an exact package name always hits.",
 	marketIdle: "Type a keyword to search; to see everything, search for dsh-plugin.",
 	marketSearchRun: "Search now",
+	marketSearchDone: "Search complete",
 	marketRepo: "Repo",
 	marketReadme: "README",
 	marketHomepage: "Homepage",
