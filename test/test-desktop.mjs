@@ -9,8 +9,9 @@
  *
  * 只读、离线；无网络、无 spawn。
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -109,6 +110,48 @@ ok(callHostForm({ profileName: "", cache: "desktop" }) === "desktop", "缺 profi
 // 覆盖只服务诊断/画像，不能改 snapshot.hostForm（否则与 patch 的 profileContext 门控打架）
 ok(callHostForm({ profileName: "web", override: "desktop" }) === "web", "DSH_DRYDOCK_HOST 覆盖不得改变 snapshot.hostForm（web）");
 ok(callHostForm({ profileName: "desktop", override: "web" }) === "desktop", "DSH_DRYDOCK_HOST 覆盖不得改变 snapshot.hostForm（desktop）");
+
+// ---- 4bis) preflight 门禁形态与 snapshot.hostForm 同源（W1）----
+const { preflightHostGate } = await import("../lib/preflight.mjs");
+const callPreflightForm = async ({ profileName, suffix, override, cache }) => {
+	const dshHome = mkdtempSync(join(tmpdir(), "drydock-desktop-parity-"));
+	try {
+		if (cache !== undefined) {
+			mkdirSync(join(dshHome, ".drydock"), { recursive: true });
+			writeFileSync(join(dshHome, ".drydock", "host-profile.json"), JSON.stringify({ form: cache }), "utf8");
+		}
+		const env = {};
+		if (suffix !== undefined) env.DSH_USER_AGENT_SUFFIX = suffix;
+		if (override !== undefined) env.DSH_DRYDOCK_HOST = override;
+		const result = await preflightHostGate({
+			target: null,
+			mode: "install",
+			env,
+			dshHome,
+			profileName,
+			table: { schema: "drydock-reviewed-hosts/1", updatedAt: "2026-11-30T00:00:00.000Z", defaultTtlDays: 30, hosts: [] },
+			now: new Date("2026-11-30T12:00:00.000Z")
+		});
+		return result.host.form;
+	} finally {
+		rmSync(dshHome, { recursive: true, force: true });
+	}
+};
+const parityCases = [
+	{ label: "事实 desktop（profile 名）+ 缓存 web", input: { profileName: "desktop", cache: "web" }, expected: "desktop" },
+	{ label: "事实 desktop（引擎 suffix）+ 缓存 web", input: { profileName: "web", suffix: "dsh-profile/desktop", cache: "web" }, expected: "desktop" },
+	{ label: "事实 web（profile 名）+ 缓存 desktop", input: { profileName: "web", cache: "desktop" }, expected: "web" },
+	{ label: "克隆 profile desktop-verify + 缓存 desktop", input: { profileName: "desktop-verify", cache: "desktop" }, expected: "web" },
+	{ label: "缺 profile 名 → 缓存 desktop 兜底", input: { profileName: "", cache: "desktop" }, expected: "desktop" },
+	{ label: "缺 profile 名 + 引擎 suffix desktop → desktop", input: { profileName: "", suffix: "dsh-profile/desktop", cache: "web" }, expected: "desktop" },
+	{ label: "覆盖 DSH_DRYDOCK_HOST=desktop 不改 web 事实", input: { profileName: "web", override: "desktop" }, expected: "web" }
+];
+for (const item of parityCases) {
+	const snapshotForm = callHostForm({ profileName: item.input.profileName, suffix: item.input.suffix, override: item.input.override, cache: item.input.cache });
+	const preflightForm = await callPreflightForm(item.input);
+	ok(preflightForm === item.expected, `preflight 形态不符：${item.label}（期望 ${item.expected}，实测 ${preflightForm}）`);
+	ok(snapshotForm === preflightForm, `preflight 与 snapshot.hostForm 不同源：${item.label}（snapshot=${snapshotForm}，preflight=${preflightForm}）`);
+}
 
 // ---- 5) client 门控 ----
 const clientSrc = readFileSync(join(ROOT, "src", "client.jsx"), "utf8");

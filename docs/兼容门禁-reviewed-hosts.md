@@ -97,14 +97,16 @@ drydock 是**插件变更的事务执行器 + 实测证据生产者**，不是�
 - 表里只收**我们真的在本机 / 隔离引擎实测过**的宿主。没实测的一律不写，缺了就走 `unreviewed-host`
   ——**宁缺毋滥**。表缺一条的成本是「用户被提示一次」，写一条假规则的成本是「用户信了然后炸了」。
 
-现状（截至 2026-11-30）：
+现状（截至 2026-12-16）：
 
-- ✅ `web` 形态、内核 **0.2.2-rc.5** 已实测（本机 `~/.dsh/profiles/web`，`@deepseek-ai/dsh-app-boot` = 0.2.2-rc.5），
-  规则 `dsh-web-0.2.2-rc.5`（`>=0.2.2-rc.5 <0.3.0-0`，上界沿宿主自己的兼容线）。
+- ✅ `web` 形态、内核 **0.2.2-rc.5** 已实测（隔离 `DSH_HOME` + 临时端口 33090 跑 `verify-isolated-engine`：
+  15 PASS / 0 FAIL），规则 `dsh-web-0.2.2-rc.5`（`>=0.2.2-rc.5 <0.3.0-0`，上界沿宿主自己的兼容线），
+  2026-12-16 续期，到期 **2027-01-15**。
 - ⛔ **桌面形态（`form=desktop`）尚未写入复核表**：2026-12-15 已在官方桌面 0.2.2-rc.5 真机安装并重启
   （官方插件页显示、drydock 列表、doctor 通过、图标修复），并在隔离引擎验证了 P1/P3；但 C6 完整项
-  （能力表快照 / 救援预演 / 完整卸载链路）尚未逐项跑完，且 preflight 的桌面壳版本缺口未闭环。
-  因此桌面宿主上的 install/update 仍按 `unreviewed-host` 拒绝；表仍不出 desktop 行。
+  （③ 真机控制台无同名 slot 报错 / 侧边栏无第二入口）尚未逐项跑完。preflight 的桌面壳版本缺口已闭环
+  （W1：`assembleHostFacts` 接 `desktop-runtime.json` 的 `release.version`，形态改为引擎事实优先）。
+  C6 未全齐前桌面宿主上的 install/update 仍按 `unreviewed-host` 拒绝；表仍不出 desktop 行。
 
 ## 7. 表怎么维护（人工，不自动生成）
 
@@ -142,7 +144,7 @@ node tools/dev/renew-reviewed-hosts.mjs --write --notes "1.1.5 续期：2026-12-
   预警阈值 `REVIEW_WARNING_DAYS = 14` 天。`node bin/drydock-doctor.mjs` 的「兼容门禁」段会打印
   `⚠ … 将在 N 天后到期`；它**只做体检、不改变门禁判定**（临近到期仍按 `pass` 放行，只有真的过期才 `review-expired` 拒绝）。
 - 维护日历：每次续期后把"下次续期日"写进 `dev-docs/drydock-后续路线图与决策记录.md` 的体检日历；
-  当前这条规则 `dsh-web-0.2.2-rc.5` 到期日为 **2027-01-02**。
+  当前这条规则 `dsh-web-0.2.2-rc.5` 到期日为 **2027-01-15**。
 
 ## 8. 代码接口（`lib/compat.mjs`）
 
@@ -179,13 +181,16 @@ node tools/dev/renew-reviewed-hosts.mjs --write --notes "1.1.5 续期：2026-12-
 - **取不到宿主内核版本**按未验证处理（install/update refuse）。`lib/index.js` 侧的取值顺序：
   `@deepseek-ai/dsh-app-boot/package.json` → `@deepseek-ai/dsh/package.json`（从模块位置与 profile 目录两个基点解析），
   都读不到才放弃。放弃时 message 会写明原因，并给出 `--force` 出路。
-- **宿主形态判定在 host 侧很轻**：`DSH_DRYDOCK_HOST` 覆盖 > `<DSH_HOME>/.drydock/host-profile.json` 缓存 >
-  profile 名为 `desktop` / `ELECTRON_RUN_AS_NODE` 判桌面 > 兜底 `web`。这是**刻意**不做重量级探测
-  （门禁不该在安装路径里扫盘），所以 `unknown` 与 `web` 的边界不如 `lib/envprobe.mjs` 精细。
+- **宿主形态判定在 host 侧很轻**（W1 起）：引擎事实优先——`DSH_USER_AGENT_SUFFIX === "dsh-profile/desktop"` 或
+  profile 名为 `desktop` 判 `desktop`；其它非空 profile 名判 `web`；引擎没给 profile 事实时才回落到
+  `<DSH_HOME>/.drydock/host-profile.json` 首启画像缓存，仍没有 → `unknown`。`DSH_DRYDOCK_HOST` 覆盖**不改变**门禁形态；
+  `ELECTRON_RUN_AS_NODE` 不再单独作为桌面证据。这与 `snapshot.hostForm` 同源，且仍是**刻意**不做重量级探测
+  （门禁不该在安装路径里扫盘）。壳版本只在 `desktop` 形态时复用 `lib/host-descriptor.mjs` 的 asar 只读解析。
 - **registry 更新的目标清单拿不到**：registry 的 abbreviated metadata 不含 `engines`，所以「更新已有插件」
   通常只能校验宿主维度，目标包维度是 `target-metadata-unavailable` 的 warn。tgz 安装（下载目录 / 市场 GitHub 路径）
   能读包内 `package.json`，会做完整的 `requirements` 校验。
 - **peer-missing 只提醒**：`@deepseek-ai/dsh-*` peer 常常由宿主内置提供，本机解析不到不等于宿主不接受，
   因此只 warn、不拦。
-- **桌面形态复核表尚未写入**：桌面形态目前一律 `unreviewed-host`（真机安装/重启与官方页显示已验证，
-  但 C6 完整项与 preflight 壳版本缺口未闭环）。这不是实现缺陷，是证据缺口（见 §6）。
+- **桌面形态复核表尚未写入**：桌面形态目前一律 `unreviewed-host`（真机安装/重启与官方页显示已验证；
+  preflight 的形态与壳版本缺口已在 W1 闭环，但 C6 ③ 真机控制台/侧边栏检查仍需用户在本机 Windows 官方桌面
+  0.2.2-rc.5 执行，未伪造结果）。这不是实现缺陷，是证据缺口（见 §6）。
