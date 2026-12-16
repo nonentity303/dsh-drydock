@@ -26,6 +26,14 @@
 - CI 新增实验性 `macos-latest` 腿（`continue-on-error: true`），平台相关用例显式 skip；README/README.en 的平台表述同步改为「Windows 已实测；macOS/Linux 仅 Node 层实验性 CI，未实测」。
 - `docs/ARCHITECTURE.md` 去写死版本行与行号锚点；清理 `docs/`（含历史发布说明）里失效的 `dev-docs/` 引用，新增 `docs/dev-notes/README.md` 并登记索引。
 
+### Changed · 变更
+
+- 通道：`latest`（web）；tag `v1.2.4`（`b9601d4`，分支 `feat/1.2.4-window`）。
+- CI：`Release to npm` run `49808616714` **success**（11m45s）；发布到 npm（OIDC）与发布后核对 / attestation 步骤全过。
+- registry：`dsh-drydock@1.2.4`（dist-tags：`latest=1.2.4`、`next=1.3.0-rc.1`、`desktop=1.2.3-desktop.1`）；发布件 **696,132 B / sha256 `FDDDC7A0…934F7`**（与本地候选 `pack-124-v3` 逐字节一致），integrity `sha512-H7+wcxlwRts8DTVdTt7yl1RnmsASMStYAtwMrFPQWG7F82QEKUQV0jeFNVjTyj7VXu5X4DXSzTEzi8SD4ijg4w==`，shasum `d3a5552f…3dd4`；attestation `GET /-/npm/v1/attestations/dsh-drydock@1.2.4` = **200（2 条：publish v0.1 + SLSA provenance v1）**。
+- GitHub Release：`v1.2.4`（非 prerelease、现为 Latest；标题「v1.2.4 — Windows 启动器令牌日志修复 + 市场页安装预演与刷新反馈 + 客户端减重」；资产 = registry 下载的同字节 `dsh-drydock-1.2.4.tgz`；正文已剔除待复核/测试证据等内部状态信息）。
+- 用户 2026-12-16 21:30 授权「可以开始推送了」。
+
 ### Fixed · 修复
 
 - **现象**：3081 启动器/3082 守护在 Windows 上拉起引擎后，`<DSH_HOME>/logs/web.log` 里没有本次 token 行，3081 显示「引擎已运行，但拿不到登录链接」。
