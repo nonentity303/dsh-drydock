@@ -111,7 +111,18 @@ const methods = new Map(TYPERT_REMOTE.descriptors.map((d) => [d.method, d]));
 		const wireOf = (d) => d.parameters.map((p) => [p.name, p.wire, p.source, p.codec.mode, p.codec.typeSymbol]);
 		if (JSON.stringify(wireOf(a)) !== JSON.stringify(wireOf(b))) w3Failures.push(`${a.method} 参数不一致：${JSON.stringify(wireOf(a))} vs ${JSON.stringify(wireOf(b))}`);
 		if (a.result.mode !== b.result.mode || a.result.typeSymbol !== b.result.typeSymbol) w3Failures.push(`${a.method} 结果不一致：${a.result.typeSymbol} vs ${b.result.typeSymbol}`);
-		if (typeof a.result.create === "function" || a.parameters.some((p) => typeof p.codec.create === "function")) w3Failures.push(`${a.method} 轻量描述符不应携带 create()（会把 zod 拉回客户端）`);
+		// 0.2.2 的 typert registry（validateCodec）要求 strict codec 有 create() 工厂，否则
+		// ctx.remote.$mount() 抛 "strict codec has no create() factory"，整个客户端 apply 中断
+		// （2026-12-16 真机回归：3080 上管理器页面消失）。create() 必须存在但必须是无 zod 的轻量实现。
+		if (typeof a.result.create !== "function") w3Failures.push(`${a.method} result 缺 create() 工厂（0.2.2 typert registry 会拒绝 $mount）`);
+		for (const p of a.parameters) {
+			if (typeof p.codec.create !== "function") w3Failures.push(`${a.method} 参数 ${p.name} 缺 create() 工厂（0.2.2 typert registry 会拒绝 $mount）`);
+		}
+		// 确保 create() 不依赖 zod：返回对象不应带 zod 内部标记
+		const probe = a.result.create();
+		if (!probe || typeof probe.parse !== "function" || probe._def !== undefined || probe._zod !== undefined) {
+			w3Failures.push(`${a.method} result.create() 不是轻量透传 schema（可能引入了 zod）`);
+		}
 	}
 	const decodedWire = code.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 	const zodHits = (decodedWire.match(/ZodType|ZodError|zod\/v4|zod-core/g) ?? []).length;
