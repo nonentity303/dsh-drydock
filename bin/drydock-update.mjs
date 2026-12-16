@@ -27,7 +27,7 @@
  *
  * 退出码：0 = 正常；1 = 有错误 / 更新失败；2 = 用法错误。
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -115,6 +115,7 @@ function parseArgs(argv) {
 		status: has("--status"),
 		rollback: has("--rollback"),
 		worker: has("--worker"),
+		log: opt("--log", null),
 		test: has("--test"),
 		spec: opt("--spec", null),
 		timeout: opt("--timeout", null),
@@ -130,8 +131,8 @@ function parseArgs(argv) {
 		unknown: argv.filter((a, i) => a.startsWith("-") && !HELP_FLAGS.has(a) && !(i > 0 && HELP_FLAGS_WITH_VALUE.has(argv[i - 1])))
 	};
 }
-const HELP_FLAGS = new Set(["--help", "-h", "--check", "--fetch", "--prompt", "--now", "--skip-shadow", "--force-restart", "--later", "--status", "--rollback", "--worker", "--test", "--spec", "--timeout", "--keep", "--json", "--no-restart", "--force", "--accept-local", "--home", "--profile", "--form", "--dsh", "--registry"]);
-const HELP_FLAGS_WITH_VALUE = new Set(["--accept-local", "--home", "--profile", "--form", "--dsh", "--registry", "--spec", "--timeout"]);
+const HELP_FLAGS = new Set(["--help", "-h", "--check", "--fetch", "--prompt", "--now", "--skip-shadow", "--force-restart", "--later", "--status", "--rollback", "--worker", "--log", "--test", "--spec", "--timeout", "--keep", "--json", "--no-restart", "--force", "--accept-local", "--home", "--profile", "--form", "--dsh", "--registry"]);
+const HELP_FLAGS_WITH_VALUE = new Set(["--accept-local", "--home", "--profile", "--form", "--dsh", "--registry", "--spec", "--timeout", "--log"]);
 
 /** 目标 profile 目录：名字 → `<DSH_HOME>/profiles/<名字>`；给绝对路径则原样用。 */
 function resolveProfileDir({ dshHome, profile }) {
@@ -365,13 +366,34 @@ async function main(argv = process.argv.slice(2)) {
 
 	// ── --worker（内部）────────────────────────────────────
 	if (args.worker) {
+		// 1.2.4：Windows 走 WMI 拉起（无 stdout 继承）→ worker 自己把日志写进 --log 文件。
+		let workerLogFd = null;
+		if (typeof args.log === "string" && args.log !== "") {
+			try {
+				mkdirSync(dirname(args.log), { recursive: true });
+				workerLogFd = openSync(args.log, "a");
+			} catch {
+				workerLogFd = null;
+			}
+		}
+		const emit = (line) => {
+			if (workerLogFd !== null) {
+				try {
+					writeSync(workerLogFd, `${line}\n`);
+				} catch {
+					/* 日志写入失败不影响升级流程 */
+				}
+				return;
+			}
+			console.log(line);
+		};
 		const state = loadState();
 		if (state?.stale === true) {
-			console.log(`状态已过期（目标 ≤ 已装 ${currentVersion}），worker 跳过`);
+			emit(`状态已过期（目标 ≤ 已装 ${currentVersion}），worker 跳过`);
 			return 0;
 		}
 		if (state === null) {
-			console.error("worker：没有待处理更新，退出");
+			emit("worker：没有待处理更新，退出");
 			return 1;
 		}
 		const workerProfileDir = state.profileDir ?? profileDir;
@@ -386,10 +408,14 @@ async function main(argv = process.argv.slice(2)) {
 				skipShadow: args.skipShadow || state.skipShadow === true,
 				forceRestart: args.forceRestart || state.forceRestart === true
 			},
-			log: (line) => console.log(line)
+			log: emit
 		});
-		console.log(r.ok ? `✓ ${r.message}` : `✘ ${r.message}`);
-		if (r.receipt) console.log(`回执：${r.receipt.from} → ${r.receipt.to}，停机 ${(Number(r.receipt.downtimeMs ?? 0) / 1000).toFixed(1)}s，回滚点 ${r.receipt.rollback?.applied ? r.receipt.rollback.to : r.receipt.from}（${r.receipt.id}）`);
+		const summary = r.ok ? `✓ ${r.message}` : `✘ ${r.message}`;
+		emit(summary);
+		if (r.receipt) {
+			const receiptLine = `回执：${r.receipt.from} → ${r.receipt.to}，停机 ${(Number(r.receipt.downtimeMs ?? 0) / 1000).toFixed(1)}s，回滚点 ${r.receipt.rollback?.applied ? r.receipt.rollback.to : r.receipt.from}（${r.receipt.id}）`;
+			emit(receiptLine);
+		}
 		return r.ok ? 0 : 1;
 	}
 
