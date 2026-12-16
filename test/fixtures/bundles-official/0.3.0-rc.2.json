@@ -1,0 +1,131 @@
+{
+  "_source": "@deepseek-ai/dsh-official-bundles 0.3.0-rc.2 lib/index.js 导出（W2 接触面报告 §4.8 / W5 复核），顺序与官方一致",
+  "_capturedAt": "2026-12-16",
+  "version": "0.3.0-rc.2",
+  "PROTECTED_PLUGINS": [
+    "@deepseek-ai/dsh-plugin-manager",
+    "@deepseek-ai/cordis-plugin-loader",
+    "@deepseek-ai/cordis-plugin-include",
+    "@deepseek-ai/dsh-api-gateway",
+    "@deepseek-ai/dsh-host-webserver",
+    "@deepseek-ai/dsh-client-modules",
+    "@deepseek-ai/dsh-client-ui-plugin-manager",
+    "@deepseek-ai/dsh-host-plugin-inventory",
+    "@deepseek-ai/dsh-typert-registry",
+    "@deepseek-ai/dsh-api-remotes",
+    "@deepseek-ai/dsh-api-remote-access",
+    "@deepseek-ai/cordis-plugin-timer",
+    "@deepseek-ai/dsh-client-connection",
+    "@deepseek-ai/dsh-host-frontend-static",
+    "@deepseek-ai/dsh-tools",
+    "@deepseek-ai/dsh-hmr"
+  ],
+  "HIDDEN_BUNDLES": [
+    "@deepseek-ai/dsh-base",
+    "@deepseek-ai/dsh-web-app",
+    "@deepseek-ai/dsh-desktop-host",
+    "@deepseek-ai/dsh-headless",
+    "@deepseek-ai/dsh-sdk-app",
+    "@deepseek-ai/dsh-sdk-preset",
+    "@deepseek-ai/dsh-acp-app",
+    "@deepseek-ai/dsh-sdk-minimal",
+    "@deepseek-ai/dsh-cua-mcp",
+    "@deepseek-ai/dsh-experimental-tool-worktree",
+    "@deepseek-ai/dsh-client-ui-exec-host"
+  ],
+  "PROFILE_TEMPLATES": {
+    "acp": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-acp-app"] },
+    "web": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"] },
+    "headless": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless"] },
+    "sdk": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-sdk-app"] },
+    "sdk-preset": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-sdk-app", "@deepseek-ai/dsh-sdk-preset"] },
+    "sdk-minimal": { "bundles": ["@deepseek-ai/dsh-sdk-minimal"] },
+    "cua-mcp": { "bundles": ["@deepseek-ai/dsh-cua-mcp"] }
+  },
+  "DEFAULT_PROFILE_BUNDLES": ["@deepseek-ai/dsh-base"],
+  "RETIRED_BUNDLES": [
+    "@deepseek-ai/dsh-experimental-schedule-bundle",
+    "@deepseek-ai/dsh-experimental-agent-team-profile",
+    "@deepseek-ai/dsh-personalized-recommendations",
+    "@deepseek-ai/dsh-deepseek-chat-import"
+  ],
+  "DESKTOP_ONLY_BUNDLES": ["@deepseek-ai/dsh-office-frame-forwarding-bundle"],
+  "CONNECTOR_BUNDLES": [
+    "@deepseek-ai/dsh-feishu",
+    "@deepseek-ai/dsh-wecom",
+    "@deepseek-ai/dsh-dingtalk",
+    "@deepseek-ai/dsh-tencent-meeting",
+    "@deepseek-ai/dsh-notion",
+    "@deepseek-ai/dsh-tencent-docs",
+    "@deepseek-ai/dsh-linear"
+  ],
+  "ON_DEMAND_BUNDLES": [
+    "@deepseek-ai/dsh-subagent-claude-code",
+    "@deepseek-ai/dsh-subagent-codex"
+  ],
+  "OPTIONAL_BUNDLES": [
+    "@deepseek-ai/dsh-timeline",
+    "@deepseek-ai/dsh-office-frame-forwarding-bundle",
+    "@deepseek-ai/dsh-experimental-session-search",
+    "@deepseek-ai/dsh-experimental-ralph-bundle",
+    "@deepseek-ai/dsh-experimental-terminal-bundle",
+    "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+    "@deepseek-ai/dsh-experimental-session-titles-bundle",
+    "@deepseek-ai/dsh-experimental-voice-input-bundle",
+    "@deepseek-ai/dsh-read-aloud-bundle",
+    "@deepseek-ai/dsh-experimental-cot-translation-bundle",
+    "@deepseek-ai/dsh-experimental-auto-review",
+    "@deepseek-ai/dsh-experimental-inspector-profile",
+    "@deepseek-ai/dsh-experimental-liveshare",
+    "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+    "@deepseek-ai/dsh-experimental-tool-worktree",
+    "@deepseek-ai/dsh-experimental-forge-bundle",
+    "@deepseek-ai/dsh-session-auto-resume",
+    "@deepseek-ai/dsh-client-ui-connectors",
+    "@deepseek-ai/dsh-client-ui-exec-host"
+  ],
+  "EXTENSION_BUNDLES": [
+    "@deepseek-ai/dsh-experimental-voice-input-bundle",
+    "@deepseek-ai/dsh-read-aloud-bundle",
+    "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+    "@deepseek-ai/dsh-experimental-auto-review"
+  ],
+  "EXPERIMENTAL_BUNDLES": [
+    "@deepseek-ai/dsh-timeline",
+    "@deepseek-ai/dsh-experimental-terminal-bundle",
+    "@deepseek-ai/dsh-experimental-voice-input-bundle",
+    "@deepseek-ai/dsh-read-aloud-bundle",
+    "@deepseek-ai/dsh-experimental-auto-review",
+    "@deepseek-ai/dsh-experimental-inspector-profile",
+    "@deepseek-ai/dsh-experimental-forge-bundle",
+    "@deepseek-ai/dsh-experimental-tool-worktree",
+    "@deepseek-ai/dsh-experimental-cot-translation-bundle",
+    "@deepseek-ai/dsh-experimental-session-search",
+    "@deepseek-ai/dsh-experimental-session-titles-bundle",
+    "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+    "@deepseek-ai/dsh-experimental-ralph-bundle",
+    "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+    "@deepseek-ai/dsh-experimental-liveshare",
+    "@deepseek-ai/dsh-session-auto-resume",
+    "@deepseek-ai/dsh-client-ui-connectors",
+    "@deepseek-ai/dsh-client-ui-exec-host",
+    "@deepseek-ai/dsh-office-frame-forwarding-bundle"
+  ],
+  "MORE_BUNDLES": [
+    "@deepseek-ai/dsh-experimental-inspector-profile",
+    "@deepseek-ai/dsh-timeline",
+    "@deepseek-ai/dsh-experimental-terminal-bundle",
+    "@deepseek-ai/dsh-experimental-cot-translation-bundle",
+    "@deepseek-ai/dsh-experimental-session-search",
+    "@deepseek-ai/dsh-experimental-session-titles-bundle",
+    "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+    "@deepseek-ai/dsh-experimental-ralph-bundle",
+    "@deepseek-ai/dsh-office-frame-forwarding-bundle",
+    "@deepseek-ai/dsh-session-auto-resume",
+    "@deepseek-ai/dsh-subagent-codex",
+    "@deepseek-ai/dsh-subagent-claude-code"
+  ],
+  "INSTALLATION_OWNED_PROFILE_TUPLES": {
+    "headless": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-headless"]
+  }
+}
