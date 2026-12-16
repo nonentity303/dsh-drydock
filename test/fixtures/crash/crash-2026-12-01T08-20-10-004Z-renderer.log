@@ -1,0 +1,4 @@
+[crash] 2026-12-01T08:20:10.004Z renderer
+Uncaught Exception: TypeError: Cannot read properties of undefined (reading 'boot')
+    at startClient (file:///C:/Users/demo-user/.dsh/profiles/web/node_modules/dsh-example/lib/client.js:41:13)
+[process] exit code 1

@@ -1,0 +1,119 @@
+<p align="center"><img src="docs/images/logo.svg" width="88" height="88" alt="DSH 引擎船坞 drydock"></p>
+
+# DSH 引擎船坞（dsh-drydock）
+
+> **引擎的备用船坞：熄火时能靠岸，坏了能修，改错了能退。**
+>
+> DSH 起不来时，独立入口仍然在：启动前自检、坏插件隔离、引擎拉起与救援（3081 / 3082），以及一个顺手的插件管理台。官方与插件市场负责「装进来」；船坞负责「装完之后」——**装坏了能撤，引擎崩了能救**。
+
+![dsh](https://img.shields.io/badge/dsh-0.1.7%20~%200.2.x-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) ![npm](https://img.shields.io/npm/dt/dsh-drydock)
+
+> 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
+>
+> **本页对应版本：1.2.3-desktop.1（桌面通道预览）**；网页正式版 `latest` = **1.2.3**。线上 `latest` / `desktop` / `next` 的当前版本以三个实时徽章为准（npm 页面或第三方目录（ADP 等）里的文档快照可能滞后）。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
+>
+> ⛔ **DSH 0.3.x 尚未支持（含即将发布的 0.3 稳定版）**：`engines.dsh` 上界仍是 `<0.3.0-0`，0.3 宿主会跳过整个 bundle（连它的 patch 一起）。升级 DSH 前先等 drydock 适配版发布；当前验证宿主是 **0.2.2-rc.5**。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) §六。
+
+## 安装（30 秒）
+
+```sh
+# 网页版（正式通道 = npm dist-tag latest，当前 1.2.3）
+dsh plugin --profile web add dsh-drydock@1.2.3
+
+# 桌面版（官方 DSH Desktop，独立 desktop profile；桌面通道 = npm dist-tag desktop，当前 1.2.3-desktop.1）
+#   先启动一次桌面版（初始化 desktop profile）→ 从系统托盘完全退出 → 用桌面版自带 CLI 执行 → 重开
+#   Windows 示例（按实际安装位置调整）；全局 dsh 会拒绝 --profile desktop
+"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add dsh-drydock@desktop
+# 离线 tgz（从 GitHub Release 下载对应通道的资产；或 npm pack 自建）
+dsh plugin --profile web add ./dsh-drydock-1.2.3.tgz
+#   桌面离线包：必须用桌面自带 CLI，且用桌面通道资产
+"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add ./dsh-drydock-1.2.3-desktop.1.tgz
+
+# 回退：网页版回上一个正式版 1.2.1；桌面版建议先卸载，别直接回退到 1.1.7-desktop.1
+dsh plugin --profile web add dsh-drydock@1.2.1
+
+# 重启 web 生效（客户端 bundle 只在引擎启动时加载）
+dsh web
+```
+
+离线包下载页：[Releases](https://github.com/nonentity303/dsh-drydock/releases) —— 网页通道选 `v1.2.3` 的 `dsh-drydock-1.2.3.tgz`；桌面通道选 Pre-release `v1.2.3-desktop.1` 的 `dsh-drydock-1.2.3-desktop.1.tgz`。
+
+网页版装好后两个入口：**3080 侧边栏「插件管理」**（接管引擎内置插件页）与 **3081 兜底页** `http://127.0.0.1:3081/plugins`；浏览器主页设为 `http://127.0.0.1:3081/` = 打开即自检 → 修复 → 启动。
+桌面版装好后：**官方插件页保留**（drydock 以插件行显示），不再注册侧边栏「插件管理」入口；救援球 🛟 与诊断/救援后端仍在。桌面入口与命令见 [docs/能力总览.md](docs/能力总览.md) §七。
+
+- **不想装进 profile？** `npx dsh-drydock` 起 3081 启动器 · `npx dsh-drydock-boot --repair-only` 命令行自检修复 · `npx dsh-drydock-rescue` 起 3082 备份救援。
+- **它自己怎么升级？** 管理台「预演并更新」先在隔离环境预演、通过才装；或 `npx dsh-drydock-update --check | --fetch | --now | --later`（只认 https + SRI，失败自动回滚）。→ [docs/自更新.md](docs/自更新.md)
+
+## 功能总览
+
+| 能力 | 一句话 | 细节 |
+| --- | --- | --- |
+| **独立救援工具链** | 3081 启动器/兜底页/救援页 + 3082 备份守护跑在独立进程、独立端口，不依赖 Cordis；`verify/fix/start/stop/status` 带退出码 | [RESCUE](docs/RESCUE.md) |
+| **更新前预演** | 批量更新先隔离预演再更新：逐个独立 / 组合本批 / 全环境；自更新同样预演通过才给「安装并重启」，失败可回滚 | [自更新](docs/自更新.md) |
+| **事务化卸载 / 回滚 / 撤销** | 影响预览 + 体检结论 → 备份 → 卸载 → 逐项验证，失败自动回滚；最近 20 次操作一键撤销，插件组合存为场景 | [USAGE](docs/USAGE.md) |
+| **更新源信任模型 + provenance** | registry 权威、自定义源默认兜底；`http://` 源标「明文 · 仅兜底」；仅 `@deepseek-ai/*` 走 `next`；下载目录安装必须对上 provenance | [SECURITY](docs/SECURITY.md) |
+| **3081 兜底页 + 看门狗** | 引擎挂了也能启停 / 更新 / 卸载 / 体检 / 重启；连续 2 次不健康自动拉起（你点「停止引擎」它不动手） | [USAGE](docs/USAGE.md) · [RESCUE](docs/RESCUE.md) |
+| **运维内核** | `doctor` 回答“我在什么宿主、复核过没有、哪些补丁要重放”；装/更新过复核门禁；`verify` 产出 30 天有效证据 | [兼容门禁](docs/兼容门禁-reviewed-hosts.md) · [补丁清点](docs/补丁清点与升级.md) |
+| **桌面版（预览）** | 官方桌面**保留官方插件页**（1.2.3-desktop.1 起按 profile 条件化，web 仍由 drydock 接管）；桌面端只保留救援球与诊断/救援后端，不注册「插件管理」入口、不接管、不自启 | [能力总览](docs/能力总览.md) |
+| **1.2 救援连续性** | 自启自愈（E2）+ 救援层外置（E1：`~/.dsh` 被删后 3081 仍能起来）+ last-good 快照回滚（A1）+ `/preview` 演习（A2） | [RESCUE](docs/RESCUE.md) |
+| **崩溃归因 / 数据恢复 / 隔离试跑** | 崩溃日志按签名归类；备份能力只读探测 + 救援页「数据恢复（外部备份）」入口；隔离试跑 `probe`（默认关，**不是沙箱，不做恶意代码判定**） | [崩溃归因](docs/崩溃归因.md) · [SECURITY](docs/SECURITY.md) |
+
+## 升级自查（0.9.1 之前的老用户）
+
+> ⛔ **0.9.1 之前的 `dsh-plugin-manager-pro`（含 `0.9.1-rc2`）已淘汰**：存在已知供应链风险，Node < 22.14 加载即崩。npm 已挂**强化弃用提示**（不删包，但请勿使用）。
+
+```sh
+dsh plugin --profile web remove dsh-plugin-manager-pro   # 移除旧包（保留 profile 备份）
+dsh plugin --profile web add dsh-drydock@1.2.3           # 安装唯一推荐入口
+dsh web                                                   # 重启生效
+```
+
+1.2.x 之间回退用同一包名；引擎要求 ≥ 0.1.7-rc.2 且 `<0.3.0-0`（**0.3.x 未支持**，升级 0.3 前先等适配版）。详见 [docs/INSTALL.md](docs/INSTALL.md) §十 与 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
+
+## 入口速查
+
+| 入口 | 地址 | 用途 |
+| --- | --- | --- |
+| 管理台（3080） | `http://127.0.0.1:3080` → 侧边栏「插件管理」 | 日常入口：看 / 装 / 配 / 卸 / 救引擎 |
+| 兜底管理页（3081） | `http://127.0.0.1:3081/plugins` | 引擎不可用时仍可启停 / 更新 / 卸载 / 体检 / 重启 |
+| 启动页（3081） | `http://127.0.0.1:3081/` | 打开即自检 → 修复 → 启动（设为浏览器主页最省心） |
+| 救援页（3081） | `http://127.0.0.1:3081/rescue` | verify / fix / start / stop / status |
+| 救援球 🛟 | 3080 右下角浮动按钮 | 可拖动换位；设置页损坏时的入口 |
+
+> 引擎内的 `/rescue`（3080）经宿主准入：从应用内（救援球 / 插件页）进入正常，地址栏直开会被 403。引擎起不来请用 3081。桌面版不注册这些引擎内入口，入口与命令见 [docs/能力总览.md](docs/能力总览.md) §七。
+
+## 坏了怎么办
+
+| 症状 | 入口 |
+| --- | --- |
+| 引擎在跑，但 3080 界面 / 插件页异常 | 3080 右下角 🛟，或从插件页进 `/rescue` |
+| 引擎起不来、3080 打不开 | `http://127.0.0.1:3081/`：自检 → 修复 → 启动 |
+| 插件被禁用到界面起不来 / 把引擎打挂 | `http://127.0.0.1:3081/plugins` 直接开关、体检、卸载 |
+| 想知道各端口状态 / 彻底移除启动器 | `npx dsh-drydock --status` · `npx dsh-drydock --uninstall` |
+
+更多口径见 [docs/RESCUE.md](docs/RESCUE.md) 与 [docs/FAQ.md](docs/FAQ.md)；桌面版入口与命令见 [docs/能力总览.md](docs/能力总览.md) §七。
+
+## 环境与端口
+
+Windows 10/11 · macOS · Linux；Node ≥ 22.12（建议 24.x）；DSH 引擎 ≥ 0.1.7-rc.2（`<0.3.0-0`，**0.3.x 未支持**；DSH 0.3 另要求 Node `^24.22.3 || >=26.13.1`）+ pnpm。端口仅监听 `127.0.0.1`：**3080** 引擎 · **3081** 启动器 · **3082** 备份救援 · **4081** 守护锁。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
+
+## 文档索引
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/能力总览.md](docs/能力总览.md) | 五类能力的完整说明、日常怎么用、管什么 / 不管什么、桌面版命令 |
+| [docs/INSTALL.md](docs/INSTALL.md) | 安装 / 更新 / 卸载 / 回退 / 离线 tgz / 24h 冷静期 / 开机自启 / 从旧包升级 / **桌面版安装** |
+| [docs/USAGE.md](docs/USAGE.md) | 管理台分区模型与页签、事务化卸载、操作历史、场景方案、插件市场、兜底页 |
+| [docs/SECURITY.md](docs/SECURITY.md) | 信任模型、下载 provenance、写接口防护、救援路由准入、威胁模型 |
+| [docs/RESCUE.md](docs/RESCUE.md) | 独立救援工具链、救援流程速查、3081 API、工作原理、3082 |
+| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | 环境要求、引擎兼容矩阵、平台与端口 |
+| [docs/自更新.md](docs/自更新.md) | 自更新链路、预演（隔离装一遍 + 起一遍）、门禁与回滚 |
+| [CHANGELOG.md](CHANGELOG.md) · [docs/releases/](docs/releases/) | **完整版本历史**与逐版发布说明（1.1.0 / 1.1.4 等旧版细节都在这里） |
+| [docs/README.md](docs/README.md) | 全部文档索引（含运维内核、发布流程、证据 schema） |
+
+## 许可证
+
+MIT。补丁持久化机制借鉴 [hrhgit/deepseek-harness-plugin-manager](https://github.com/hrhgit/deepseek-harness-plugin-manager)（MIT）。
+
+English: [README.en.md](README.en.md)（精简入口）。

@@ -1,0 +1,4 @@
+[crash] 2026-12-01T08:22:45.120Z host
+[engine] heap used 4096 MB of 4096 MB
+FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory
+[engine] process exited with code 134

@@ -1,0 +1,3 @@
+[crash] 2026-12-01T08:31:00.000Z host
+ENOENT: no such file or directory, open 'C:\Users\demo-user\AppData\Local\Temp\dsh-cache.tmp'
+[plugin-loader] read cache failed; continuing

@@ -1,0 +1,16 @@
+{
+	"schema": "drydock-reviewed-hosts/1",
+	"updatedAt": "2026-12-03T00:00:00.000Z",
+	"defaultTtlDays": 30,
+	"hosts": [
+		{
+			"id": "dsh-web-0.2.2-rc.5",
+			"form": "web",
+			"kernelRange": ">=0.2.2-rc.5 <0.3.0-0",
+			"shellRange": null,
+			"reviewedAt": "2026-12-03T00:00:00.000Z",
+			"expiresAt": "2027-01-02T00:00:00.000Z",
+			"notes": "1.1.5 续期：2026-12-03 在 0.2.2-rc.5（web 形态）重跑隔离引擎验收 verify-isolated-engine 15 PASS/0 FAIL（真装 1.1.5 tgz + 起引擎 + 路由鉴权/404 断言）与 drydock-verify 5 项全过；范围上界沿用宿主自己的兼容线 <0.3.0-0；30 天后必须重新实测并续期，不构成永久背书。"
+		}
+	]
+}

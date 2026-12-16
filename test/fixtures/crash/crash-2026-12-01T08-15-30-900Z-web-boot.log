@@ -1,0 +1,5 @@
+[crash] 2026-12-01T08:15:30.900Z web-boot
+[engine] spawning web engine (profile=web)
+[engine] waiting for HTTP handshake on 127.0.0.1:3080
+[engine] handshake timed out after 30000ms (no response)
+[engine] backend ready: false

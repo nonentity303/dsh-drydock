@@ -1,0 +1,5 @@
+[crash] 2026-12-01T08:13:10.220Z host
+[plugin-load] dsh-example: Cannot find module '@deepseek-ai/cordis'
+Require stack:
+- C:\Users\demo-user\.dsh\profiles\web\node_modules\dsh-example\lib\index.js
+[plugin-load] plugin skipped; engine continues

@@ -1,0 +1,125 @@
+# 独立救援工具链（docs/RESCUE.md）
+
+> 适用版本：**dsh-drydock 1.1.4**。核心卖点一句话：**引擎不可用时，宿主编排的恢复界面（含插件市场内建的恢复面板）能力受限；本工具的差异是进程级的**——救援链跑在独立进程、独立端口，不依赖主引擎是否活着。
+
+## 一、三个工具
+
+| 工具 | 用途 | 用法 |
+| --- | --- | --- |
+| `bin/open-boot.mjs` | **唯一网页入口 + 常驻守护**（3081）：`/` 是「打开即启动」页；**`/plugins` 是兜底管理页**；`/rescue` 是救援页。设为浏览器主页即「打开即启动」。平时完全隐藏，只有引擎需要拉起时才弹一个可见启动窗口（`--no-window` 可关）。健康判定 = HTTP 握手 + 身份指纹；写接口带 Origin + 一次性令牌防护；`--uninstall` 一键清理（退出码 0/1/2，2 = 归属未确认时不动任何进程） | `npx dsh-drydock` |
+| `bin/rescue-daemon.mjs` | **独立备份救援守护**（默认端口 **3082**）：自包含中文救援页 + `verify/fix/start/stop/status` API，不依赖主引擎。**不与 3081 抢端口**（被占时明确报错退出，不静默漂移） | `npx dsh-drydock-rescue`（默认 3082） |
+| `bin/dsh-boot.mjs` / `.cmd` | **Steam 式启动序列**：verify → 自动隔离坏插件 → 启动 → 健康等待。`--repair-only` 只自检 + 修复不启动；退出码 0=就绪 / 1=启动失败 / 2=修复未完成；启动即失败会**立即返回**并打印日志绝对路径 | `npx dsh-drydock-boot`（Windows 双击：**包内** `bin\dsh-boot.cmd`） |
+
+装好后三个命令来自 `package.json` 的 `bin` 字段（`dsh-drydock` / `dsh-drydock-boot` / `dsh-drydock-rescue`）；不安装也能用 `npx`，或直接跑包内文件（路径与 cwd 无关）：
+
+```sh
+node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --status
+```
+
+共享模块：`lib/preflight.mjs`（独立自检 / 修复，与宿主 `verifyProfile` / `fixProfile` 同源逻辑）、`lib/enginectl.mjs`（引擎探测 / 启动 / 停止 / pid 管理 + 写接口防护）。
+
+## 二、常驻与开机自启
+
+| 命令 | 作用 |
+| --- | --- |
+| `npx dsh-drydock --supervise [--interval 60] [--heartbeat-min 10]` | **常驻守护**：静默确保 3081 有服务；锁端口（`port+1000`）单实例；只有 HTTP 握手失败才拉起，绝不误杀健康实例。四类日志行（状态变化 / 心跳 / 退出 / 未捕获异常）写入 `profile/open-boot-supervisor.log` |
+| `npx dsh-drydock --ensure` | 一次性确保 3081（桌面快捷方式用，退出码 0/1） |
+| `npx dsh-drydock --status` | **状态自检 + 健康留痕**：启动器（握手 + 身份）/ 守护（锁端口归属）/ 引擎（3080 握手）/ PID 文件 / cwd / 日志与最后心跳；退出码 0 = 启动器健康；端口属于别人时报告占用 pid。每次追加一行 `profile/health.log`（保留 7 天 / 1000 行） |
+| `npx dsh-drydock --install-autostart [--external-dir <dir>]` | **写开机自启**（Windows）：HKCU `Run\DSHWebFront` + `open-boot-autostart.vbs`（登录静默常驻）与 `open-boot-ui.vbs`（确保 3081 后打开浏览器）。包装脚本正文纯 ASCII 并自解析路径，中文用户名 / 含空格路径不乱码。**1.2.0 E1**：同时把最小运行集复制到外置根（默认 `%LOCALAPPDATA%\dsh-drydock\<version>\`，`--external-dir` 覆盖），Run 键指向**外置** `.vbs` —— `~/.dsh` 整个被删后 3081 仍能起来 |
+| `npx dsh-drydock --uninstall-autostart` / `--autostart-status` | 移除自启 / 查看状态（shim 是否存在、守护是否存活、端口是否属于本启动器；1.2.0 起还报 `external=ok|missing|stale` 与 `externalVersion`）；未安装时**幂等**（退出码 0）。`--uninstall-autostart` 会写墓碑 `autostart.disabled`，**之后不会被自愈复活** |
+| `npx dsh-drydock --supervise ...` | 1.2.0 E2：每个心跳做三项自启校验（Run 键 / `.vbs` 且能解析出 open-boot.mjs / 锁端口归属），任一失败**进程内**重建自启，并在 `health.log` 记 `autostart-repaired`；30 分钟同因防抖、连续失败 3 次停止告警；从没装过自启的 profile 不会被擅自安装 |
+| `npx dsh-drydock --uninstall` | **卸载闭环**：三重归属校验停守护（pid 文件 + 锁端口 `port+1000` + 进程镜像；拒绝并绝不动别的进程）→ 删 **所有** `DSHWeb*` Run 值（含历史 `DSHWebRescue`）→ 删两个 `.vbs` shim → 清 `.open-boot.pid`（**日志保留**）。退出码 **0** 完成（含确认「无可清理」）/ **1** 出错 / **2** **归属未确认**（探测不可用：不动任何进程、保留 pid，绝不谎报完成）。引擎 3080 不动。管理器卸载自身前会自动调用它 |
+| `npx dsh-drydock --help` / `npx dsh-drydock-boot --help` | 显示用法（未知参数会报错，不再被静默忽略） |
+
+> 完整命令 / 退出码表、`--uninstall` 四步与排错表见 [LAUNCHER.md](LAUNCHER.md) §4；端口分工见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+
+## 三、健康判定与「停引擎」的安全性
+
+- **就绪 = HTTP 握手成功且响应带 dsh 身份指纹**；裸 TCP 监听器一律判不健康。3080 / 3081 / 3082 被别的程序占用时，工具**明确报错而不是假装就绪**，也绝不静默换端口。
+- `stopEngine()` 前三重校验（pid 存活 / 进程镜像 / 端口归属），不过一律拒绝；救援页提供「强制停止」（`POST /api/stop {"force":true}`）。
+- PID 文件均为 JSON：`profile/.rescue-daemon.pid`（引擎）/ `.open-boot.pid`（启动器）。
+- **工作目录**：引擎与启动器使用**稳定 cwd**（默认用户主目录；`--cwd <dir>` 或 `DSH_ENGINE_CWD` 覆盖）。早期版本把 cwd 放在包内，自更新 / 卸载时锁住目录（`ERR_PNPM_EPERM`）。
+- ⚠️ **实现注意**：自启包装脚本一律「wscript → node」，不用隐藏 PowerShell（会被部分杀软误判删除）；守护拉起引擎时刻意不加 `windowsHide`。
+
+## 四、救援流程速查
+
+| 症状 | 入口 |
+| --- | --- |
+| 引擎在跑，但 3080 界面 / 插件页异常 | 3080 右下角 🛟 救援球，或从插件页进入 `http://127.0.0.1:3080/rescue` |
+| 引擎起不来、3080 打不开 | `http://127.0.0.1:3081/`：自检 → 修复 → 启动 → 跳转带 token 的入口 URL |
+| 插件被禁用到界面起不来 | `http://127.0.0.1:3081/plugins` 直接 toggle（该页不依赖引擎） |
+| 某个插件把引擎打挂 | 3081 `/plugins` → mod 体检看 verdict → 禁用观察或卸载（带备份与验证） |
+| 卸载 / 更新被引擎占用 | 拒绝硬删并引导：先禁用 → 重启引擎 → 再操作 |
+| 需要独立于 3081 的备份救援入口 | `npx dsh-drydock-rescue`（默认 3082，不抢端口） |
+| 想知道 3080/3081/3082/4081 到底什么状态 | `npx dsh-drydock --status`（并追加一条 `health.log` 留痕） |
+| 命令行一键自检 + 启动 | `npx dsh-drydock-boot`（启动）或 `npx dsh-drydock-boot --repair-only`（只自检 + 修复） |
+| 彻底移除启动器 | `npx dsh-drydock --uninstall`（退出码 2 = 归属未确认：不动任何进程） |
+| **想先看「救援页长什么样」但不想动配置** | `http://127.0.0.1:3081/preview`（1.2.0 A2 演习模式：只读检查 + 修复计划 dry-run，底部写操作 409、**不落盘**；`?apply=1` 不能绕过） |
+| **恢复后 3081 起不来**（自启还在、`~/.dsh` 已恢复） | 1.2.0 E2 会在 ≤1 个心跳内自动重建；`--autostart-status` 看 `autostart-repaired` 记录；墓碑存在时先 `--install-autostart` |
+| **整份 `~/.dsh` 被删 / 被破坏** | 1.2.0 E1：外置根 `%LOCALAPPDATA%\dsh-drydock\<version>\open-boot-autostart.vbs` 仍可拉起 3081；恢复数据用外部备份插件（`E:\DSH-Backups` 等），救援页「数据恢复（外部备份）」区块只负责拉起它的恢复程序 |
+| **想知道「上一次真正跑通的配置」** | `npx dsh-drydock-last-good --status` / `--diff` / `--rollback --yes`（1.2.0 A1；只认健康 + 稳定 + 无崩溃签名的启动，回滚前自动留 `pre-rollback-<ts>`） |
+
+排错顺序建议：① 开 `http://127.0.0.1:3081/` →「检查 → 修复 → 启动」；② `npx dsh-drydock-boot --repair-only` 看隔离清单；③ `npx dsh-drydock --status` 看启动器 / 守护 / 引擎真实状态与最后一条 `health.log`；④ 交互式启动 `npx dsh-drydock-boot`。
+
+## 五、救援与自动隔离能力（3080 内）
+
+- **独立救援页 `/rescue`**：自包含 HTML 直连宿主网关，UI 全坏仍可诊断 / 隔离 / 一键修复 / 重启 / 卸载。
+- **宿主准入**：引擎内 `/rescue` 与 `/plugins-launcher` 走 `ctx.connection.requestRejection`（未认证 401 / Host・Origin 不符 403 / 判定异常 fail-closed 403）；从应用内进入正常，地址栏直开会被 403 拒绝。详见 [SECURITY.md](SECURITY.md) §4.4。
+- **浮动救援球**：右下角 🛟，可拖动换位（位置记忆），设置页损坏时的入口。
+- **自动隔离**：可选开关（**默认关**），只隔离**连续失败达阈值**的插件；界面骨架与基础设施条目在保护集内，永不自动禁用。
+- **启动前自检**：`verifyProfile` / `fixProfile`——坏 bundle 会在启动阶段拖垮引擎，一键检查与隔离修复。
+- **运行期失败条目自动隔离**：启动失败后自动**解析启动日志 → 隔离失败条目 → 重试**；隔离行带备份可逆（3081 的「重启引擎」也会执行一次）。
+
+![维护 → 救砖：诊断中心](images/pm-maintenance-rescue.png)
+
+<sub>**图 1** · 维护页签的「诊断中心」实拍：一键修复引擎 / 重启引擎 / 启动前自检 / 失败插件自动隔离。源图：`docs/images/pm-maintenance-rescue.png`。</sub>
+
+## 六、API 参考（3081）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/status` | 启动器 + 引擎状态 |
+| POST | `/api/boot` | 自检启动（单飞闸门） |
+| POST | `/api/launcher/stop` | 优雅停止本启动器（pid 归属校验） |
+| GET/POST | `/plugins/api/bundles` | 列出 / 启停 bundle（写前备份） |
+| GET | `/plugins/api/updates` | `pnpm outdated` 投影用户插件 |
+| POST | `/plugins/api/update` | 更新单个用户插件（EBUSY 引导） |
+| POST | `/plugins/api/uninstall` | 事务性卸载（steps 日志；超时 / 进程不明时标记「未知」不回滚） |
+| GET | `/plugins/api/health` | mod 体检（只读） |
+| POST | `/plugins/api/engine/restart` | 重启引擎（失败条目自动隔离一次） |
+| GET/POST | `/rescue/api/*` | 救援中心 verify / fix / start / stop / status |
+| GET/POST | `/preview/api/*` | 1.2.0 演习模式：verify / status 只读；fix 走 dry-run；start / stop → 409 `preview-noop` |
+| POST | `/rescue/api/backup-restore` | 1.2.0 E4：拉起**外部备份**的恢复程序（目录只能来自服务端 E3 探测；未命中 → 409 `backup-not-detected`；演习模式 → 409 `preview-noop`） |
+| GET | `/rescue` | 引擎内救援页（HTML；经宿主准入） |
+| GET | `/preview` | 1.2.0 演习页（HTML；与 `/rescue` 同一 UI，服务端强制只读） |
+| GET | `/plugins-launcher` | 启动器入口信息（JSON；经宿主准入） |
+
+写接口（POST）需要同源 `Origin` + `X-DSH-PM-Token`（页面 meta 自动携带，不落盘、不写日志）；`/rescue` 与 `/plugins-launcher` 另经**宿主准入**（未认证 401、Host/Origin 不符 403、判定异常 fail-closed 403）。3082 还有 Host 校验前置（非回环 Host → 421），见 [SECURITY.md](SECURITY.md) §4.3。
+
+## 七、工作原理
+
+- **独立自检**（`lib/preflight.mjs`）：纯 Node 的 `verifyProfile` / `fixProfile`，不依赖 Cordis 运行时；坏 bundle、重复 loader 条目、补丁残留都能在启动前查出来并隔离修复。
+- **引擎生命周期**（`lib/enginectl.mjs`）：探测 3080（HTTP 握手 + 身份指纹）、区分「端口被占」与「引擎没起」、带归属校验的停止 / 强制停止、pid 文件管理。
+- **引导解析**：启动失败时读引擎日志尾部，按包聚合失败原因，隔离失败条目后重试一次（隔离行带 `.rescue-bak-*` 备份，可撤销）。
+- **token 入口 URL**：从 `<DSH_HOME>/logs/web.log` 提取带 token 的入口链接并跳转。
+
+> 三进程架构（3080 / 3081 / 3082）、守护锁 `port+1000`、槽位契约见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
+## 八、1.2.0 救援连续性（E1/E2）与 last-good / 演习（A1/A2）/ 数据恢复入口（E3/E4）
+
+> 2026-12-07 事故驱动：`~/.dsh` 被破坏时，救援层与被保护对象同目录 → 重启后 3081 起不来；且本机当时没有任何数据备份。
+
+- **E1 救援层外部化**：`--install-autostart` 把最小运行集（`package.json` + `bin/` + `lib/` + `node_modules/yaml`，约 3.9 MB）复制到外置根，外置 `.vbs` 也落外置根、Run 键指向它。启动器每次启动做「外置副本 vs 自身包」逐文件 sha256 比对，不一致**原子刷新**（临时目录 + rename，失败只告警不阻断）；外置缺失 → 回落 profile 内路径（1.1.7 行为）。`--uninstall` 只清理「归属标记 = 本 profile」的外置副本，绝不误删别的 profile。
+- **E2 自启自愈**：`--supervise` 每个心跳判定三项（Run 键 / `.vbs` 可解析出 open-boot.mjs / 锁端口持有者是自己），失败 → 进程内重建（不 spawn 外部进程），`health.log` 记 `autostart-repaired`；防抖 30 分钟 / 连续失败 3 次停止 / `autostart.disabled` 墓碑不复活；**只对装过自启的 profile 生效**（不擅自给手工 supervise 的 profile 装自启）。
+- **A1 last-good**：`bin/drydock-last-good.mjs`（新 bin）回答「上一次真正跑通的配置是哪一份」：R1 健康握手 / R2 稳定窗口（默认 20s）/ R3 无崩溃签名（吃 `lib/crash-signatures.mjs` 正式表）/ R4 快照可写（fail-open）；三条「不认账」规则（进程 0 / 超时未握手 / 0 文件）。`--status` / `--diff` / `--rollback --yes` 两步确认；回滚前留 `pre-rollback-<ts>`（10 份），认证快照保留 5 份；槽位 `<DSH_HOME>/.drydock/last-good/<profileKey>/`。
+- **A2 演习模式**：`/preview` 与 `/rescue` 共用 UI，顶部常驻「演习模式 · 不会写入任何配置」；`fix` 只返回计划（`preview:true / applied:false / plan`），`start`/`stop` 409。服务端 `previewOnly` 是事实，不靠前端隐藏按钮。
+- **E3 备份能力探测（只读）**：候选目录 `DSH_BACKUP_DIR` → 常见默认（`~/Desktop/DSH Backups`、`E:\DSH-Backups` 等）；marker = `rescue.mjs` + `auto.json`（或 `*.tar.gz.sha256`）；`/api/status`、doctor JSON、救援页都会显示「最近 X 小时前 / 每 N 小时」。**只探测、不读归档内容、不 spawn**。
+- **E5 profile 最小快照**：启停 / 重置开关 / 卸载写盘前，自动把 4 个配置面文件（`package.json` / `cordis.patch.yml` / `pnpm-lock.yaml` / `plugin-manager.json`）留一份到 `<profile>/.plugin-manager/snapshots/<ts>/`；同内容不重复、保留 20 份、写失败不阻断。与 B1（卸载救援包）、A1（last-good）分工不同，互不替代。
+- **E4 数据恢复入口**：仅当 E3 命中时在救援页渲染「数据恢复（外部备份）」区块；按钮只**拉起**外部程序（Windows 优先 `点我恢复.bat`，否则 `node rescue.mjs`），**不代理、不解析**；请求体不能指定目录。
+
+## 九、已知限制
+
+1. **入口 token URL 依赖日志落盘**：只有引擎 stdout 落到 `<DSH_HOME>/logs/web.log` 时 3081 才拿得到可直接跳转的链接（启动器经 `enginectl` 拉起时正常落盘）。若引擎由其他路径拉起（如 `dsh-boot` 的弹窗路径），3081 可能给不出链接——到 `/rescue` 执行一次「重启引擎」即可恢复。
+2. **开机自启管理仅 Windows**（macOS / Linux 用 `--supervise` + 自己的服务管理器）。
+3. **端口不漂移是有意设计**：被占用即报错，需要你手工处理占用者或改端口。
+4. 3080 / 3081 / 3082 只绑回环地址，跨机器访问不在支持范围。

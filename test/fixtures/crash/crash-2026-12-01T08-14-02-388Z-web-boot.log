@@ -1,0 +1,5 @@
+[crash] 2026-12-01T08:14:02.388Z web-boot
+[engine] starting on 127.0.0.1:3080
+Error: listen EADDRINUSE: address already in use 127.0.0.1:3080
+    at Server.setupListenHandle (node:net:1873:16)
+[engine] backend ready: false

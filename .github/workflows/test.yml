@@ -1,0 +1,128 @@
+name: Test
+
+# 独立测试工作流：只管"每次改动都跑测试"，发布仍由 release.yml（Trusted Publishing）负责，两者互不影响。
+#
+# 触发：push 到 master + 所有 pull_request。
+#
+# 为什么 Windows 是**必需门禁**：四套测试里有 Windows 专属断言 —— 启动器的注册表只读校验与
+# R13 `--uninstall` 的注册表往返（HKCU\...\Run）、.cmd 双击冒烟、.vbs shim 编码、进程镜像与
+# 端口归属探测（tasklist / netstat）。这些在非 Windows 上无法成立。
+#
+# 2026-12-03 门禁现代化（1.1.5）：
+#   · **移除 Node 20 腿**。原因不是嫌它慢，而是它**必然失败**：`engines.node` 已是 `>=22.12.0`，
+#     `node build.mjs` 会在 Node 20 上直接拒绝构建（"✘ Node 20.20.2 低于 engines.node——拒绝构建/打包"），
+#     而那条腿第一步就是 `node build.mjs` → master 从 1.1.4 起一直是红的（假门禁比没有门禁更危险：
+#     红了会被习惯性忽略）。pnpm 11 也要求 Node ≥ 22.13。故只保留 **22（最低声明线）+ 24（发布线）**。
+#   · 新增 Node 24 门禁腿：release.yml 用 node 24 发布，日常门禁必须先在 24 上跑过。
+#   · 新增 workflow-check（工作流结构自检）与 gate-check（发布一致性一键门禁）两步；
+#     `shell: bash` 保证中间命令失败即中止（pwsh 只透传最后一条的退出码）。
+#   · ubuntu 腿保持**实验性（非门禁）**：目的是暴露"偷偷依赖 Windows"的测试代码，失败不阻塞；
+#     若它真红了，应修测试的平台分支，而不是给整个 job 加豁免。
+#
+# 安装顺序注记：pnpm 只在 node ≥ 22 的腿上装（pnpm 11 需要 Node ≥ 22.13）。
+# 套件会在临时 profile 里跑真实安装，runner 上没有祖先工程的 packageManager 守卫，
+# 所以与 release.yml 一样关掉 COREPACK_ENABLE_STRICT 与 workspace-root 检查。
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------- 必需门禁
+  windows:
+    name: windows-latest / node ${{ matrix.node }}（门禁）
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # node 22 = engines 声明的最低线；node 24 = release.yml 的发布线。两条都跑完整回归。
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: 安装依赖（以 package-lock.json 为准）
+        run: npm ci
+
+      # workflow 结构自检（纯静态、不联网）：顶层键 / TAB 缩进 / permissions 非 write-all / 空 run /
+      # release 的 id-token+provenance / test 的 node 24 腿与 gate-check 步骤。
+      - name: 门禁 · 工作流结构自检（tools/dev/workflow-check.mjs）
+        run: node tools/dev/workflow-check.mjs
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 门禁 · 完整回归（契约 / 渲染 / 集成 / 启动器，含真 pnpm）
+        run: npm test
+        env:
+          COREPACK_ENABLE_STRICT: 0
+          npm_config_ignore_workspace_root_check: "true"
+
+      # 发布一致性一键门禁（与本机复核**同一条命令**）：compat-scan → channels --check → gen-schema --check
+      # → check-vendor → test-docs → npm pack 内容白名单。
+      # `npm test` 已覆盖 test-channels / test-docs；这里显式再跑 test-channels 是为了让"通道口径"在日志里
+      # 独立一行（失败归因更快）。CI 上 npm cache 可写，gate-check 会走**真实 npm pack** 的 tarball 断言
+      # （不是本机那种"npm 写缓存 EPERM → 本地清单回退"）。
+      - name: 门禁 · 发布一致性一键门禁（gate-check）
+        shell: bash
+        run: |
+          node tools/dev/gate-check.mjs
+          node test/test-channels.mjs
+        env:
+          COREPACK_ENABLE_STRICT: 0
+          npm_config_ignore_workspace_root_check: "true"
+
+  # ---------------------------------------------------------------- 实验性（非门禁）
+  ubuntu:
+    # ⚠ 实验性：job 级 continue-on-error，失败**不阻塞**合并、也不影响 workflow 结论。目的只是尽早
+    # 暴露"偷偷依赖 Windows"的测试代码；等它稳定后由用户决定是否升为门禁。
+    #
+    # 约定：Windows 特有的断言（注册表 Run 值、.vbs/.cmd shim、tasklist/netstat 端口归属、
+    # --uninstall 的注册表往返）在非 Windows 上必须**跳过而不是失败**（本仓库已有平台守卫，
+    # 例如 test-launcher.mjs 里的 `if (!WIN) { console.log("SKIP: …") }`）。
+    name: ubuntu-latest / node ${{ matrix.node }}（实验性，非门禁）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: 安装依赖（以 package-lock.json 为准）
+        run: npm ci
+
+      # 与 Windows 腿同一份 workflow 结构自检（纯静态，跨平台无差异；也顺带证明这个脚本在 Linux 上能跑）
+      - name: 实验 · 工作流结构自检（tools/dev/workflow-check.mjs）
+        run: node tools/dev/workflow-check.mjs
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 实验 · 完整回归（契约 / 渲染 / 集成 / 启动器，含真 pnpm）
+        run: npm test
+        env:
+          COREPACK_ENABLE_STRICT: 0
+          npm_config_ignore_workspace_root_check: "true"
