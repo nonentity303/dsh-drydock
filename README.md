@@ -11,22 +11,22 @@
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows 已实测；macOS / Linux 仅 Node 层实验性 CI，全局根路径与开机自启未实测）
 >
-> **本页对应版本：1.3.0-rc.1**；网页预发布 `next` = **1.3.0-rc.1**（含 0.3 适配，实测 0.3.0-rc.2），网页正式版 `latest` = **1.2.4**（不含 0.3），桌面通道预览仍为 `1.2.3-desktop.1`（不含 0.3）。线上 `latest` / `desktop` / `next` 的当前版本以三个实时徽章为准（npm 页面或第三方目录（ADP 等）里的文档快照可能滞后）。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
+> **本页对应版本：1.3.0-rc.2**；网页预发布 `next` = **1.3.0-rc.2**（含 0.3 适配，实测 0.3.0-rc.2），网页正式版 `latest` = **1.2.4**（不含 0.3），桌面通道预览仍为 `1.2.3-desktop.1`（不含 0.3）。线上 `latest` / `desktop` / `next` 的当前版本以三个实时徽章为准（npm 页面或第三方目录（ADP 等）里的文档快照可能滞后）。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
 >
-> ⚠️ **DSH 0.3.0-rc.2 起由 1.3.0-rc.1（`next` 通道）适配**（web 形态实测；先装 1.3.0-rc.1 再升引擎，检查清单见 [docs/FAQ.md](docs/FAQ.md)「0.3 升级前检查清单」）。`latest` 的 1.2.4 不含 0.3（`engines.dsh` 上界仍 `<0.3.0-0`），0.3 宿主会跳过整个 bundle；0.3 桌面形态与 0.3.0-rc.2 之后版本未测。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) §六。
+> ⚠️ **DSH 0.3.0-rc.1 / 0.3.0-rc.2 由 1.3.0-rc.2（`next` 通道）适配**（web 形态实测 0.3.0-rc.2，rc.1 未单独实测；先装 1.3.0-rc.2 再升引擎，检查清单见 [docs/FAQ.md](docs/FAQ.md)「0.3 升级前检查清单」）。`latest` 的 1.2.4 不含 0.3（`engines.dsh` 上界仍 `<0.3.0-0`），0.3 宿主会跳过整个 bundle；0.3 桌面形态与 0.3.0-rc.2 之后版本未测。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) §六。
 
 ## 安装（30 秒）
 
 ```sh
-# 网页版预发布（npm dist-tag next；含 DSH 0.3.0-rc.2 适配）——显式版本号不受 24h 冷静期影响；1.2.4 仍是 latest（不含 0.3）
-dsh plugin --profile web add dsh-drydock@1.3.0-rc.1
+# 网页版预发布（npm dist-tag next；含 DSH 0.3 适配，0.3.0-rc.1 起）——显式版本号不受 24h 冷静期影响；1.2.4 仍是 latest（不含 0.3）
+dsh plugin --profile web add dsh-drydock@1.3.0-rc.2
 
 # 桌面版（官方 DSH Desktop，独立 desktop profile；桌面通道 = npm dist-tag desktop，当前 1.2.3-desktop.1）
 #   先启动一次桌面版（初始化 desktop profile）→ 从系统托盘完全退出 → 用桌面版自带 CLI 执行 → 重开
 #   Windows 示例（按实际安装位置调整）；全局 dsh 会拒绝 --profile desktop
 "%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add dsh-drydock@desktop
 # 离线 tgz（从 GitHub Release 下载对应通道的资产；或 npm pack 自建）
-dsh plugin --profile web add ./dsh-drydock-1.3.0-rc.1.tgz
+dsh plugin --profile web add ./dsh-drydock-1.3.0-rc.2.tgz
 #   桌面离线包：必须用桌面自带 CLI，且用桌面通道资产
 "%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add ./dsh-drydock-1.2.3-desktop.1.tgz
 
@@ -37,7 +37,7 @@ dsh plugin --profile web add dsh-drydock@1.2.4
 dsh web
 ```
 
-离线包下载页：[Releases](https://github.com/nonentity303/dsh-drydock/releases) —— 网页预发布选 Pre-release `v1.3.0-rc.1` 的 `dsh-drydock-1.3.0-rc.1.tgz`（或正式版 `v1.2.4` 的 `dsh-drydock-1.2.4.tgz`）；桌面通道选 Pre-release `v1.2.3-desktop.1` 的 `dsh-drydock-1.2.3-desktop.1.tgz`。
+离线包下载页：[Releases](https://github.com/nonentity303/dsh-drydock/releases) —— 网页预发布选 Pre-release `v1.3.0-rc.2` 的 `dsh-drydock-1.3.0-rc.2.tgz`（或正式版 `v1.2.4` 的 `dsh-drydock-1.2.4.tgz`）；桌面通道选 Pre-release `v1.2.3-desktop.1` 的 `dsh-drydock-1.2.3-desktop.1.tgz`。
 
 网页版装好后两个入口：**3080 侧边栏「插件管理」**（接管引擎内置插件页）与 **3081 兜底页** `http://127.0.0.1:3081/plugins`；浏览器主页设为 `http://127.0.0.1:3081/` = 打开即自检 → 修复 → 启动。
 桌面版装好后：**官方插件页保留**（drydock 以插件行显示），不再注册侧边栏「插件管理」入口；救援球 🛟 与诊断/救援后端仍在。桌面入口与命令见 [docs/能力总览.md](docs/能力总览.md) §七。
@@ -65,11 +65,11 @@ dsh web
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro   # 移除旧包（保留 profile 备份）
-dsh plugin --profile web add dsh-drydock@1.3.0-rc.1      # 安装唯一推荐入口
+dsh plugin --profile web add dsh-drydock@1.3.0-rc.2      # 安装唯一推荐入口
 dsh web                                                   # 重启生效
 ```
 
-1.x 之间回退用同一包名；引擎 `>=0.1.7-rc.2 <0.3.0-0` 用 `latest` 1.2.4，`>=0.3.0-rc.2 <0.4.0-0` 用 `next` 1.3.0-rc.1（0.3.0-rc.2 web 实测；0.3 桌面形态未测）。详见 [docs/INSTALL.md](docs/INSTALL.md) §十 与 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
+1.x 之间回退用同一包名；引擎 `>=0.1.7-rc.2 <0.3.0-0` 用 `latest` 1.2.4，`>=0.3.0-rc.1 <0.4.0-0` 用 `next` 1.3.0-rc.2（0.3.0-rc.2 web 实测，rc.1 未单独实测；0.3 桌面形态未测）。详见 [docs/INSTALL.md](docs/INSTALL.md) §十 与 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
 
 ## 入口速查
 
@@ -96,7 +96,7 @@ dsh web                                                   # 重启生效
 
 ## 环境与端口
 
-Windows 10/11（已实测）· macOS / Linux（仅 Node 层实验性 CI，未实测）；Node ≥ 22.12（建议 24.x；DSH 0.3 要求 Node `^24.22.3 || >=26.13.1`）；DSH 引擎 `>=0.1.7-rc.2 <0.3.0-0`（`latest` 1.2.4）或 `>=0.3.0-rc.2 <0.4.0-0`（`next` 1.3.0-rc.1，实测 0.3.0-rc.2 web；0.3 桌面形态未测）+ pnpm。端口仅监听 `127.0.0.1`：**3080** 引擎 · **3081** 启动器 · **3082** 备份救援 · **4081** 守护锁。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
+Windows 10/11（已实测）· macOS / Linux（仅 Node 层实验性 CI，未实测）；Node ≥ 22.12（建议 24.x；DSH 0.3 要求 Node `^24.22.3 || >=26.13.1`）；DSH 引擎 `>=0.1.7-rc.2 <0.3.0-0`（`latest` 1.2.4）或 `>=0.3.0-rc.1 <0.4.0-0`（`next` 1.3.0-rc.2，实测 0.3.0-rc.2 web，rc.1 未单独实测；0.3 桌面形态未测）+ pnpm。端口仅监听 `127.0.0.1`：**3080** 引擎 · **3081** 启动器 · **3082** 备份救援 · **4081** 守护锁。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
 
 ## 文档索引
 

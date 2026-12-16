@@ -44,9 +44,9 @@ ok(evaluate(null) === true, "profileContext 缺失时 fail-closed（disabled=tru
 ok(!/- id: ui-plugin-manager\s*\n\s*disabled: true\b/.test(patch), "ui-plugin-manager 不能再用静态 disabled: true");
 ok(/- insert:\s*\n\s*- id: drydock\s*\n\s*name: 'dsh-drydock'/.test(patch), "insert drydock 行丢失");
 
-// ---- 2) engines 范围承诺（0.2.2 与 0.3.0-rc.2 在范围内、0.3 稳定版未承诺）----
+// ---- 2) engines 范围承诺（0.2.2、0.3.0-rc.1 与 0.3.0-rc.2 在范围内、0.3 稳定版未承诺）----
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-ok(pkg.engines?.dsh === ">=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0", `engines.dsh 应为 >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0（0.2.2 与 0.3.0-rc.2 在范围内、0.3 稳定版未承诺），实际 ${pkg.engines?.dsh}`);
+ok(pkg.engines?.dsh === ">=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0", `engines.dsh 应为 >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0（0.2.2、0.3.0-rc.1、0.3.0-rc.2 在范围内、0.3 稳定版未承诺），实际 ${pkg.engines?.dsh}`);
 ok(/^\d+\.\d+\.\d+$/.test(pkg.version) || /-(?:desktop|rc\.)/.test(pkg.version), `工作副本版本应是网页正式版 X.Y.Z、网页预发布 X.Y.Z-rc.N 或桌面通道预发布 X.Y.Z-desktop.N，实际 ${pkg.version}`);
 
 // ---- 2bis) 官方插件页图标：包根 manifest.icon 必须在包内且是可解码的 SVG ----

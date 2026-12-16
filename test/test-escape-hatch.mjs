@@ -275,8 +275,9 @@ process.exit(2);
 
 // ── 轻量断言（不启动服务）─────────────────────────────────────────────────────
 
-await check("门禁对照：候选 engines.dsh 已覆盖 0.3.0-rc.2；模拟旧区间在 0.3.0-rc.2 上 → gate refuse requirements-unmet", () => {
+await check("门禁对照：候选 engines.dsh 已覆盖 0.3.0-rc.1 与 0.3.0-rc.2；模拟旧区间在 0.3.0-rc.2 上 → gate refuse requirements-unmet", () => {
 	assert(typeof DRYDOCK_ENGINES_DSH === "string" && DRYDOCK_ENGINES_DSH.length > 0, "候选 package.json 缺 engines.dsh");
+	assert(satisfiesRange("0.3.0-rc.1", DRYDOCK_ENGINES_DSH), `候选 engines.dsh 应覆盖 0.3.0-rc.1，实际 ${DRYDOCK_ENGINES_DSH}`);
 	assert(satisfiesRange("0.3.0-rc.2", DRYDOCK_ENGINES_DSH), `候选 engines.dsh 应覆盖 0.3.0-rc.2，实际 ${DRYDOCK_ENGINES_DSH}`);
 	assert(satisfiesRange("0.2.2-rc.5", DRYDOCK_ENGINES_DSH), `候选 engines.dsh 应保持覆盖 0.2.2-rc.5，实际 ${DRYDOCK_ENGINES_DSH}`);
 	const gate = evaluateHostGate({

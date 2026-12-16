@@ -54,7 +54,11 @@ function mkTmpRepo() {
     "utf8",
   );
   mkdirSync(join(root, "docs", "releases"), { recursive: true });
-  writeFileSync(join(root, "docs", "releases", `${VERSION}.md`), `# ${VERSION}\n发布说明\n`, "utf8");
+  writeFileSync(
+    join(root, "docs", "releases", `${VERSION}.md`),
+    `# ${VERSION}\n\n公开说明\n\n<!-- drydock:internal -->\n\n## 测试证据\n\n内部证据不应进入 Release 正文\n`,
+    "utf8",
+  );
   return root;
 }
 
@@ -313,6 +317,17 @@ test("--apply 中途失败：状态文件原子写、已完成步骤保留、las
   assert(st2.steps.verify?.status === "done", `补跑后 verify 应为 done，实际 ${JSON.stringify(st2.steps.verify)}`);
   assert(st2.lastError === null, `补跑成功后 lastError 应清空，实际 ${JSON.stringify(st2.lastError)}`);
   assertContains(r2.text, "双平台发布链路完成", "成功收尾");
+  // Release 正文只取公开区：内部状态区不进 --notes
+  const created = env.calls.filter((c) => c.kind === "release-create");
+  assert(created.length >= 1, "应记录 release-create 调用");
+  for (const call of created) {
+    const idx = call.args.indexOf("--notes");
+    assert(idx >= 0, "release create 应带 --notes");
+    const notes = String(call.args[idx + 1] ?? "");
+    assert(notes.includes("公开说明"), "公开区内容应进入 Release 正文");
+    assert(!notes.includes("测试证据") && !notes.includes("内部证据不应进入"), "内部状态区不得进入 Release 正文");
+    assert(!call.args.includes("--notes-file"), "不应再把整份文档当 --notes-file 传给 gh");
+  }
 });
 
 test("npm 已存在同版本 → SKIP，且不调用 publish", async () => {
@@ -381,6 +396,16 @@ test("Release 已存在但缺 tgz 资产 → 只补资产，不重建 Release", 
   assert(countKind(env, "release-upload") === 1, "应上传一次资产");
   const st = readState(env.root);
   assert(st.steps.gh?.outcome === "OK", `gh 应为 OK，实际 ${JSON.stringify(st.steps.gh)}`);
+});
+
+test("发布说明缺内部分隔标记 / 公开区含内部状态词 → gh 步 FAIL，不建 Release", async () => {
+  const env = baseEnv({ versions: [VERSION], distTags: { latest: "1.0.1", next: VERSION } });
+  writeFileSync(join(env.root, "docs", "releases", `${VERSION}.md`), `# ${VERSION}\n\n待复核\n`, "utf8");
+  const r = await runMain(env, ["--apply"]);
+  assert(r.code === 1, `格式不合格的发布说明应 exit 1，实际 ${r.code}\n${r.text.slice(-600)}`);
+  assertContains(r.text, "公开发布正文格式", "应明确说明发布说明格式不合格");
+  assert(countKind(env, "release-create") === 0, "格式不合格时不该建 Release");
+  assert(countKind(env, "tag-push") === 0, "格式不合格时不该 push tag");
 });
 
 test("远端 tag 已存在但指向别的 commit → 明确报错，不覆盖", async () => {

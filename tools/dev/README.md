@@ -19,6 +19,8 @@
 | `verify-dsh03-canary.mjs` | 0.3 canary CI 驱动（W7）：隔离 home 装 0.3.0-rc.2、记录未豁免 add 退出码、`allow-version` 后装候选 tgz、起隔离 0.3 引擎并调 `verify-dsh03.mjs --scenario exempt`，证据写 `<work-dir>/evidence`（token 脱敏）；`--runtime/--work-dir/--tgz` 见 CI workflow |
 | `bench-pages.mjs` | 1.1.4 性能基准（A1 自更新状态进程内 vs CLI spawn、A3 snapshot 冷/热与文件探测次数、A4 jsdom 344 条目渐进渲染）；人读表或 `--json`；不进 `npm test`（墙钟抖动），只做证据 |
 | `pack.mjs` | `node build.mjs` + `npm pack` 的等价封装（正式口径见 `docs/RELEASING.md`） |
+| `release-body.mjs` | 从 `docs/releases/<版本>.md` 只取公开区（`<!-- drydock:internal -->` 之后是测试证据/复核记录/发布记录等内部状态区）作为 GitHub Release 正文；`--check` 校验格式，`--out <文件>` 写出；格式规范见 `docs/RELEASING.md` §10 |
+| `release-ready.mjs` | 发布就绪只读检查（版本/CHANGELOG/发布说明/公开正文格式/tag/通道/tarball 白名单/registry/CI）；用法见文件头 |
 | `push-via-api.mjs` | `github.com:443` 被墙时用 GitHub Git Data API 推送本地 commit（`gh auth token`） |
 | `artifacts/` | 历史 tarball 归档（`*.tgz` 已被 `.gitignore` 忽略，永远不会进发布物） |
 

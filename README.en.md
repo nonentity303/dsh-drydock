@@ -11,15 +11,15 @@
 
 > Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, deprecated on npm but not deleted) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows tested; macOS / Linux have experimental Node-layer CI only — global root paths and autostart are untested).
 >
-> **Current version: 1.3.0-rc.1**; web preview (`next`) = **1.3.0-rc.1** (includes DSH 0.3 support, measured on 0.3.0-rc.2), web stable (`latest`) = **1.2.4** (no 0.3), desktop channel preview remains `1.2.3-desktop.1` (no 0.3). Trust the badges: they show the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
+> **Current version: 1.3.0-rc.2**; web preview (`next`) = **1.3.0-rc.2** (includes DSH 0.3 support, measured on 0.3.0-rc.2), web stable (`latest`) = **1.2.4** (no 0.3), desktop channel preview remains `1.2.3-desktop.1` (no 0.3). Trust the badges: they show the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
 >
-> ⚠️ **DSH 0.3.0-rc.2+ is supported by drydock 1.3.0-rc.1 (`next` channel)** — install 1.3.0-rc.1 before upgrading the engine (web form tested; checklist in [docs/FAQ.md](docs/FAQ.md)). `latest` 1.2.4 does not include 0.3 (its `engines.dsh` upper bound is still `<0.3.0-0`), and DSH 0.3 skips the whole bundle; 0.3 desktop form and 0.3 versions after rc.2 are untested. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+> ⚠️ **DSH 0.3.0-rc.1 / 0.3.0-rc.2 is supported by drydock 1.3.0-rc.2 (`next` channel)** — install 1.3.0-rc.2 before upgrading the engine (web form tested on 0.3.0-rc.2, rc.1 not tested separately; checklist in [docs/FAQ.md](docs/FAQ.md)). `latest` 1.2.4 does not include 0.3 (its `engines.dsh` upper bound is still `<0.3.0-0`), and DSH 0.3 skips the whole bundle; 0.3 desktop form and 0.3 versions after rc.2 are untested. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## Install (30 seconds)
 
 ```sh
-# Web preview (npm dist-tag next; includes DSH 0.3.0-rc.2 support) — pin the version to bypass the 24 h cool-down; 1.2.4 is still latest (no 0.3)
-dsh plugin --profile web add dsh-drydock@1.3.0-rc.1
+# Web preview (npm dist-tag next; includes DSH 0.3 support, 0.3.0-rc.1+) — pin the version to bypass the 24 h cool-down; 1.2.4 is still latest (no 0.3)
+dsh plugin --profile web add dsh-drydock@1.3.0-rc.2
 
 # Desktop (official DSH Desktop, separate desktop profile; desktop channel = npm dist-tag desktop, currently 1.2.3-desktop.1)
 #   Launch the desktop app once (initializes the desktop profile) → fully quit from the tray → use the desktop-bundled CLI → reopen
@@ -27,7 +27,7 @@ dsh plugin --profile web add dsh-drydock@1.3.0-rc.1
 "%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add dsh-drydock@desktop
 
 # Offline tgz (download the asset for your channel from GitHub Releases, or npm pack)
-dsh plugin --profile web add ./dsh-drydock-1.3.0-rc.1.tgz
+dsh plugin --profile web add ./dsh-drydock-1.3.0-rc.2.tgz
 #   Desktop offline package: use the bundled CLI and the desktop-channel asset
 "%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add ./dsh-drydock-1.2.3-desktop.1.tgz
 
@@ -38,7 +38,7 @@ dsh plugin --profile web add dsh-drydock@1.2.4
 dsh web
 ```
 
-Offline downloads: [Releases](https://github.com/nonentity303/dsh-drydock/releases) — web preview: `dsh-drydock-1.3.0-rc.1.tgz` from the Pre-release `v1.3.0-rc.1` (or stable `v1.2.4`); desktop channel: `dsh-drydock-1.2.3-desktop.1.tgz` from the Pre-release `v1.2.3-desktop.1`.
+Offline downloads: [Releases](https://github.com/nonentity303/dsh-drydock/releases) — web preview: `dsh-drydock-1.3.0-rc.2.tgz` from the Pre-release `v1.3.0-rc.2` (or stable `v1.2.4`); desktop channel: `dsh-drydock-1.2.3-desktop.1.tgz` from the Pre-release `v1.2.3-desktop.1`.
 
 Web install gives two entries: **3080 sidebar "Plugin manager"** (takes over the built-in plugins page) and the **3081 fallback page** `http://127.0.0.1:3081/plugins`. Set your browser home page to `http://127.0.0.1:3081/` = open → self-check → repair → start.
 On the desktop app: **the official plugins page stays** (drydock appears as a plugin row); no sidebar "Plugin manager" entry is registered; the rescue button 🛟 and the diagnostics/rescue backend remain. Desktop entries and commands: [docs/能力总览.md](docs/能力总览.md) §七.
@@ -66,11 +66,11 @@ On the desktop app: **the official plugins page stays** (drydock appears as a pl
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro   # drop the old package
-dsh plugin --profile web add dsh-drydock@1.3.0-rc.1      # the only recommended entry
+dsh plugin --profile web add dsh-drydock@1.3.0-rc.2      # the only recommended entry
 dsh web                                                   # restart to apply
 ```
 
-Rollback inside 1.x uses the same name; engine `>=0.1.7-rc.2 <0.3.0-0` uses latest 1.2.4, and `>=0.3.0-rc.2 <0.4.0-0` uses next 1.3.0-rc.1 (0.3.0-rc.2 web tested; 0.3 desktop untested). See [docs/INSTALL.md](docs/INSTALL.md) · [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+Rollback inside 1.x uses the same name; engine `>=0.1.7-rc.2 <0.3.0-0` uses latest 1.2.4, and `>=0.3.0-rc.1 <0.4.0-0` uses next 1.3.0-rc.2 (0.3.0-rc.2 web tested, rc.1 not tested separately; 0.3 desktop untested). See [docs/INSTALL.md](docs/INSTALL.md) · [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## Entries
 
@@ -97,7 +97,7 @@ More: [docs/RESCUE.md](docs/RESCUE.md) · [docs/FAQ.md](docs/FAQ.md); desktop en
 
 ## Environment and ports
 
-Windows 10/11 (tested) · macOS / Linux (experimental Node-layer CI only, untested); Node ≥ 22.12 (24.x recommended; DSH 0.3 itself requires Node `^24.22.3 || >=26.13.1`); DSH engine `>=0.1.7-rc.2 <0.3.0-0` (`latest` 1.2.4) or `>=0.3.0-rc.2 <0.4.0-0` (`next` 1.3.0-rc.1, 0.3.0-rc.2 web tested; 0.3 desktop untested) plus pnpm. Ports (loopback only): **3080** engine · **3081** launcher · **3082** backup rescue · **4081** supervisor lock. Details: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+Windows 10/11 (tested) · macOS / Linux (experimental Node-layer CI only, untested); Node ≥ 22.12 (24.x recommended; DSH 0.3 itself requires Node `^24.22.3 || >=26.13.1`); DSH engine `>=0.1.7-rc.2 <0.3.0-0` (`latest` 1.2.4) or `>=0.3.0-rc.1 <0.4.0-0` (`next` 1.3.0-rc.2, 0.3.0-rc.2 web tested, rc.1 not tested separately; 0.3 desktop untested) plus pnpm. Ports (loopback only): **3080** engine · **3081** launcher · **3082** backup rescue · **4081** supervisor lock. Details: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## Docs
 

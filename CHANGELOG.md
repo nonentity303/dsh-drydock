@@ -12,9 +12,30 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.0-rc.2] - 2026-12-16（预发布）
+
+> 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.4`、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；0.3 适配实测 0.3.0-rc.2 web，0.3.0-rc.1 按用户反馈纳入门禁区间但未单独实测；0.3 桌面形态未测。
+
+### Added · 新增
+
+- **发布说明公开正文格式固化**：`docs/RELEASING.md` 明确 `docs/releases/<版本>.md` 分公开区与内部状态区，以单行 `<!-- drydock:internal -->` 分隔；公开区禁止出现内部过程性信息（复核状态、测试明细、发布记录等）与 `evidence/` 路径。
+- 新增生成器 `tools/dev/release-body.mjs`（`<版本|路径> [--out <文件>] [--check]`，导出 `extractReleaseBody` 等）与检查器：`tools/dev/publish-all.mjs` 改为只把公开区作为 GitHub Release 正文（格式不合格直接 FAIL、不建 Release）；`test/test-docs.mjs` 与 `tools/dev/release-ready.mjs`（`release-body` 项）检查当前版本发布说明格式；新增 `test/test-release-body.mjs` 并挂进 `npm test`。
+- 发布说明整理：`docs/releases/1.2.4.md` / `docs/releases/1.3.0-rc.1.md` 把内部状态段移到分隔标记之后、移除公开区里的证据文件名与状态行。
+
+### Changed · 变更
+
+- 待发布。
+
+### Fixed · 修复
+
+- **0.3 兼容门禁纳入 0.3.0-rc.1**：`package.json` 的 `engines.dsh` 与 `peerDependencies`（`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/dsh-typert-protocol`）区间改为 `>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；`compat/reviewed-hosts.json` 的 `dsh-web-0.3.0-rc.2` 行 `kernelRange` 同步下调到 `>=0.3.0-rc.1 <0.4.0-0` 并在 notes 诚实注明 **rc.1 未单独实测（实测仍为 rc.2）**。
+- 文档与测试口径同步：`test/test-desktop.mjs` 的 `engines.dsh` 断言、`test/test-escape-hatch.mjs` 增加 0.3.0-rc.1 覆盖断言；`README.md` / `README.en.md` / `docs/COMPATIBILITY.md` / `docs/FAQ.md` / `docs/INSTALL.md` / `docs/版本与轨道.md` 更新版本号与区间说明。
+
+> 完整发布说明：[`docs/releases/1.3.0-rc.2.md`](docs/releases/1.3.0-rc.2.md)
+
 ## [1.3.0-rc.1] - 2026-12-16（预发布）
 
-> 状态：待用户复核（未发布）。本说明在用户复核通过前不产生 tag / npm 发布 / GitHub Release。 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.4`、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0`；0.3 适配实测到 0.3.0-rc.2 web，0.3 桌面形态未测。
+> ⚠️ 未在实际生产环境验证：仅完成隔离引擎（DSH 0.3.0-rc.2 web、隔离 DSH_HOME）实测，未在真实生产 profile / 3080 环境运行过；0.3 桌面形态未测，snapshot/RPC 未实调。 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.3`（`1.2.4` 待本地自更新复核后另行推送）、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3…
 
 ### Added · 新增
 
@@ -30,9 +51,15 @@
 - 本地端到端：verdict=pass（W7 回执：未豁免 add=1、豁免后 add=0；引擎 49921；drydock 加载=true、官方插件页不加载、client.inject 4/4、`/rescue` 未登录 401 → cookie 200、`client.js` 200）。1.3.0-rc.1 最终候选 tgz 复跑：verdict=pass、未豁免 add 退出码=0（engines 已含 0.3，无需豁免）、动态 `drydockEntry=true officialPluginManagerEntry=false inject4=4/4 /rescue(noCookie)=401 /rescue(cookie)=200 client.js=200`、接触面 9 pass/1 fail/1 unknown。
 - 修复 `tools/dev/verify-dsh03.mjs` 的 platform 取值为 `process.platform`；`official-page-slots` 与 `plugin-navigation-port` 两条静态启发式按 W4 后的实现更新（children 改扫槽位名常量、pluginNavigation 键窗口放宽到 60 行），剩下 1 fail 为 `webserver-rescue`（0.3 鉴权语义变化，已知设计差异）、1 unknown 为 0.3 desktop；`tools/dev/README.md` 登记 canary 脚本。
 - `compat/reviewed-hosts.json` 新增 `dsh-web-0.3.0-rc.2` 行（form=web、`kernelRange=>=0.3.0-rc.2 <0.4.0-0`、`shellRange=null`、复核 2026-12-16、到期 2027-01-15；不写 desktop 0.3 行，notes 写明未覆盖 snapshot/RPC 实调、desktop、rc.2 之后版本）；`engines.dsh` 与 `peerDependencies`（`@deepseek-ai/dsh-home-paths`、`dsh-typert-protocol`）同步到新区间；版本切 `1.3.0-rc.1`。
-- 新增 `evidence/dsh-drydock@1.3.0-rc.1.json`（0.3.0-rc.2 web 浅档 5 项 pass，证据有效期至 2027-01-15）并重建 `matrix.json`（3 条、0 过期、工具 `1.3.0-rc.1`）。
+- 新增 0.3.0-rc.2 web 浅档验证证据（5 项 pass，证据有效期至 2027-01-15）并重建 `matrix.json`（3 条、0 过期、工具 `1.3.0-rc.1`）。
 - 文档同步 1.3.0-rc.1 / `next` 通道与 0.3 口径：`docs/FAQ.md` 新增「DSH 0.3 升级前检查清单」（Node `^24.22.3 || >=26.13.1` → 备份 `~/.dsh` → 装 `dsh-drydock@1.3.0-rc.1`/`@next` → 再升引擎；附 drydock 消失时的就诊入口），`docs/COMPATIBILITY.md` 加 0.3 行与通道拆表，`docs/INSTALL.md` / `docs/USAGE.md` / `docs/SECURITY.md` / `docs/RESCUE.md` / `docs/版本与轨道.md` / `README.md`(119 行) / `README.en.md`(116 行) 同步；不改 1.2.4 发布说明。
 - `test/test-desktop.mjs` 版本/引擎断言与 `test/test-escape-hatch.mjs` 拒载模拟区间随 1.3 口径更新（拒载模拟改用显式不兼容区间，不再依赖候选 `engines.dsh`）。
+
+### Changed · 变更
+
+- tag `v1.3.0-rc.1` 指向 `33ad3e1`（分支 `release/1.3.0`）；CI run `49795210040`（push tag，约 10m1s）全绿（回归测试 / 发布通道 / npm OIDC 发布 / registry 核对 / provenance+attestation 核对）。
+- npm：`next=1.3.0-rc.1`（`latest=1.2.3`、`desktop=1.2.3-desktop.1` 未动）；发布件 698,428 B / 75 文件 / sha256 `cf04d58b…0478c`，与本地候选 tgz 逐字节一致；attestation `GET /-/npm/v1/attestations/dsh-drydock@1.3.0-rc.1` = 200（2 条：publish + SLSA provenance）。
+- GitHub Pre-release `v1.3.0-rc.1`（非 Latest，资产 = registry 同字节 `dsh-drydock-1.3.0-rc.1.tgz`），发布说明含「未在实际生产环境验证」标注。
 
 > 完整发布说明：[`docs/releases/1.3.0-rc.1.md`](docs/releases/1.3.0-rc.1.md)
 
@@ -46,7 +73,7 @@
 - 市场页顶部自荐/求 Star 提示条：✕ 当次隐藏，「不再提示」持久化到 localStorage `dsh-drydock.marketPromo.v1`；zh/en；桌面官方页不显示。
 - 客户端不再打包 `zod`：改用 `lib/remote-wire.mjs` 无 zod 线格式描述符（48 个，与宿主 zod 描述符逐项一致；host 端校验仍用 zod，wire 格式 / RPC 名称不变）。
 - 体积：raw `392,002 → 198,007 B`，gzip `104,766 → 49,823 B`（预算保持 raw ≤393,000 / gzip ≤100,000，未抬预算、未加运行时依赖）。
-- 在隔离 web 宿主 0.2.2-rc.5 上续期 `compat/reviewed-hosts.json` 的 `web` 行（TTL 30 天，到期 2027-01-15，`kernelRange` 不变），`matrix.json` 对齐，并新增隔离验证证据（`evidence/dsh-drydock@1.2.3-desktop.1.json`）。
+- 在隔离 web 宿主 0.2.2-rc.5 上续期 `compat/reviewed-hosts.json` 的 `web` 行（TTL 30 天，到期 2027-01-15，`kernelRange` 不变），`matrix.json` 对齐，并补充隔离验证证据。
 - CI 新增实验性 `macos-latest` 腿（`continue-on-error: true`），平台相关用例显式 skip；README/README.en 的平台表述同步改为「Windows 已实测；macOS/Linux 仅 Node 层实验性 CI，未实测」。
 - `docs/ARCHITECTURE.md` 去写死版本行与行号锚点；清理 `docs/`（含历史发布说明）里失效的 `dev-docs/` 引用，新增 `docs/dev-notes/README.md` 并登记索引。
 
