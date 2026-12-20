@@ -6,7 +6,7 @@
  *   3) pluginNavigation provide {openList, openItem, openBundle}；
  *   4) 可选槽位注入缺失（同步抛错 / rejection）时 main 与 sidebar.panellist 仍成功注册；
  *   5) 渲染位：plugins.add.actions / plugins.tab / plugins.item.control 按 0.3 语义出槽；
- *   6) 桌面门控不变（shouldTakeOverPluginPage 桌面不接管）；
+ *   6) 桌面门控不变（shouldTakeOverPluginPage 桌面不接管；桌面仍保留右侧栏救援入口注入）；
  *   7) dsh.client.inject 4 包 + client.jsx inject 表保持。
  *
  * 只读、离线；无网络、无 spawn。用法：node test/test-slots03.mjs
@@ -267,7 +267,7 @@ const runApply = async ({
 	};
 };
 
-const expectedSlots = sorted(["settings.section", "sidebar.panellist", "main"]);
+const expectedSlots = sorted(["settings.section", "sidebar.panellist", "main", "sidebar.right.pane.tab"]);
 const assertNav = (result, label) => {
 	ok(result.provided !== null && result.provided.name === "pluginNavigation", `${label}：未 provide pluginNavigation`);
 	const nav = result.provided.value;
@@ -349,9 +349,9 @@ ok(sidebarFailed.warnings.some((w) => w.includes("sidebar.panellist")), "缺失 
 
 // 4e) 桌面门控不变
 const desk = await runApply({ version: "0.3.0-rc.2", slotsSpec: { "settings.section": {} }, hostForm: "desktop" });
-ok(desk.injected.length === 0 && desk.layout === false && desk.registrations.length === 0, "hostForm=desktop 时不得注册插件页槽位");
+ok(JSON.stringify(sorted(desk.injected)) === JSON.stringify(["sidebar.right.pane.tab"]) && desk.layout === false && desk.registrations.length === 0, "hostForm=desktop 时只保留救援入口，不得注册插件页槽位");
 const appProto = await runApply({ version: "0.3.0-rc.2", slotsSpec: { "settings.section": {} }, pid: "dsh-app:" });
-ok(appProto.injected.length === 0 && appProto.layout === false, "dsh-app: 协议时不得注册插件页槽位");
+ok(JSON.stringify(sorted(appProto.injected)) === JSON.stringify(["sidebar.right.pane.tab"]) && appProto.layout === false, "dsh-app: 协议时只保留救援入口，不得注册插件页槽位");
 
 // ---- 5. 渲染位（jsdom + React）：三处新槽位按 0.3 语义出槽 ----
 const { JSDOM } = await import("jsdom");

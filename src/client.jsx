@@ -1703,6 +1703,25 @@ function SafeTab(props) {
 	return React.createElement(TabBoundary, null, React.createElement(PluginManagerTab, props));
 }
 
+/** 外部控制台（启动器 mod 体检页）的默认地址；端口可能被 --port / DSH_LAUNCHER_PORT 改掉，见 resolveLauncherHealthUrl。 */
+const LAUNCHER_HEALTH_FALLBACK = "http://127.0.0.1:3081/plugins#health";
+
+/**
+ * 取启动器 mod 体检入口：先向引擎侧 GET /plugins-launcher 读当前启动器 URL（.open-boot.pid / 环境变量），
+ * 读不到或不是 http 就回退默认 3081。RescuePanel 的体检按钮与悬浮球的回退入口共用这一份解析。
+ */
+async function resolveLauncherHealthUrl() {
+	let url = LAUNCHER_HEALTH_FALLBACK;
+	try {
+		const res = await fetch("/plugins-launcher", { headers: { accept: "application/json" } });
+		const info = res.ok ? await res.json() : null;
+		if (info && typeof info.url === "string" && /^http:\/\//.test(info.url)) {
+			url = info.url.replace(/\/+$/, "") + "/plugins#health";
+		}
+	} catch { /* 引擎侧路由不可用（旧版/headless）：回退默认启动器端口 */ }
+	return url;
+}
+
 /** 救援面板：诊断 → 隔离/卸载问题插件 → 修复/重启引擎 → 自动隔离配置 → 启动前自检 → 下载目录。 */
 function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, verifyProfile, fixProfile, managed, t }) {
 	const [issues, setIssues] = useState(null);
@@ -1729,17 +1748,9 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 	}, []);
 
 	// mod 体检入口：体检数据来自启动器的 /plugins/api/health —— 与兜底页共用同一份只读体检 API；
-	// 启动器端口可能被 --port / DSH_LAUNCHER_PORT 改到任意端口，因此先向引擎侧
-	// GET /plugins-launcher 取当前启动器入口（读 .open-boot.pid / 环境变量），不写死 3081。
+	// 启动器端口可能被 --port / DSH_LAUNCHER_PORT 改到任意端口，因此走 resolveLauncherHealthUrl 动态解析。
 	const openLauncherHealth = async () => {
-		let url = "http://127.0.0.1:3081/plugins#health";
-		try {
-			const res = await fetch("/plugins-launcher", { headers: { accept: "application/json" } });
-			const info = res.ok ? await res.json() : null;
-			if (info && typeof info.url === "string" && /^http:\/\//.test(info.url)) {
-				url = info.url.replace(/\/+$/, "") + "/plugins#health";
-			}
-		} catch { /* 引擎侧路由不可用（旧版/headless）：回退默认启动器端口 */ }
+		const url = await resolveLauncherHealthUrl();
 		window.open(url, "_blank");
 	};
 
@@ -4444,7 +4455,10 @@ const zh = {
 	archived: "架构保留",
 	rescue: "救援",
 	rescueTitle: "救援中心",
-	rescueHint: "诊断加载失败的插件并隔离/卸载；一键修复会重置开关、隔离问题插件、清空缓存。独立救援页 /rescue 在设置页不可用时仍可访问（右下角 🛟 按钮）。",
+	rescueHint: "诊断加载失败的插件并隔离/卸载；一键修复会重置开关、隔离问题插件、清空缓存。独立救援页 /rescue 仍可在地址栏直接访问；右下角 🛟 按钮打开官方右侧栏的「快速检查与修复」，右侧栏不可用时回退外部控制台。",
+	rescueDockTitle: "快速检查与修复",
+	rescueDockGuide: "诊断并修复问题插件，无需打开设置页",
+	rescueFallbackHint: "右侧栏不可用，已尝试打开外部控制台。若没有自动弹出，请手动在浏览器访问：",
 	rescueDiagnose: "运行诊断",
 	rescueModHealth: "🩺 mod 体检",
 	rescueModHealthHint: "mod 体检（preflight 只读校验 + 引擎日志错误聚合）由启动器兜底页提供，点击「mod 体检」在启动器兜底页查看；救援诊断与本面板共用救援球入口。",
@@ -4827,7 +4841,10 @@ const en = {
 	archived: "archived",
 	rescue: "Rescue",
 	rescueTitle: "Rescue center",
-	rescueHint: "Diagnose failing plugins and quarantine/uninstall them; one-click repair resets toggles, quarantines failing plugins and clears caches. The standalone rescue page /rescue works even when the settings page is broken (🛟 button, bottom right).",
+	rescueHint: "Diagnose failing plugins and quarantine/uninstall them; one-click repair resets toggles, quarantines failing plugins and clears caches. The standalone rescue page /rescue is still reachable by URL; the 🛟 button (bottom right) opens \"Quick check & repair\" in the official right sidebar, falling back to the external console when the sidebar is unavailable.",
+	rescueDockTitle: "Quick check & repair",
+	rescueDockGuide: "Diagnose and fix failing plugins without opening settings",
+	rescueFallbackHint: "The right sidebar is unavailable. Tried to open the external console; if it did not open, visit this address in your browser:",
 	rescueDiagnose: "Diagnose",
 	rescueModHealth: "Mod health check",
 	rescueModHealthHint: "Mod health (preflight read-only check + engine log error aggregation) is served by the launcher fallback page; open it from the launcher page.",
@@ -4998,6 +5015,183 @@ function shouldTakeOverPluginPage(protocol, hostForm) {
 	return protocol !== "dsh-app:" && hostForm !== "desktop";
 }
 
+/** —— 1.3.0-rc.3：官方右侧栏「快速检查与修复」tab —— */
+const RESCUE_DOCK_ID = "dsh-drydock/rescue"; // tab 类型 id，同时是 seat 的 key（TabSlot 的 entryKey = definition.id）
+const RESCUE_DOCK_KIND = "drydock-rescue"; // TabRecord.kind，openTab 时传它
+const RESCUE_DOCK_POLL_MS = 250;
+const RESCUE_DOCK_POLL_MAX = 80; // 约 20s：右侧栏服务晚到时不无限定时
+const RESCUE_DOCK_CLICK_WAIT_MS = 1500; // 点球时若 tab 尚未注册完（启动竞态），最多短等这么久
+
+/**
+ * 悬浮球回退也失败时的用户可见提示（不阻塞界面，8 秒后自动移除）。
+ * 注意：不把 window.open 返回 null 当失败 —— 桌面主窗口的 setWindowOpenHandler 对 http(s) 走
+ * shell.openExternal 后返回 deny（window.open 拿回 null），此时系统浏览器实际已被拉起。
+ * 只在 window.open 缺失或抛错时提示“失败”；返回 null 时也给出含地址的提示，方便手动打开。
+ */
+let rescueHintTimer = null;
+function showRescueFallbackHint(message) {
+	if (typeof document === "undefined" || document.body === null) return;
+	try {
+		for (const old of document.querySelectorAll("[data-drydock-rescue-hint]")) {
+			if (old.parentNode !== null) old.parentNode.removeChild(old);
+		}
+		if (rescueHintTimer !== null) {
+			try { clearTimeout(rescueHintTimer); } catch { /* 忽略 */ }
+			rescueHintTimer = null;
+		}
+		const hint = document.createElement("div");
+		hint.setAttribute("role", "status");
+		hint.setAttribute("data-drydock-rescue-hint", "1");
+		hint.textContent = message;
+		hint.style.cssText = "position:fixed;right:14px;bottom:64px;z-index:2147483001;box-sizing:border-box;max-width:340px;padding:8px 12px;border:1px solid #d64541;border-radius:8px;background:#1f1f1f;color:#fff;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all;box-shadow:0 2px 10px rgba(0,0,0,.45);";
+		document.body.appendChild(hint);
+		rescueHintTimer = setTimeout(() => {
+			rescueHintTimer = null;
+			if (hint.parentNode !== null) hint.parentNode.removeChild(hint);
+		}, 8000);
+	} catch { /* 提示失败不影响主流程 */ }
+}
+
+/**
+ * 把「快速检查与修复」接进官方右侧栏。两段注册（与 wallpaper-engine / better-sidebar 同一条公开路径）：
+ *   ① tab 类型：sidebarRightTabs.register({ id, kind, title, guide, ... })；
+ *   ② tab 本体：slots.register({ name: "sidebar.right.pane.tab", key: id }, 组件)。
+ * 存在性门用 `slots.inject("sidebar.right.pane.tab", cb)`：旧宿主/没有右侧栏时 cb 根本不跑。
+ * sidebarRightTabs / sidebarRight 是可选服务，**不能**写进 inject 数组（低版本会把插件 park）：
+ * 在 cb 里用 scope.get 短轮询等服务就绪（启动竞态），拿到才注册。
+ * 返回 { open(), dispose() }；open() 在未注册/服务缺失/openTab 抛错时返回 false，由调用方回退外部控制台。
+ */
+function installRescueDock(scope, api, t) {
+	const state = {
+		disposed: false,
+		timer: null,
+		openTab: null,
+		disposeTab: null,
+		disposeBody: null
+	};
+	const clearTimer = () => {
+		if (state.timer !== null) {
+			try { clearTimeout(state.timer); } catch { /* 忽略 */ }
+			state.timer = null;
+		}
+	};
+	const clearRegistration = () => {
+		state.openTab = null;
+		const disposeBody = state.disposeBody;
+		const disposeTab = state.disposeTab;
+		state.disposeBody = null;
+		state.disposeTab = null;
+		try { if (disposeBody !== null) disposeBody(); } catch { /* 忽略 */ }
+		try { if (disposeTab !== null) disposeTab(); } catch { /* 忽略 */ }
+	};
+	const disposeSlot = safeSlotInject(scope, "sidebar.right.pane.tab", () => {
+		if (state.disposed) return undefined;
+		let attempts = 0;
+		const attempt = () => {
+			state.timer = null;
+			if (state.disposed || state.openTab !== null) return;
+			let tabs = null;
+			let ctrl = null;
+			try {
+				tabs = typeof scope.get === "function" ? scope.get("sidebarRightTabs") : null;
+				ctrl = typeof scope.get === "function" ? scope.get("sidebarRight") : null;
+			} catch { /* 可选服务暂不可用：按未就绪处理 */ }
+			if (!tabs || typeof tabs.register !== "function" || !ctrl || typeof ctrl.openTab !== "function") {
+				attempts += 1;
+				if (attempts < RESCUE_DOCK_POLL_MAX) state.timer = setTimeout(attempt, RESCUE_DOCK_POLL_MS);
+				return;
+			}
+			try {
+				const disposeTab = tabs.register({
+					id: RESCUE_DOCK_ID,
+					kind: RESCUE_DOCK_KIND,
+					keepMounted: true,
+					title: () => t("rescueDockTitle"),
+					guide: [{
+						id: "rescue",
+						order: 40,
+						title: () => t("rescueDockTitle"),
+						description: () => t("rescueDockGuide"),
+						icon: DrydockLogoMark
+					}]
+				});
+				state.disposeTab = typeof disposeTab === "function" ? disposeTab : null;
+				const disposeBody = scope.slots.register(
+					{ name: "sidebar.right.pane.tab", key: RESCUE_DOCK_ID },
+					() => React.createElement(RescueDockPanel, { api, t })
+				);
+				state.disposeBody = typeof disposeBody === "function" ? disposeBody : null;
+				state.openTab = () => {
+					try {
+						ctrl.openTab(RESCUE_DOCK_KIND);
+						return true;
+					} catch (error) {
+						console.warn(`[dsh-drydock] 右侧栏打开失败：${error instanceof Error ? error.message : String(error)}`);
+						return false;
+					}
+				};
+			} catch (error) {
+				// 注册被拒（id 撞车 / 形态不符）：安静清理，悬浮球回退外部控制台
+				console.warn(`[dsh-drydock] 右侧栏 tab 注册失败：${error instanceof Error ? error.message : String(error)}`);
+				clearRegistration();
+			}
+		};
+		attempt();
+		return () => {
+			clearTimer();
+			clearRegistration();
+		};
+	});
+	return {
+		open: () => (state.openTab === null ? false : state.openTab()),
+		dispose: () => {
+			if (!state.disposed) state.disposed = true;
+			clearTimer();
+			clearRegistration();
+			if (typeof disposeSlot === "function") {
+				try { disposeSlot(); } catch { /* 忽略 */ }
+			}
+		}
+	};
+}
+
+/** 官方右侧栏卡片：复用维护页同一个 RescuePanel；managed 按需取用户来源插件（与维护页过滤一致）。 */
+function RescueDockPanel({ api, t }) {
+	const [managed, setManaged] = useState(null);
+	useEffect(() => {
+		let alive = true;
+		setManaged(null);
+		api.list().then((snapshot) => {
+			if (!alive) return;
+			const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
+			setManaged(entries.filter((entry) => entry.origin === "user"));
+		}, () => {
+			if (alive) setManaged([]);
+		});
+		return () => { alive = false; };
+	}, [api]);
+	return (
+		<div data-drydock-rescue-dock="1" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", padding: "12px 14px 24px" }}>
+			<RescuePanel
+				diagnose={api.diagnose}
+				quarantine={api.quarantine}
+				repairHarness={api.repairHarness}
+				restartHarness={api.restartHarness}
+				uninstallPackages={api.uninstallPackages}
+				uninstallPreview={api.uninstallPreview}
+				getRescueConfig={api.getRescueConfig}
+				setRescueConfig={api.setRescueConfig}
+				getDownloadConfig={api.getDownloadConfig}
+				checkDownloads={api.checkDownloads}
+				verifyProfile={api.verifyProfile}
+				fixProfile={api.fixProfile}
+				managed={managed ?? []}
+				t={t}
+			/>
+		</div>
+	);
+}
+
 /** 挂载远程面并注册「插件管理」tab（替换只读清单页）。 */
 async function apply(ctx) {
 	// W3（1.2.4）：客户端只挂载线格式描述符（不依赖 zod）；宿主侧校验仍走 lib/remote.js 的 TYPERT。
@@ -5054,6 +5248,11 @@ async function apply(ctx) {
 		pageProtocol = typeof window !== "undefined" && window.location !== undefined ? String(window.location.protocol ?? "") : "";
 	} catch { /* 无 window（单测/非浏览器）→ 按网页版 */ }
 	let released = false;
+	let cleanedUp = false;
+	// 1.3.0-rc.3：官方右侧栏「快速检查与修复」的安装句柄与打开函数（feature 回调内赋值，apply cleanup 释放）。
+	let openRescueDock = null;
+	let rescueDock = null;
+	const tRoot = ctx.locale.bind(NS); // 悬浮球回退提示用（不随 feature 拆除失效）
 	const feature = ctx.inject(["remote.pluginManagerPro"], async (scope) => {
 		const t = scope.locale.bind(NS);
 		const unwrap = (result) => {
@@ -5259,6 +5458,10 @@ async function apply(ctx) {
 			} catch { /* 旧宿主/超时 → 没有桌面证据，按网页版 */ }
 		}
 		if (released) return;
+		// 1.3.0-rc.3：官方右侧栏「快速检查与修复」tab —— 无条件注册（不随 takeoverOfficialPage 门控）。
+		// 旧宿主/没有右侧栏座位时 slots.inject 回调不执行，悬浮球自动回退外部控制台；不再默认打开 /rescue。
+		rescueDock = installRescueDock(scope, api, t);
+		openRescueDock = rescueDock.open;
 		const takeoverOfficialPage = shouldTakeOverPluginPage(pageProtocol, hostForm);
 		// W4（1.3.0）：0.3+ 才有 plugins.add.actions / plugins.tab / plugins.item.control 三个新子槽位
 		const modernSlots = detectModernPluginSlots(scope.slots);
@@ -5404,8 +5607,46 @@ async function apply(ctx) {
 		// 1.1.7：若本插件刚被 HMR 拆过（见 restorePanelAfterReload 的说明），main 注册就绪后把页面选回来
 		if (takeoverOfficialPage) restorePanelAfterReload();
 	});
-	// 浮动救援球：设置页/其他 UI 插件损坏时仍可进入 /rescue 救援页。
-	// 支持指针拖动换位（localStorage 记忆）+ 双击打开；拖动超过阈值松手后不算点击，原地点击仍直接打开。
+	/**
+	 * 悬浮球单击：优先打开官方右侧栏的「快速检查与修复」tab。
+	 * 右侧栏不可用（槽位缺席 / 可选服务拿不到 / openTab 抛错）时回退外部控制台（启动器实报端口，默认 3081）；
+	 * window.open 缺失、抛错或返回 null 时给出含地址的可见提示。任何情况下都不再默认打开 /rescue。
+	 */
+	const openRescueEntry = async () => {
+		let dockOpened = false;
+		if (openRescueDock !== null) {
+			try { dockOpened = openRescueDock() === true; } catch { dockOpened = false; }
+		} else if (!released) {
+			// 启动竞态：apply 刚挂上、feature 回调还在等宿主形态/右侧栏服务就绪 → 最多短等 1.5 秒
+			const deadline = Date.now() + RESCUE_DOCK_CLICK_WAIT_MS;
+			while (!released && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				if (openRescueDock !== null) {
+					try { dockOpened = openRescueDock() === true; } catch { dockOpened = false; }
+					break;
+				}
+			}
+		}
+		if (dockOpened || released) return;
+		let url = LAUNCHER_HEALTH_FALLBACK;
+		try { url = await resolveLauncherHealthUrl(); } catch { /* 解析失败用默认地址 */ }
+		if (released) return;
+		let openAttempted = false;
+		try {
+			if (typeof window !== "undefined" && typeof window.open === "function") {
+				const opened = window.open(url, "_blank");
+				openAttempted = true;
+				if (opened === null || opened === undefined) {
+					// 浏览器弹窗拦截，或桌面壳“拒绝新窗口、改走系统浏览器”（返回 null 但已 shell.openExternal）→
+					// 无法区分，给一个含地址的非阻塞提示，保证用户有路可走。
+					showRescueFallbackHint(`${tRoot("rescueFallbackHint")}\n${url}`);
+				}
+			}
+		} catch { openAttempted = false; }
+		if (!openAttempted) showRescueFallbackHint(`${tRoot("rescueFallbackHint")}\n${url}`);
+	};
+	// 浮动救援球：设置页/其他 UI 插件损坏时仍可进入救援（右下角圆锥按钮，不依赖设置页）。
+	// 支持指针拖动换位（localStorage 记忆）；拖动超过阈值松手后不算点击，原地单击打开右侧栏救援卡片。
 	let rescueBall = null;
 	if (typeof document !== "undefined" && document.body !== null) {
 		rescueBall = document.createElement("button");
@@ -5469,13 +5710,16 @@ async function apply(ctx) {
 		rescueBall.addEventListener("pointercancel", finishDrag);
 		rescueBall.addEventListener("click", () => {
 			if (moved) { moved = false; return; } // 拖拽结束的这一次 click 不触发打开
-			window.open("/rescue", "_blank");
+			// 1.3.0-rc.3：不再打开 /rescue——桌面壳对 http(s) 以外的协议直接拒绝，旧入口在桌面无效。
+			void openRescueEntry();
 		});
 		// rc.2 P2-8：移除 dblclick 监听——click 已经打开一次，双击会再触发两个浏览器默认
 		// dblclick→click 序列，一次双击会开出 3 个救援标签页（实测复现的 bug）。
 		document.body.appendChild(rescueBall);
 	}
 	return async () => {
+		if (cleanedUp) return; // 1.3.0-rc.3：cleanup 幂等——重复调用不得重复 dispose/卸球
+		cleanedUp = true;
 		released = true;
 		// 1.1.7：拆除前先记住“用户此刻正停在插件管理页”——HMR 换代码会把 main/plugins 注册摘掉，
 		// 布局随即把 activePanelId 清成 null（界面弹回会话）；新代码 apply 时 restorePanelAfterReload() 会选回来。
@@ -5487,6 +5731,24 @@ async function apply(ctx) {
 			}
 		} catch { /* 布局已不可用时不必恢复 */ }
 		if (rescueBall !== null && rescueBall.parentNode !== null) rescueBall.parentNode.removeChild(rescueBall);
+		// 1.3.0-rc.3：释放右侧栏注册与等待服务的轮询定时器（与 feature.dispose 的槽位释放在一起双保险）
+		if (rescueDock !== null) {
+			try { rescueDock.dispose(); } catch { /* 忽略 */ }
+			rescueDock = null;
+		}
+		openRescueDock = null;
+		// 回退提示是即时反馈：插件卸载时一并清理，并取消自动移除定时器
+		try {
+			if (typeof document !== "undefined") {
+				for (const hint of document.querySelectorAll("[data-drydock-rescue-hint]")) {
+					if (hint.parentNode !== null) hint.parentNode.removeChild(hint);
+				}
+			}
+			if (rescueHintTimer !== null) {
+				clearTimeout(rescueHintTimer);
+				rescueHintTimer = null;
+			}
+		} catch { /* 忽略 */ }
 		await feature.dispose();
 		disposeLocale();
 		await disposeRemote();

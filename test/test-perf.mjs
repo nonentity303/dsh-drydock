@@ -69,7 +69,10 @@ function eq(actual, expected, label) {
 
 /** 跑一次 CLI `--status --json`（唯一保留的子进程用法，用来做「同源对拍」）。 */
 function cliStatus() {
-	const stdout = execFileSync(process.execPath, ["bin/drydock-update.mjs", "--status", "--json", "--home", HOME, "--profile", "t"], {
+	// 显式指定 --form web：本用例的对拍基准是下方 readSelfUpdateStatus({ form: "web" })。
+	// 不传时 CLI 会探测运行环境；在真实桌面机上（DSH_PROFILE=desktop）会把 canApply 判成 false，
+	// 使这个纯状态对拍用例因运行环境不同而假红。形态差异由 A1 ④ 单独覆盖。
+	const stdout = execFileSync(process.execPath, ["bin/drydock-update.mjs", "--status", "--json", "--home", HOME, "--profile", "t", "--form", "web"], {
 		env: { ...process.env, DSH_HOME: HOME },
 		encoding: "utf8",
 		cwd: join(import.meta.dirname, "..")

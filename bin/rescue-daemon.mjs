@@ -46,6 +46,8 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { verifyProfile, fixProfile, isolateFailedEntries } from "../lib/preflight.mjs";
 import { detectBackupCapability } from "../lib/backup-detect.mjs";
+// 桌面版（profiles/desktop）控制台安全策略：引擎由桌面应用托管 + 持锁禁写（与 3081 同源）。
+import { desktopConsoleStatus, engineManagementBlock, isDesktopLocked, profileWriteBlock } from "../lib/desktop-console.mjs";
 import { entryUrlOf, launcherPortFromEnv, rescuePortFromEnv } from "../lib/ports.mjs";
 import {
 	ENGINE_PORT, RESCUE_APP, chdirStable, corsPreflightResponse, corsResponseHeaders, createSingleFlight, engineHealth, guardWriteRequest, isAlive,
@@ -162,6 +164,8 @@ let args = null; // 由 main() 赋值：被 import 时保持 null，任何地方
 
 function serverLog(message) {
 	if (args === null) return;
+	// 1.3.0 P5：desktop profile 持锁期间只读，不写 rescue-daemon-server.log（启动/心跳/退出日志都不落盘）。
+	if (isDesktopLocked(args.profile)) return;
 	try { appendFileSync(join(args.profile, SERVER_LOG), `[${new Date().toISOString()}] ${message}\n`, "utf8"); } catch { /* ignore */ }
 }
 
@@ -239,6 +243,12 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 		return;
 	}
 	if (pathname === "/api/fix" && method === "POST") {
+		// 桌面版持锁时拒绝真写（演习 dryRun 仍可用，只读预览不落盘）。
+		const writeBlock = previewOnly ? null : profileWriteBlock(ctx.profile, "修复引擎配置");
+		if (writeBlock !== null) {
+			json(writeBlock.status, writeBlock);
+			return;
+		}
 		try {
 			const result = fixProfile(ctx.profile, previewOnly ? { dryRun: true } : undefined);
 			if (previewOnly) {
@@ -252,6 +262,12 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 		return;
 	}
 	if (pathname === "/api/start" && method === "POST") {
+		// 桌面版：引擎由桌面应用托管，无论持锁与否一律拒绝（不 spawn / 不写 engine-intent）。
+		const managed = engineManagementBlock(ctx.profile, "启动引擎");
+		if (managed !== null) {
+			json(managed.status, managed);
+			return;
+		}
 		if (previewOnly) {
 			json(409, { ok: false, code: "preview-noop", preview: true, error: "演习模式不启动引擎（未做任何改动）" });
 			return;
@@ -278,6 +294,12 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 		return;
 	}
 	if (pathname === "/api/stop" && method === "POST") {
+		// 桌面版：绝不代停桌面应用托管的引擎（不 kill 进程）。
+		const managed = engineManagementBlock(ctx.profile, "停止引擎");
+		if (managed !== null) {
+			json(managed.status, managed);
+			return;
+		}
 		if (previewOnly) {
 			json(409, { ok: false, code: "preview-noop", preview: true, error: "演习模式不停止引擎（未做任何改动）" });
 			return;
@@ -299,6 +321,12 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 	if (pathname === "/api/backup-restore" && method === "POST") {
 		if (previewOnly) {
 			json(409, { ok: false, code: "preview-noop", preview: true, error: "演习模式不拉起外部恢复程序" });
+			return;
+		}
+		// 桌面版持锁时不允许拉起外部恢复程序（恢复会写 profile）。
+		const restoreBlock = profileWriteBlock(ctx.profile, "从外部备份恢复数据");
+		if (restoreBlock !== null) {
+			json(restoreBlock.status, restoreBlock);
 			return;
 		}
 		const backup = ctx.backup ?? null;
@@ -325,7 +353,9 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 			engineMarker: engine.marker || null, engineHttpStatus: engine.status ?? null,
 			engineOccupiedByOther: !engine.ok && engineTcp ? portOwner(ENGINE_PORT) : null,
 			engineProcess: pidInfo ? { ...pidInfo, alive: isAlive(pidInfo.pid) } : null,
-			launcherPortIdentity: launcher.ok ? launcher.identity : null
+			launcherPortIdentity: launcher.ok ? launcher.identity : null,
+			// 1.3.0 P5 修正：桌面应用运行/持锁/探测失败的诊断快照（含 appRunning/lockPresent/probeError 等）
+			desktop: desktopConsoleStatus(ctx.profile)
 		});
 		return;
 	}

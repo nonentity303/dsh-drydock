@@ -12,19 +12,39 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.0-rc.3] - 2026-12-20（预发布）
+
+> 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.4`、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；0.3 适配实测 0.3.0-rc.2 web，0.3.0-rc.1 纳入门禁区间但未单独实测；0.3 桌面形态未测。
+
+### Added · 新增
+
+- 版本号与文档同步到 `1.3.0-rc.3`：README、`docs/COMPATIBILITY.md`、`docs/INSTALL.md`、`docs/FAQ.md`、`docs/RESCUE.md`、`docs/SECURITY.md`、`docs/USAGE.md`、`docs/能力总览.md`、`docs/版本与轨道.md`。
+- 本版继续包含 1.3.0-rc.2 的 DSH 0.3 web 适配、发布说明公开正文格式，以及 1.2.4 的 Windows `.cmd` 启动引擎日志修复、市场页 README 入口 / 自荐条 / 安装预演与客户端减重。
+
+### Fixed · 修复
+
+- **桌面救援球改开官方右侧栏卡片**：保留悬浮球 🛟 与拖动换位；点击打开官方右侧栏「快速检查与修复」卡片（复用 `RescuePanel`）；右侧栏不可用时回退 `http://127.0.0.1:3081/` 外部控制台；`/rescue` 不再作为桌面主入口（仍可直达应急）；web 端不回归。
+- **桌面控制面只读**：`profiles/desktop` 下 3081/3082 控制面不启动、不停止、不重启引擎（409 `desktop-managed`）；桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时，修复 / 插件增删改 / 更新等写操作只读（409 `desktop-locked`）；应用完全退出后可离线修复与改插件；只读诊断 / verify / preview 保留；web 行为不变。
+
+> 完整发布说明：[`docs/releases/1.3.0-rc.3.md`](docs/releases/1.3.0-rc.3.md)
+
 ## [1.3.0-rc.2] - 2026-12-16（预发布）
 
 > 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.4`、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；0.3 适配实测 0.3.0-rc.2 web，0.3.0-rc.1 按用户反馈纳入门禁区间但未单独实测；0.3 桌面形态未测。
 
 ### Added · 新增
 
-- **发布说明公开正文格式固化**：`docs/RELEASING.md` 明确 `docs/releases/<版本>.md` 分公开区与内部状态区，以单行 `<!-- drydock:internal -->` 分隔；公开区禁止出现内部过程性信息（复核状态、测试明细、发布记录等）与 `evidence/` 路径。
+- **发布说明公开正文格式固化**：`docs/RELEASING.md` 明确 `docs/releases/<版本>.md` 分公开区与内部状态区，以单行 `<!-- drydock:internal -->` 分隔；公开区禁止出现内部过程性信息（复核状态、测试明细、发布流水等）与 `evidence/` 路径。
 - 新增生成器 `tools/dev/release-body.mjs`（`<版本|路径> [--out <文件>] [--check]`，导出 `extractReleaseBody` 等）与检查器：`tools/dev/publish-all.mjs` 改为只把公开区作为 GitHub Release 正文（格式不合格直接 FAIL、不建 Release）；`test/test-docs.mjs` 与 `tools/dev/release-ready.mjs`（`release-body` 项）检查当前版本发布说明格式；新增 `test/test-release-body.mjs` 并挂进 `npm test`。
 - 发布说明整理：`docs/releases/1.2.4.md` / `docs/releases/1.3.0-rc.1.md` 把内部状态段移到分隔标记之后、移除公开区里的证据文件名与状态行。
 
 ### Changed · 变更
 
-- 待发布。
+- 推送：`release/1.3.0` @ `2e54cb9` 与 tag `v1.3.0-rc.2` → `origin`（tag 指向 `2e54cb9`）。
+- CI：`.github/workflows/release.yml` run [49821075101](https://github.com/nonentity303/dsh-drydock/actions/runs/49821075101) 成功（9m42s）；同一提交触发的 `canary-dsh03.yml`（非门禁腿）失败，不阻塞发布。
+- npm：`1.3.0-rc.2` 已发布，`dist-tags.next = 1.3.0-rc.2`（`latest = 1.2.4`、`desktop = 1.2.3-desktop.1` 未动）；attestation 端点 HTTP 200，2 条（publish v0.1 + SLSA provenance v1）。
+- 双轨同字节：registry 下载件 = 本地 pack 件 = GitHub Release 附件，`701,068 B` / `sha256 6b8fbbe2cc1d96f0535925f2a10a529fe174a9933dc931a2b68bba55dc18c8c6`。
+- GitHub Release：`v1.3.0-rc.2` 为 Pre-release（`--latest=false`），标题 `1.3.0-rc.2`，正文为 `release-body.mjs` 导出的公开区（2410 字符，无内部状态词），附件 `dsh-drydock-1.3.0-rc.2.tgz`（registry 下载件；首次误用临时文件名 `registry-130-rc2.tgz`，已删除该资产并按要求重传正确文件名）。
 
 ### Fixed · 修复
 

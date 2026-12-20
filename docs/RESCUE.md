@@ -1,6 +1,6 @@
 # 独立救援工具链（docs/RESCUE.md）
 
-> 适用版本：**dsh-drydock 1.3.0-rc.2**（web 预发布 / `next`；网页正式版 `latest` 仍为 1.2.4，桌面通道预览 1.2.3-desktop.1）。核心卖点一句话：**引擎不可用时，宿主编排的恢复界面（含插件市场内建的恢复面板）能力受限；本工具的差异是进程级的**——救援链跑在独立进程、独立端口，不依赖主引擎是否活着。
+> 适用版本：**dsh-drydock 1.3.0-rc.3**（web 预发布 / `next`；网页正式版 `latest` 仍为 1.2.4，桌面通道预览 1.2.3-desktop.1）。核心卖点一句话：**引擎不可用时，宿主编排的恢复界面（含插件市场内建的恢复面板）能力受限；本工具的差异是进程级的**——救援链跑在独立进程、独立端口，不依赖主引擎是否活着。
 
 ## 一、三个工具
 
@@ -45,7 +45,7 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 
 | 症状 | 入口 |
 | --- | --- |
-| 引擎在跑，但 3080 界面 / 插件页异常 | 3080 右下角 🛟 救援球，或从插件页进入 `http://127.0.0.1:3080/rescue` |
+| 引擎在跑，但 3080 界面 / 插件页异常 | 3080 右下角 🛟 救援球，或从插件页进入 `http://127.0.0.1:3080/rescue`；桌面版点击 🛟 打开官方右侧栏「快速检查与修复」卡片（右侧栏不可用回退 3081 外部控制台） |
 | 引擎起不来、3080 打不开 | `http://127.0.0.1:3081/`：自检 → 修复 → 启动 → 跳转带 token 的入口 URL |
 | 插件被禁用到界面起不来 | `http://127.0.0.1:3081/plugins` 直接 toggle（该页不依赖引擎） |
 | 某个插件把引擎打挂 | 3081 `/plugins` → mod 体检看 verdict → 禁用观察或卸载（带备份与验证） |
@@ -67,6 +67,8 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 - **宿主准入**：引擎内 `/rescue` 与 `/plugins-launcher` 走 `ctx.connection.requestRejection`（未认证 401 / Host・Origin 不符 403 / 判定异常 fail-closed 403）；从应用内进入正常，地址栏直开会被 403 拒绝。详见 [SECURITY.md](SECURITY.md) §4.4。
 - **DSH 0.3 上的鉴权（0.3.0-rc.2 实测）**：0.3 改为登录鉴权——`/rescue` 未登录返回 401（unauthorized），登录引擎后带 `dsh-auth-*` cookie 返回 200；`/plugins-launcher` 同样未登录 401、登录后 200（0.3 会话实测）。**3081 的独立救援页 `/rescue` 与 `/plugins` 不受影响**（独立进程），引擎起不来或未登录时照常用 3081。
 - **浮动救援球**：右下角 🛟，可拖动换位（位置记忆），设置页损坏时的入口。
+- **桌面版入口（1.3.0-rc.3 起）**：保留悬浮球与拖动；点击改为打开官方右侧栏「快速检查与修复」卡片（复用 `RescuePanel`），右侧栏不可用时回退 `http://127.0.0.1:3081/` 外部控制台；`/rescue` 不再作为桌面主入口（仍可直达应急）；web 端不回归。注意：桌面不会自动启动 3081/3082，当前右侧栏的 mod 体检入口仍会尝试打开 3081（见已知限制第 7 条）。
+- **桌面控制面只读（1.3.0-rc.3 起）**：`profiles/desktop` 下 3081/3082 不启动、不停止、不重启引擎（409 `desktop-managed`）；桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时，修复/插件增删改/更新等写操作只读（409 `desktop-locked`），应用完全退出后可离线修复与改插件；只读诊断/verify/preview 保留；web 行为不变。
 - **自动隔离**：可选开关（**默认关**），只隔离**连续失败达阈值**的插件；界面骨架与基础设施条目在保护集内，永不自动禁用。
 - **启动前自检**：`verifyProfile` / `fixProfile`——坏 bundle 会在启动阶段拖垮引擎，一键检查与隔离修复。
 - **运行期失败条目自动隔离**：启动失败后自动**解析启动日志 → 隔离失败条目 → 重试**；隔离行带备份可逆（3081 的「重启引擎」也会执行一次）。
@@ -96,6 +98,7 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 | GET | `/plugins-launcher` | 启动器入口信息（JSON；经宿主准入） |
 
 写接口（POST）需要同源 `Origin` + `X-DSH-PM-Token`（页面 meta 自动携带，不落盘、不写日志）；`/rescue` 与 `/plugins-launcher` 另经**宿主准入**（未认证 401、Host/Origin 不符 403、判定异常 fail-closed 403）。3082 还有 Host 校验前置（非回环 Host → 421），见 [SECURITY.md](SECURITY.md) §4.3。
+桌面 profile（`profiles/desktop`）下：引擎启动/停止/重启类写接口返回 **409 `desktop-managed`**；桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时，修复/插件增删改/更新等写接口返回 **409 `desktop-locked`**；读接口与 3081 `/preview` 演习保留。
 
 ## 七、工作原理
 
@@ -124,6 +127,9 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 2. **开机自启管理仅 Windows**（macOS / Linux 用 `--supervise` + 自己的服务管理器）。
 3. **端口不漂移是有意设计**：被占用即报错，需要你手工处理占用者或改端口。
 4. 3080 / 3081 / 3082 只绑回环地址，跨机器访问不在支持范围。
+5. **桌面 profile 下 3081/3082 控制面只读（1.3.0-rc.3 起）**：不启动/停止/重启引擎（409 `desktop-managed`）；桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时写操作只读（409 `desktop-locked`），应用完全退出后可离线修复与改插件；只读诊断/verify/preview 保留。这是设计行为而非故障，引擎启停请用官方桌面应用。
+6. **桌面启动前自检误报引擎内置 experimental bundle（1.3.0-rc.3 真机实测，待修）**：官方桌面 0.2.2-rc.5 的 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 与 `@deepseek-ai/dsh-experimental-forge-bundle` 内置在 `app.asar/dsh/node_modules`，而 preflight 未扫描该路径，会报「bundle 不可解析（包未安装或未声明 dsh.bundle），引擎将无法启动」。引擎实际可启动；**不要隔离/禁用**这两个官方 bundle。
+7. **桌面 mod 体检入口依赖 3081（待修）**：右侧栏「快速检查与修复」的 mod 体检入口仍指向 3081 控制台；桌面形态不自启 3081/3082，当前点击会被浏览器拒绝访问。可手动启动 3081 控制台，或等待后续按桌面能力隐藏/内置化。
 
 ## 十、逃生舱契约（W6）
 

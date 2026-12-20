@@ -259,9 +259,10 @@ const runApply = async (protocol, hostForm, { failList = false } = {}) => {
 	await dispose();
 	return { slots: injected.sort(), layout: injectCalls.includes("layout") };
 };
-const webSlots = ["settings.section", "sidebar.panellist", "main"].sort();
+const webSlots = ["settings.section", "sidebar.panellist", "main", "sidebar.right.pane.tab"].sort();
+const desktopSlots = ["sidebar.right.pane.tab"];
 const expectApply = (result, takeover, label) => {
-	ok(JSON.stringify(result.slots) === JSON.stringify(takeover ? webSlots : []), `${label}（槽位）`);
+	ok(JSON.stringify(result.slots) === JSON.stringify(takeover ? webSlots : desktopSlots), `${label}（槽位）`);
 	ok(result.layout === takeover, `${label}（layout 互操作）`);
 };
 expectApply(await runApply("http:", "web"), true, "apply：web 形态应注册三处插件页槽位");

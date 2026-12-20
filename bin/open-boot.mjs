@@ -71,7 +71,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createLockServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyProfile, fixProfile, isolateFailedEntries } from "../lib/preflight.mjs";
@@ -119,6 +119,9 @@ import { detectBackupCapability } from "../lib/backup-detect.mjs";
 import { snapshotProfile } from "../lib/profile-snapshot.mjs";
 // 1.2.0 体验同步：卸载后置条件与 3080 host 共用同一套判定（目标条件 + 仅新问题才算失败）。
 import { collectUninstallBaseline, evaluateUninstall, formatUninstallOutcome, pnpmRemoveArgs } from "../lib/uninstall-verify.mjs";
+// 1.3.0（P5 桌面控制面）：desktop profile 的引擎生命周期由桌面应用托管，持锁时 profile 只读。
+// 判定集中在 lib/desktop-console.mjs，与 3082 rescue-daemon 共用同一套口径与响应体。
+import { desktopConsoleStatus, engineManagementBlock, isDesktopLocked, isDesktopProfile, profileWriteBlock } from "../lib/desktop-console.mjs";
 
 const PROFILE_DEFAULT = join(homedir(), ".dsh", "profiles", "web");
 const SELF = fileURLToPath(import.meta.url);
@@ -210,6 +213,11 @@ function writeWatchdogState(args, state) {
  * @returns {Promise<{ok:boolean, skipped:boolean, decision:object, start?:object}>}
  */
 async function runWatchdogStart(args) {
+	// 1.3.0 P5：desktop profile 的引擎由桌面应用托管——看门狗不拉起、不写状态/意图。
+	const managed = engineManagementBlock(args.profile, "看门狗自动拉起引擎");
+	if (managed !== null) {
+		return { ok: false, skipped: true, decision: null, code: managed.code, message: managed.error };
+	}
 	const state = readWatchdogState(args);
 	const intent = readEngineIntent(args);
 	const decision = decideWatchdogAction({ now: Date.now(), engineOk: false, state, intent });
@@ -596,10 +604,13 @@ function stamp() {
 function supLog(args, message) {
 	const line = `[${stamp()}] ${message}`;
 	if (!args.quiet) console.log(line);
+	// 1.3.0 P5：desktop profile 不往 profile 目录写日志（应用持锁期间 profile 只读）。
+	if (isDesktopProfile(args.profile)) return;
 	try { appendFileSync(join(args.profile, SUP_LOG), line + "\n", "utf8"); } catch { /* 日志失败不影响主流程 */ }
 }
 
 function supLogRaw(args, line) {
+	if (isDesktopProfile(args.profile)) return;
 	try { appendFileSync(join(args.profile, SUP_LOG), `${line}\n`, "utf8"); } catch { /* ignore */ }
 }
 
@@ -828,6 +839,12 @@ function installCrashLogging(args) {
  * @param {object} [deps] 测试注入点：{ platform, execPath, plan, launch, probePort, probeFn, spawnFn }
  */
 export async function spawnBootWindow(args, deps = {}) {
+	// 1.3.0 P5：desktop profile 不许弹 dsh-boot 启动窗口（该窗口会自检/修复/启动引擎并写 profile）。
+	// 拦截发生在写 open-boot-window.command / .stderr.log 之前，持锁时零写入。
+	const managed = engineManagementBlock(args.profile, "弹窗启动引擎");
+	if (managed !== null) {
+		return { ok: false, code: managed.code, managedBy: managed.managedBy, message: managed.error, error: managed.error };
+	}
 	const bootScript = join(dirname(SELF), "dsh-boot.mjs");
 	if (!existsSync(bootScript)) return { ok: false, message: "缺少 bin/dsh-boot.mjs" };
 	// 窗口进程的 cwd 用稳定目录（审计③ L2）：不要把 cwd 留在本包/profile 目录里，
@@ -883,6 +900,12 @@ export async function spawnBootWindow(args, deps = {}) {
  * --no-window 时退回内部静默启动（含运行期失败条目隔离重试）。
  */
 async function boot(args, onLog = () => {}) {
+	// 1.3.0 P5：desktop profile 的引擎由桌面应用托管——不探测/不修复/不写快照/不写 engine-intent/不拉起。
+	const managed = engineManagementBlock(args.profile, "启动引擎");
+	if (managed !== null) {
+		onLog(managed.error);
+		return { ok: false, code: managed.code, desktop: true, shouldOpen: false, message: managed.error, error: managed.error };
+	}
 	// 引擎健康 = HTTP 握手 + 身份指纹（审计③ L4）：裸 TCP 可连不算"引擎就绪"
 	const health = await engineHealth(ENGINE_PORT);
 	if (health.ok) {
@@ -1078,8 +1101,12 @@ async function ensureServer(args) {
 	}
 
 	let logFd = null;
+	// 1.3.0 P5：desktop 持锁期间 profile 只读——启动器日志/pid 都不写 profile：
+	// 日志改落系统临时目录，pid 文件跳过（--ensure/--supervise 在桌面版运行中也能只读服役）。
+	const lockedDesktop = isDesktopLocked(args.profile);
+	const launcherLog = lockedDesktop ? join(tmpdir(), `open-boot-desktop-${args.port}.log`) : logPathOf(args);
 	try {
-		logFd = openSync(logPathOf(args), "a");
+		logFd = openSync(launcherLog, "a");
 		// 注意：这里**故意不用 windowsHide:true**。libuv 的 windowsHide 会设置
 		// STARTF_USESHOWWINDOW/SW_HIDE，而该状态会被子进程继承——那样下面 boot()
 		// 弹出的启动窗口也会是隐藏的（"平时隐藏、拉起引擎时弹窗"就失效了）。
@@ -1089,10 +1116,12 @@ async function ensureServer(args) {
 			cwd: resolveEngineCwd(args.cwd), detached: true, stdio: ["ignore", logFd, logFd]
 		});
 		child.unref();
-		writeFileSync(pidPathOf(args), JSON.stringify({
-			app: LAUNCHER_APP, pid: child.pid, port: args.port, profile: args.profile,
-			startedAt: new Date().toISOString(), launcherPid: process.pid
-		}) + "\n", "utf8");
+		if (!lockedDesktop) {
+			writeFileSync(pidPathOf(args), JSON.stringify({
+				app: LAUNCHER_APP, pid: child.pid, port: args.port, profile: args.profile,
+				startedAt: new Date().toISOString(), launcherPid: process.pid
+			}) + "\n", "utf8");
+		}
 		supLog(args, `已拉起启动器 pid ${child.pid}（cwd ${resolveEngineCwd(args.cwd)}）`);
 	} catch (error) {
 		supLog(args, `拉起失败：${error.message}`);
@@ -1103,7 +1132,7 @@ async function ensureServer(args) {
 
 	const up = await waitForEngine(args.port, 25000, 500, launcherHealth);
 	supLog(args, up ? `端口 ${args.port} 就绪（HTTP 握手通过）` : `端口 ${args.port} 超时未就绪（未通过 HTTP 握手）`);
-	return { ok: up, alreadyRunning: false, state: up ? "spawned" : "timeout", message: up ? `已在 ${args.port} 拉起启动器。` : `启动器在 25s 内未就绪，见 ${logPathOf(args)}` };
+	return { ok: up, alreadyRunning: false, state: up ? "spawned" : "timeout", message: up ? `已在 ${args.port} 拉起启动器。` : `启动器在 25s 内未就绪，见 ${launcherLog}` };
 }
 
 /**
@@ -1149,24 +1178,32 @@ async function supervise(args) {
 	let lastHeartbeatAt = 0;
 	let lastState = null;
 	let lastEngineOk = null;
+	let desktopNoted = false;
 	for (;;) {
 		try {
 			const result = await ensureServer(args);
 			// 1.2.0 E2（§3.7.4）：每个心跳做三项自启校验（Run 键 / .vbs 与 open-boot.mjs / 锁端口归属），
 			// 任一失败 → 进程内重建自启（不 spawn 外部进程）。防抖/停止/墓碑全在 lib/autostart-heal.mjs 里判定。
 			try {
-				await maybeHealAutostart(args);
+				// 1.3.0 P5：desktop profile 的引擎由桌面应用托管，不跑自启自愈（它会写 profile 的 .drydock 状态与 health.log）。
+				if (!isDesktopProfile(args.profile)) await maybeHealAutostart(args);
 			} catch (error) {
 				supLog(args, `【自启自愈】检查异常（不影响守护）：${error instanceof Error ? error.message : String(error)}`);
 			}
 			// 2026-11-28：守护除了"保证 3081 有服务"，现在也盯引擎健康（引擎掉线是本次事故的主症状）。
 			const engine = await engineHealth(ENGINE_PORT);
-			writeWatchdogState(args, applyHealthCheck(readWatchdogState(args), { now: Date.now(), engineOk: engine.ok }));
+			// 1.3.0 P5：desktop profile 持锁期间不写 .drydock/watchdog.json（profile 只读）。
+			if (!isDesktopProfile(args.profile)) {
+				writeWatchdogState(args, applyHealthCheck(readWatchdogState(args), { now: Date.now(), engineOk: engine.ok }));
+			}
 			if (engine.ok) {
 				// D（§14 六）：引擎被"不写 PID 文件"的路径替换过时，心跳顺手把 PID 文件刷成真实端口主人（只核对后刷新，不杀进程）。
-				const refreshed = refreshEnginePid(args.profile, ENGINE_PORT);
-				if (refreshed.ok && refreshed.changed) {
-					supLog(args, `【看门狗】PID 文件陈旧：已刷新为端口主人 pid ${refreshed.pid}（原记录 ${refreshed.previousPid ?? "无"}）。`);
+				// 1.3.0 P5：desktop profile 持锁只读，不刷新 profile 内 pid 文件。
+				if (!isDesktopProfile(args.profile)) {
+					const refreshed = refreshEnginePid(args.profile, ENGINE_PORT);
+					if (refreshed.ok && refreshed.changed) {
+						supLog(args, `【看门狗】PID 文件陈旧：已刷新为端口主人 pid ${refreshed.pid}（原记录 ${refreshed.previousPid ?? "无"}）。`);
+					}
 				}
 				// ── 1.2.0 A1（§3.1）：last-good 判定 ─────────────────────────────────
 				// 每次心跳都调（稳定窗口需要后续心跳"过窗口"）；lib 内部幂等，不会 churn。
@@ -1215,8 +1252,16 @@ async function supervise(args) {
 				lastHeartbeatAt = Date.now();
 			}
 			if (!engine.ok) {
-				// 判定/退避/上限全在 lib/watchdog.mjs（假时钟可单测）；这里只负责执行与落日志。
-				await runWatchdogStart(args);
+				// 1.3.0 P5：desktop profile 的引擎由桌面应用托管，看门狗不得自动拉起（也不写状态/意图）。
+				if (isDesktopProfile(args.profile)) {
+					if (!desktopNoted) {
+						supLog(args, `【看门狗】桌面 profile：引擎由桌面应用托管，跳过自动拉起（不 spawn/kill、不写状态）。`);
+						desktopNoted = true;
+					}
+				} else {
+					// 判定/退避/上限全在 lib/watchdog.mjs（假时钟可单测）；这里只负责执行与落日志。
+					await runWatchdogStart(args);
+				}
 			}
 			lastEngineOk = engine.ok;
 		} catch (error) {
@@ -1275,7 +1320,10 @@ async function reportStatus(args) {
 	const engineState = engine.ok ? "up" : engineTcp ? "occupied" : "down";
 	const entry = healthEntry({ ok: launcher.ok, bootState, port: args.port, engineState, enginePort: ENGINE_PORT });
 	const previous = readLastHealthEntry(args.profile);
-	const written = appendHealthLog(args.profile, entry);
+	// 1.3.0 P5 修正：desktop 应用运行中/持锁/探测失败（保守只读）都不写 health.log，状态照常打印。
+	const written = isDesktopLocked(args.profile)
+		? { ok: false, path: healthLogPath(args.profile), message: "桌面版运行中或无法确认已退出（只读）：未写 health.log" }
+		: appendHealthLog(args.profile, entry);
 	lines.push(`最近自检：${entry}${previous ? `（上一次：${previous}）` : "（此前无记录，本次为第一条）"}`);
 	lines.push(written.ok
 		? `自检日志：${written.path}（共 ${written.lines} 行；轮转保留最近 ${HEALTH_MAX_AGE_DAYS} 天 / 最多 ${HEALTH_MAX_LINES} 行）`
@@ -2609,6 +2657,9 @@ function listBundles(profile) {
 
 /** 启用/禁用一个 bundle：写前备份 → 改 dsh.profile.bundles → 原子写回（写失败时备份还在）。 */
 function setBundleEnabled(profile, name, enabled) {
+	// 1.3.0 P5：desktop profile 持锁期间拒绝写 package.json（函数级兜底，路由层也会先拦）。
+	const writeBlock = profileWriteBlock(profile, "启用/禁用插件");
+	if (writeBlock !== null) return writeBlock;
 	if (typeof name !== "string" || !name.trim()) return { ok: false, error: "bundle 名缺失" };
 	name = name.trim();
 	if (!enabled && isCoreBundle(name)) {
@@ -2827,6 +2878,9 @@ async function uninstallPackageTransactional(args, pkgName) {
 	const profile = args.profile;
 	const steps = [];
 	const step = (action, status, detail, rollback = null) => steps.push({ action, status, detail, rollback });
+	// 1.3.0 P5：desktop profile 持锁期间拒绝卸载（不 spawn pnpm、不写备份/清单/patch）。
+	const writeBlock = profileWriteBlock(profile, "卸载插件");
+	if (writeBlock !== null) return { ...writeBlock, steps };
 	if (!PKG_NAME_RE.test(pkgName)) return { ok: false, error: `非法包名：${pkgName}`, steps };
 	if (isCoreBundle()) return { ok: false, error: `${pkgName} 是引擎必需的核心组件，不允许卸载。`, steps };
 	const manifest = readProfileManifest(profile);
@@ -3005,6 +3059,9 @@ async function checkUpdates(args, { run = runPnpm, now = Date.now } = {}) {
 /** 更新单个用户插件（与卸载同一套 EBUSY 引导 + P1-3 fail-closed：握手失败但端口有监听者 → 拒绝）。 */
 async function updatePackage(args, pkgName) {
 	const profile = args.profile;
+	// 1.3.0 P5：desktop profile 持锁期间拒绝更新（不 spawn pnpm、不写 lockfile/node_modules）。
+	const writeBlock = profileWriteBlock(profile, "更新插件");
+	if (writeBlock !== null) return writeBlock;
 	if (!PKG_NAME_RE.test(pkgName)) return { ok: false, error: `非法包名：${pkgName}` };
 	if (isCoreBundle()) return { ok: false, error: `${pkgName} 是引擎必需的核心组件，更新请走引擎侧（主界面 → 插件管理）。` };
 	const manifest = readProfileManifest(profile);
@@ -3089,6 +3146,12 @@ function healthReport(args) {
  */
 async function restartEngine(args, flight, entered) {
 	try {
+		// 1.3.0 P5：desktop profile 的引擎由桌面应用托管——不写 intent、不停旧引擎、不拉新引擎。
+		// 重启语义 = 引导用户关闭并重新启动桌面应用。
+		const managed = engineManagementBlock(args.profile, "重启引擎");
+		if (managed !== null) {
+			return { ok: false, code: managed.code, message: managed.error, error: managed.error };
+		}
 		// 让守护在"重启进行中"让路（lib/watchdog.mjs 对 intent=restart 有 2 分钟窗口）；
 		// 重启失败时意图会陈旧，2 分钟后看门狗可以接手自动拉起，不会因为一次失败就永久停摆。
 		writeEngineIntent(args, "restart", { source: "plugins" });
@@ -4081,6 +4144,16 @@ function startServer(args) {
 		if (pathname === "/rescue/api" || pathname.startsWith("/rescue/api/")) {
 			const sub = pathname.slice("/rescue".length) || "/api/status";
 			if (req.method === "POST" && rejectWrite(req, res)) return;
+			// 1.3.0 P5：桌面 profile 的引擎启停/重启在进入 handleRescueApi 之前就拒绝——
+			// 不 spawn/kill、不写 engine-intent，返回 409 + desktop-managed 中文说明。
+			if (req.method === "POST" && (sub === "/api/start" || sub === "/api/stop" || sub === "/api/restart")) {
+				const action = sub === "/api/stop" ? "停止引擎" : sub === "/api/restart" ? "重启引擎" : "启动引擎";
+				const managed = engineManagementBlock(args.profile, action);
+				if (managed !== null) {
+					sendJson(res, managed.status, managed);
+					return;
+				}
+			}
 			await handleRescueApi(sub, req.method, req, res, url, rescueCtx);
 			// 2026-11-28：记录用户显式意图（只影响看门狗是否会自动拉起；写失败不影响救援响应本身）。
 			// 用户点「停止」后看门狗必须闭嘴；点「启动」/「重启」则恢复自动兜底。
@@ -4105,6 +4178,9 @@ function startServer(args) {
 		}
 		if (pathname === "/plugins/api/bundles" && req.method === "POST") {
 			if (rejectWrite(req, res)) return;
+			// 1.3.0 P5：desktop profile 持锁时只读——在解析请求体/触碰 profile 之前拒绝。
+			const writeBlock = profileWriteBlock(args.profile, "启用/禁用插件");
+			if (writeBlock !== null) { sendJson(res, writeBlock.status, writeBlock); return; }
 			const body = await readJsonBody(req);
 			if (body && body.timeout === true) { sendJson(res, 408, { ok: false, code: 408, error: "请求体读取超时（10s）：连接已断开。" }); return; }
 			if (!body) { sendJson(res, 400, { ok: false, error: "请求体不是合法 JSON（或超过 64KB）" }); return; }
@@ -4125,6 +4201,9 @@ function startServer(args) {
 		}
 		if (pathname === "/plugins/api/update" && req.method === "POST") {
 			if (rejectWrite(req, res)) return;
+			// 1.3.0 P5：desktop profile 持锁时只读（不进入单飞/pnpm 更新）。
+			const writeBlock = profileWriteBlock(args.profile, "更新插件");
+			if (writeBlock !== null) { sendJson(res, writeBlock.status, writeBlock); return; }
 			const body = await readJsonBody(req);
 			if (body && body.timeout === true) { sendJson(res, 408, { ok: false, code: 408, error: "请求体读取超时（10s）：连接已断开。" }); return; }
 			if (!body) { sendJson(res, 400, { ok: false, error: "请求体不是合法 JSON（或超过 64KB）" }); return; }
@@ -4145,6 +4224,9 @@ function startServer(args) {
 		}
 		if (pathname === "/plugins/api/uninstall" && req.method === "POST") {
 			if (rejectWrite(req, res)) return;
+			// 1.3.0 P5：desktop profile 持锁时只读（不进入单飞/pnpm 卸载事务）。
+			const writeBlock = profileWriteBlock(args.profile, "卸载插件");
+			if (writeBlock !== null) { sendJson(res, writeBlock.status, writeBlock); return; }
 			const body = await readJsonBody(req);
 			if (body && body.timeout === true) { sendJson(res, 408, { ok: false, code: 408, error: "请求体读取超时（10s）：连接已断开。" }); return; }
 			if (!body) { sendJson(res, 400, { ok: false, error: "请求体不是合法 JSON（或超过 64KB）" }); return; }
@@ -4172,6 +4254,9 @@ function startServer(args) {
 		}
 		if (pathname === "/plugins/api/engine/restart" && req.method === "POST") {
 			if (rejectWrite(req, res)) return;
+			// 1.3.0 P5：desktop profile 不代管引擎重启（不占用单飞、不停旧引擎、不拉新引擎）。
+			const managedRestart = engineManagementBlock(args.profile, "重启引擎");
+			if (managedRestart !== null) { sendJson(res, managedRestart.status, managedRestart); return; }
 			const enteredRestart = flight.tryEnter("open-boot:restart");
 			if (!enteredRestart.ok) {
 				sendJson(res, 409, { ok: false, code: 409, busy: true, error: `已有启动/重启流程在执行中（已进行 ${Math.round(enteredRestart.waited / 1000)}s），本次请求被拒。` });
@@ -4187,6 +4272,9 @@ function startServer(args) {
 		if (pathname === "/api/launcher/stop" && req.method === "POST") {
 			// 1.0.0-rc.1 用户可控启停：优雅退出本启动器并清理 pid 文件（引擎不受影响）。
 			if (rejectWrite(req, res)) return;
+			// 1.3.0 P5：desktop profile 持锁时退出会清理 profile 里的 pid 文件，先按只读拒绝。
+			const stopBlock = profileWriteBlock(args.profile, "停止启动器并清理 pid 文件");
+			if (stopBlock !== null) { sendJson(res, stopBlock.status, stopBlock); return; }
 			sendJson(res, 200, { ok: true, pid: process.pid, message: `启动器（pid ${process.pid}）将在 1s 内退出；pid 文件已清理。引擎与浏览器本页不受影响，重新打开 ${args.port} 会重新拉起启动器。` });
 			setTimeout(() => {
 				// pid 文件可能已被新实例覆写：只有内容仍是本进程时才清理，避免误删别人的归属记录
@@ -4201,6 +4289,9 @@ function startServer(args) {
 		}
 		if (pathname === "/api/boot" && req.method === "POST") {
 			if (rejectWrite(req, res)) return;
+			// 1.3.0 P5：desktop profile 不代管引擎启动（在占用单飞/调用 boot 之前拦截，零写入）。
+			const managedBoot = engineManagementBlock(args.profile, "启动引擎");
+			if (managedBoot !== null) { sendJson(res, managedBoot.status, managedBoot); return; }
 			const entered = flight.tryEnter("open-boot:/api/boot");
 			if (!entered.ok) {
 				// L11 ③：并发第二个写请求 → 409（不会重复拉起引擎/重复弹窗）
@@ -4248,6 +4339,8 @@ function startServer(args) {
 				},
 				pluginsPage: "/plugins", pluginsApiPrefix: "/plugins/api",
 				dshLauncherCmd: launcherCmdPath,
+				// 1.3.0 P5：桌面控制面状态（desktop 判定的只读快照，供页面/诊断展示）
+				desktop: desktopConsoleStatus(args.profile),
 				rescuePage: "/rescue", rescueApiPrefix: "/rescue/api", previewPage: "/preview", previewApiPrefix: "/preview/api"
 			});
 			return;
@@ -4414,6 +4507,8 @@ export {
 	// 1.1.0 测试面：3081 兜底页的列表分类（必须与 3080 管理台同口径，见 test-mod-list.mjs）
 	classifyProfileBundles, isCoreBundle, listBundles, setBundleEnabled, refreshOfficialCatalog,
 	uninstallPackageTransactional, updatePackage, checkUpdates, healthReport, restartEngine, ensureLauncherCmd,
+	// 1.3.0 P5 桌面控制面测试面：启动流程 / 看门狗直达拉起（desktop 下必须零 spawn 提前返回）
+	boot, runWatchdogStart,
 	// 1.0.3 任务 C 测试面：Host 校验 / 安全响应头 / 有界缓冲 / updates 缓存
 	isAllowedHost, SECURITY_HEADERS, PNPM_OUTPUT_CAP, createBoundedBuffer, lockfileStamp, resetUpdatesCacheForTests,
 	// U1 测试面：兜底页 HTML 静态断言（test-ux.mjs）直接检查页面结构，不用起浏览器
