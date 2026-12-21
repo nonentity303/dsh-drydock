@@ -45,6 +45,14 @@ dsh web
 - **不想装进 profile？** `npx dsh-drydock` 起 3081 启动器 · `npx dsh-drydock-boot --repair-only` 命令行自检修复 · `npx dsh-drydock-rescue` 起 3082 备份救援。
 - **它自己怎么升级？** 管理台「预演并更新」先在隔离环境预演、通过才装；或 `npx dsh-drydock-update --check | --fetch | --now | --later`（只认 https + SRI，失败自动回滚）。→ [docs/自更新.md](docs/自更新.md)
 
+## 权限与数据边界（一句话版）
+
+- **只动本机 profile**：读写限于当前 profile 目录（`~/.dsh/profiles/<名字>/package.json`、`cordis.patch.yml`、`plugin-manager.json`、`node_modules/`、`vendor/downloads/`）与 `$DSH_HOME/downloads/`；写盘前先留 `.rescue-bak-*` 备份，临时文件 + 改名原子落盘。
+- **不碰凭据与会话**：不读取、不打包、不上传会话内容、`settings.yaml`、`.credentials.yaml`（API Key）；备份包只含白名单 5 个配置文件（`package.json`、`cordis.patch.yml`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`plugin-manager.json`）。
+- **没有账号、没有云端、没有遥测**：更新源（npm registry / GitHub / 自定义源）只查询版本与下载归档，不上传本地数据。
+- **只绑本机回环**：端口 3080 / 3081 / 3082 / 4081 仅监听 `127.0.0.1`；开机自启注册表项只在显式 `--install-autostart` 时写入。
+- 完整口径见 [docs/SECURITY.md](docs/SECURITY.md)「一、权限与数据范围」。
+
 ## 功能总览
 
 | 能力 | 一句话 | 细节 |
