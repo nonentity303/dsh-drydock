@@ -139,7 +139,7 @@ const skipped = [];
 const SANDBOX_NOTE = "沙箱边界：Node 管道子进程被拒（reg/netstat/tasklist EPERM）→ 需在沙箱外复跑";
 
 /**
- * SKIP 的分类计数（t5 终审 F-3）：输出必须能回答"为什么跳"，而不是一句笼统的 SKIP。
+ * SKIP 的分类计数：输出必须能回答"为什么跳"，而不是一句笼统的 SKIP。
  * 三个桶：沙箱边界（管道/文件系统） / 环境缺失 / 其它。
  */
 const SKIP_KINDS = {
@@ -161,7 +161,7 @@ function recordSkip(message, kind = "其它") {
 }
 
 /**
- * 沙箱边界的**可证伪**判据（t5 终审 F-3）：只有**错误码/错误串白名单**命中才算边界。
+ * 沙箱边界的**可证伪**判据：只有**错误码/错误串白名单**命中才算边界。
  * 白名单来自实测的两种边界：① 命名管道被拒（spawn EPERM/EACCES）；② 文件沙箱拒绝工作区外的写
  * （npm 缓存目录 EPERM/EACCES）。白名单之外的一律**仍然 FAIL** —— 判据不是"失败就跳过"。
  */
@@ -256,7 +256,7 @@ const skipOk = (name, cond, detail = "", kind = "沙箱边界（管道 stdio EPE
 	recordSkip(`${name}${detail ? ` — ${detail}` : ""}（${SANDBOX_NOTE}）`, kind);
 };
 
-// t5 终审 F-3 的**负控自检**：判据必须可证伪 —— 人为造非沙箱错误 → 必须仍记 FAIL；
+// **负控自检**：判据必须可证伪 —— 人为造非沙箱错误 → 必须仍记 FAIL；
 // 只有白名单命中的沙箱错误才降级为 SKIP。样本在断言后立即回滚（不污染本次结果与计数）。
 {
 	const failuresBefore = failures.length;
@@ -873,7 +873,7 @@ ok("enginectl.guardWriteRequest: 同源 + 正确令牌 → 通过（null）",
 ok("enginectl.guardWriteRequest: 无 Origin（本地工具/非浏览器）+ 正确令牌 → 通过",
 	guardWriteRequest({ headers: { "x-dsh-pm-token": tokenA } }, { port: 3099, token: tokenA }) === null);
 
-// F1（t8 终审）：同机同端口的三个等价主机名都要被接受 —— 否则用户用 http://localhost:3081/ 打开启动页时，
+// 同机同端口的三个等价主机名都要被接受 —— 否则用户用 http://localhost:3081/ 打开启动页时，
 // 页面自身的 POST /api/boot 会被判成"跨站来源"→403，"打开浏览器即自动启动"在 localhost 入口直接失效。
 ok("enginectl.allowedOriginsOf: 白名单 = 127.0.0.1 / localhost / [::1] 且端口一致",
 	JSON.stringify(allowedOriginsOf(3099)) === JSON.stringify(["http://127.0.0.1:3099", "http://localhost:3099", "http://[::1]:3099"]),
@@ -1559,7 +1559,7 @@ try {
 	ok("R13: 没有 .open-boot.pid 时明确提示「无可定位的守护」且 exit 0（幂等）",
 		freshRun.code === 0 && /无可定位的守护/.test(freshRun.stdout), `exit=${freshRun.code} out=${freshRun.stdout.replace(/\s+/g, " ").slice(0, 160)}`);
 
-	// 8.5 F2（t8 终审）：探测能力缺失 ≠ 没有守护。用**桩注入**确定性覆盖两种情形，
+	// 8.5：探测能力缺失 ≠ 没有守护。用**桩注入**确定性覆盖两种情形，
 	// 不依赖真实 netstat/tasklist（在沙箱里它们本来就被拦，桩让两个方向都可在本会话复现）。
 	const f2PidFile = (dir, port) => writeFileSync(join(dir, ".open-boot.pid"), JSON.stringify({
 		app: "dsh-open-boot", pid: process.pid, port, profile: dir, startedAt: new Date().toISOString()
@@ -1710,7 +1710,7 @@ try {
 		ok("L11: 本页同源 + 正确令牌 → 200（正常路径可用）",
 			okWrite.status === 200 && typeof okWrite.json?.ok === "boolean", `status=${okWrite.status} ok=${okWrite.json?.ok}`);
 
-		// F1（t8 终审）：`http://localhost:<port>/` 也是"本页"——页面自身的写请求不能再被判跨站
+		// `http://localhost:<port>/` 也是"本页"——页面自身的写请求不能再被判跨站
 		const localBase = `http://localhost:${l11Port}`;
 		const localPage = (await getText(`${localBase}/`)).text;
 		const localToken = tokenFromHtml(localPage);
@@ -3312,7 +3312,7 @@ for (const dir of tempDirs) {
 	try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 
-// SKIP 分类计数（t5 终审 F-3）：无条件打印 —— 读者一眼能看到覆盖边界与"为什么跳"。
+// SKIP 分类计数：无条件打印 —— 读者一眼能看到覆盖边界与"为什么跳"。
 console.log(`\nSKIP 分类计数：${Object.entries(SKIP_KINDS).map(([kind, n]) => `${kind}=${n}`).join(" / ")}（共 ${skipped.length} 条；沙箱边界类不计入失败，非边界类会照常 FAIL）`);
 console.log(REAL_REG_TESTS
 	? `注册表作用域：真实 Run 键（DSH_PM_REAL_REGISTRY_TESTS=1，已 export 备份 + 逐值还原断言）`
