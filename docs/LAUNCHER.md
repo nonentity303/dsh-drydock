@@ -4,7 +4,7 @@
 > 进程与槽位架构见 [ARCHITECTURE.md](ARCHITECTURE.md)；发布流程见 [RELEASING.md](RELEASING.md)；用法速查见仓库根 [README.md](../README.md)。
 >
 > **口径冻结**：v0.9.1（R7 端口分工 / R13 `--uninstall` / L11 写接口防护 / P1-5 健康留痕）。
-> 含 t12 对 t8 终审 F1/F2 的修订：**`--uninstall` 退出码三档（0/1/2）**、**写接口同源白名单加入 `localhost` 与 `[::1]`**。
+> 含后续修订：**`--uninstall` 退出码三档（0/1/2）**、**写接口同源白名单加入 `localhost` 与 `[::1]`**。
 > 命令、端口、退出码已与实现逐条核对（核对表见 §10）；括号里的行号是 2026-10 工作树快照，符号名是稳定锚点。
 
 ## 1. 三个命令
@@ -128,7 +128,7 @@ Windows 双击等价物是**包内** `bin\dsh-boot.cmd`（只显示进度，引�
 | `/rescue/api/fix\|stop`、`/api/fix\|stop` | POST | **403** | **401** | — |
 | `/api/status`、`/api/verify`、`/rescue/api/status\|verify`、`GET /plugins/api/{bundles,updates,health}` | GET | 不校验 | 不校验 | — |
 
-- **同源白名单 = 同机同端口的三种等价写法**（`allowedOriginsOf`）：`http://127.0.0.1:<端口>`、`http://localhost:<端口>`、`http://[::1]:<端口>`。三者都指向本机回环，所以从 `http://localhost:3081/` 打开的启动页与 `127.0.0.1` **完全等价**（页内 `POST /api/boot` 带的是 `Origin: http://localhost:3081`）——以前只认 `127.0.0.1` 时，用户在自己机器上用 `localhost` 打开反而被判"跨站"→ 403（t8 终审 F1，已修）。
+- **同源白名单 = 同机同端口的三种等价写法**（`allowedOriginsOf`）：`http://127.0.0.1:<端口>`、`http://localhost:<端口>`、`http://[::1]:<端口>`。三者都指向本机回环，所以从 `http://localhost:3081/` 打开的启动页与 `127.0.0.1` **完全等价**（页内 `POST /api/boot` 带的是 `Origin: http://localhost:3081`）——以前只认 `127.0.0.1` 时，用户在自己机器上用 `localhost` 打开反而被判"跨站"→ 403（已修）。
 - **端口必须一致**：`http://localhost:<别的端口>` 或任何第三方域名一律 **403**。
 - **不按 `Host` 头派生白名单、也不因"没有 `Origin`"就放行**：跨站页面能伪造 `Host`/`Referer`，也能发不带 `Origin` 的简单请求；按它们放开等于把"只允许本机自身页面"降级成"任意网页都能触发启动/隔离/杀引擎"（DNS rebinding 面）。缺 `Origin`（非浏览器 / 本地工具）**仍然必须带令牌**，否则 401。
 - 令牌：服务启动时 `randomBytes(24)` → 48 位 hex，只注入页面 `<meta name="dsh-pm-token">` 与请求头 `X-DSH-PM-Token`（常量时间比较）；**不写日志、不落盘**，每次启动都不同。
