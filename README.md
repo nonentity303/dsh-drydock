@@ -3,11 +3,9 @@
 # DSH 引擎船坞（dsh-drydock）
 
 > **引擎的备用船坞：熄火时能靠岸，坏了能修，改错了能退。**
->
 > DSH 起不来时，独立入口仍然在：启动前自检、坏插件隔离、引擎拉起与救援（3081 / 3082），以及一个顺手的插件管理台。官方与插件市场负责「装进来」；船坞负责「装完之后」——**装坏了能撤，引擎崩了能救**。
 
-![dsh](https://img.shields.io/badge/dsh-0.1.7%20~%200.2.x-blue) ![license](https://img.shields.io/badge/license-MIT-green)
-![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) ![npm](https://img.shields.io/npm/dt/dsh-drydock)
+![dsh](https://img.shields.io/badge/dsh-0.1.7%20~%200.2.x-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) ![npm](https://img.shields.io/npm/dt/dsh-drydock)
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows / macOS / Linux）
 >
@@ -39,19 +37,13 @@ dsh web
 
 离线包下载页：[Releases](https://github.com/nonentity303/dsh-drydock/releases) —— 网页通道选 `v1.2.3` 的 `dsh-drydock-1.2.3.tgz`；桌面通道选 Pre-release `v1.2.3-desktop.1` 的 `dsh-drydock-1.2.3-desktop.1.tgz`。
 
-网页版装好后两个入口：**3080 侧边栏「插件管理」**（接管引擎内置插件页）与 **3081 兜底页** `http://127.0.0.1:3081/plugins`；浏览器主页设为 `http://127.0.0.1:3081/` = 打开即自检 → 修复 → 启动。
-桌面版装好后：**官方插件页保留**（drydock 以插件行显示），不再注册侧边栏「插件管理」入口；救援球 🛟 与诊断/救援后端仍在。桌面入口与命令见 [docs/能力总览.md](docs/能力总览.md) §七。
+网页版装好后两个入口：**3080 侧边栏「插件管理」**（接管引擎内置插件页）与 **3081 兜底页** `http://127.0.0.1:3081/plugins`（主页设 `http://127.0.0.1:3081/` = 打开即自检 → 修复 → 启动）；桌面版装好后 **官方插件页保留**（drydock 以插件行显示），不再注册侧边栏「插件管理」入口，救援球 🛟 与诊断/救援后端仍在（见 [docs/能力总览.md](docs/能力总览.md) §七）。
 
-- **不想装进 profile？** `npx dsh-drydock` 起 3081 启动器 · `npx dsh-drydock-boot --repair-only` 命令行自检修复 · `npx dsh-drydock-rescue` 起 3082 备份救援。
-- **它自己怎么升级？** 管理台「预演并更新」先在隔离环境预演、通过才装；或 `npx dsh-drydock-update --check | --fetch | --now | --later`（只认 https + SRI，失败自动回滚）。→ [docs/自更新.md](docs/自更新.md)
+- **不想装进 profile？** `npx dsh-drydock` 起 3081 启动器 · `npx dsh-drydock-boot --repair-only` 命令行自检修复 · `npx dsh-drydock-rescue` 起 3082 备份救援。**它自己怎么升级？** 管理台「预演并更新」先在隔离环境预演、通过才装；或 `npx dsh-drydock-update --check | --fetch | --now | --later`（只认 https + SRI，失败自动回滚）→ [docs/自更新.md](docs/自更新.md)。
 
 ## 权限与数据边界（一句话版）
 
-- **只动本机 profile**：读写限于当前 profile 目录（`~/.dsh/profiles/<名字>/package.json`、`cordis.patch.yml`、`plugin-manager.json`、`node_modules/`、`vendor/downloads/`）与 `$DSH_HOME/downloads/`；写盘前先留 `.rescue-bak-*` 备份，临时文件 + 改名原子落盘。
-- **不碰凭据与会话**：不读取、不打包、不上传会话内容、`settings.yaml`、`.credentials.yaml`（API Key）；备份包只含白名单 5 个配置文件（`package.json`、`cordis.patch.yml`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`plugin-manager.json`）。
-- **没有账号、没有云端、没有遥测**：更新源（npm registry / GitHub / 自定义源）只查询版本与下载归档，不上传本地数据。
-- **只绑本机回环**：端口 3080 / 3081 / 3082 / 4081 仅监听 `127.0.0.1`；开机自启注册表项只在显式 `--install-autostart` 时写入。
-- 完整口径见 [docs/SECURITY.md](docs/SECURITY.md)「一、权限与数据范围」。
+- **只动本机 profile，不碰凭据与会话**：读写限于当前 profile 下的 `package.json`、`cordis.patch.yml`、`plugin-manager.json`、`node_modules/`、`vendor/downloads/` 与 `$DSH_HOME/downloads/`（写前留 `.rescue-bak-*` 备份）；不读取/不打包/不上传会话内容、`settings.yaml`、`.credentials.yaml`（API Key）；无账号、无云端、无遥测；只绑 `127.0.0.1` 回环；自启注册表项仅显式 `--install-autostart` 写入。完整口径见 [docs/SECURITY.md](docs/SECURITY.md)「一、权限与数据范围」。
 
 ## 功能总览
 
