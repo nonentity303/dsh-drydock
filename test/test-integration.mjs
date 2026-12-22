@@ -19,8 +19,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * 受限环境（DSH 文件沙箱禁止子进程使用管道 stdio）下降级执行外部命令：
  * 先按常规捕获输出；若 spawn 因管道被拒（EPERM）→ 用「继承 stdio」重跑一次（无捕获、无副作用，
  * 因为管道被拒时子进程从未启动）。正常环境（CI / 普通 shell）行为不变。
- * 判定口径与 lib/index.js 的 spawnPnpm 降级完全一致（EPERM 且无退出码才算「没起来」），
- * 因此受限环境下测试与宿主走的是同一条退化路径；设计的 ①–⑤ 说明见 lib/index.js 的 spawnPnpm。
+ * 判定口径与 lib/index.js 的 spawnPnpm 降级一致（EPERM 且无退出码才算「没起来」），
+ * 因此受限环境下测试与宿主走的是同一条退化路径；行为说明见 lib/index.js 的 spawnPnpm。
  */
 const runExternal = (command, args, options = {}) => {
 	try {

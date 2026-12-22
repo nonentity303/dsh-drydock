@@ -2052,7 +2052,7 @@ function uninstallAutostart(args, deps = {}) {
  *   ③ 进程镜像：必须是 node（`node` / `node.exe`）。
  * 另外：**绝不**用 `taskkill /T`（审计③ 装机教训：`/T` 会连整棵树一起杀掉），只用 `process.kill(pid)`。
  *
- * 探测可用性（t8 终审 F2）：三重校验依赖 netstat（端口归属）与 tasklist（进程镜像）。
+ * 探测可用性：三重校验依赖 netstat（端口归属）与 tasklist（进程镜像）。
  * 这两个探测**可能被环境拦截**（受限会话、命令不存在）：此时"读不到"≠"没有守护"。
  * 因此每个候选进程都带 `verified`：
  *   - `verified=true`  → 探测成功：`owned=true` 可停；`owned=false` 是"**确认非本进程/确认已不存在**"，可安全清理；
@@ -2136,7 +2136,7 @@ async function stopOwnedPid(pid, { timeoutMs = 6000 } = {}) {
  * `--uninstall`（R13，冻结契约）：卸载启动器在本 profile 留下的全部痕迹。
  * 顺序很重要：**先停常驻守护**（否则它 60s 内会把启动器再拉起来），再停启动器服务。
  *
- * 退出码（t8 终审 F2 起）：
+ * 退出码：
  *   0 = 完成（含"无可清理项"、"归属校验不通过而跳过他人进程"）；
  *   1 = 清理过程出错（注册表删除失败 / shim 删不掉 / 已确认的进程停不下来 / pid 文件删不掉）；
  *   2 = **归属未确认**：netstat/tasklist 探测不可用 → 未停止任何进程、**保留 pid 文件**、

@@ -393,7 +393,7 @@ try {
 	process.exitCode = 1;
 }
 
-// ---- 8b.（终审回归）GitHub 兜底条目必须能渲染（description 是字符串、无 version/npm），且追加按名去重
+// ---- 8b. GitHub 兜底条目必须能渲染（description 是字符串、无 version/npm），且追加按名去重
 let marketFallbackShapeError = null;
 try {
 	const rootFb = document.createElement("div");
