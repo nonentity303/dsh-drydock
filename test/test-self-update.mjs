@@ -24,34 +24,43 @@ import {
 	PHASES,
 	RECEIPT_KEEP,
 	RECEIPT_SCHEMA,
+	SELF_UPDATE_LOCK_TTL_MS,
 	SELF_UPDATE_SCHEMA,
+	acquireSelfUpdateLock,
 	canSelfApply,
 	checkForUpdate,
 	decide,
 	distTagForForm,
-	evaluateCandidate,
 	engineDeps,
+	evaluateCandidate,
+	handoffSelfUpdateLock,
 	isStaleState,
 	localCandidate,
+	lockPath,
 	nowPreflight,
 	profileNameOf,
 	promptText,
 	readLatestReceipt,
 	readReceipts,
+	readSelfUpdateLock,
 	readSelfUpdateStatus,
 	readState,
 	receiptId,
 	receiptSummary,
 	receiptsDir,
+	releaseSelfUpdateLock,
 	runWorker,
 	scrubReceipt,
+	selfUpdateTestSpec,
 	spawnDetachedWorker,
 	stageCandidate,
 	statePath,
 	statusText,
+	testResultReusable,
 	writeReceipt,
 	writeState
 } from "../lib/self-update.mjs";
+import { parseEngineProcessFacts } from "../lib/enginectl.mjs";
 import { parseArgs } from "../bin/drydock-update.mjs";
 
 const results = [];
@@ -265,7 +274,9 @@ function makeRecorder({ failInstall = false, unhealthy = false, startThrows = fa
 			calls.push({ kind: "start" });
 			// startThrows：模拟 1.1.2 的真实缺陷 —— startEngine 收到错误参数形状直接抛错
 			if (startThrows) throw new Error('The "path" argument must be of type string. Received undefined');
-			return { ok: true, message: "已起" };
+			// 1.2.5（W-9）：startEngine 自己等端口就绪（enginectl 内部 waitForEngine，最多 20s），
+			// runWorker 不再调第二层 waitForEngine；不健康由 startEngine 返回 ok:false 表达。
+			return unhealthy ? { ok: false, message: "引擎未能就绪" } : { ok: true, message: "已起" };
 		},
 		waitForEngine: async () => {
 			calls.push({ kind: "wait" });
@@ -405,6 +416,9 @@ await verify("新版本重启后不健康 → 回滚并落 failed（不让用户
 	const rollbacks = calls.filter((c) => c.kind === "run").filter((c) => c.args.join(" ").includes("@1.1.0-desktop.1"));
 	eq(rollbacks.length, 1, "回滚一次");
 	eq(readState({ dshHome: DSH_HOME }).phase, "failed", "落 failed");
+	// 1.2.5（W-9）：只等一层 —— 不再出现第二次 wait；start 两次（新版本失败一次 + 回滚后拉起旧版本一次）
+	eq(calls.filter((c) => c.kind === "wait").length, 0, "无第二层 waitForEngine");
+	eq(calls.filter((c) => c.kind === "start").length, 2, "start 两次");
 });
 
 await verify("桌面形态 worker 直接拒绝（不碰引擎、不装东西）", async () => {
@@ -848,11 +862,166 @@ await verify("1.2.4：--worker/--log 被 parseArgs 识别（--log 取值，不�
 await verify("1.2.4：worker --log 把「没有待处理更新」写进日志文件（WMI 无 stdout 也能留痕）", () => {
 	const home = join(TMP, "worker-log-home");
 	const logFile = join(TMP, "worker-log", "self-update-worker.log");
-	const r = spawnSync(process.execPath, ["bin/drydock-update.mjs", "--worker", "--home", home, "--log", logFile], { encoding: "utf8", timeout: 30000 });
-	eq(r.status, 1, "exit code");
+	// 沙箱里 node 的管道 stdio 会被拒（spawn EPERM）；这里只关心退出码与日志文件，用 ignore 即可。
+	const r = spawnSync(process.execPath, ["bin/drydock-update.mjs", "--worker", "--home", home, "--log", logFile], { timeout: 30000, stdio: "ignore" });
+	eq(r.status, 1, `exit code（${r.error ?? "ok"}）`);
 	if (!existsSync(logFile)) throw new Error("--log 文件未创建");
 	const text = readFileSync(logFile, "utf8");
 	if (!text.includes("没有待处理更新")) throw new Error(`日志内容缺失：${JSON.stringify(text)}`);
+});
+
+// ── 1.2.5：预演结果复用（P1-1/W-1）+ 更新锁（P1-7/W-3）+ 单层等待（P1-6/W-9）──
+await verify("1.2.5：selfUpdateTestSpec / testResultReusable（同 spec + 10 分钟内 ok 才复用）", () => {
+	const s = baseState({ targetVersion: "1.2.5" });
+	eq(selfUpdateTestSpec(s), "dsh-drydock@1.2.5", "spec");
+	eq(selfUpdateTestSpec({ ...s, targetVersion: "" }), null, "空版本");
+	const now = 10_000_000;
+	const fresh = { ...s, testResult: { ok: true, spec: "dsh-drydock@1.2.5", at: now - 60_000 } };
+	eq(testResultReusable(fresh, { now }), true, "新鲜可复用");
+	eq(testResultReusable(fresh, { now: now + 11 * 60_000 }), false, "超 TTL");
+	eq(testResultReusable({ ...fresh, targetVersion: "1.2.6" }, { now }), false, "spec 不符");
+	eq(testResultReusable({ ...fresh, testResult: { ...fresh.testResult, ok: false } }, { now }), false, "ok=false");
+	eq(testResultReusable({ ...fresh, testResult: { ...fresh.testResult, at: now + 60_000 } }, { now }), false, "未来时间");
+	eq(testResultReusable(null, { now }), false, "null");
+	return "spec + 10 分钟 TTL";
+});
+
+await verify("1.2.5（W-1）：--already-tested + 新鲜同 spec → 跳过 shadow，回执 cleanup=reused", async () => {
+	const now = Date.now();
+	const state = baseState({ testResult: { ok: true, spec: "dsh-drydock@1.2.0", at: now - 5000 } });
+	writeState(state, { dshHome: DSH_HOME });
+	const { calls, deps } = makeRecorder();
+	const r = await runWorker({
+		state: readState({ dshHome: DSH_HOME }),
+		dshHome: DSH_HOME,
+		profileDir: join(DSH_HOME, "profiles", "web"),
+		deps: { ...deps, alreadyTested: true }
+	});
+	eq(r.ok, true, "升级成功");
+	eq(calls.filter((c) => c.kind === "shadow").length, 0, "shadow 未调用");
+	eq(r.receipt.shadow, { ok: null, ms: 0, port: null, cleanup: "reused" }, "shadow 回执");
+	if (!calls.some((c) => c.kind === "stop")) throw new Error("仍应停引擎安装");
+	return "cleanup=reused";
+});
+
+await verify("1.2.5（W-1）：无 --already-tested / spec 不符 / 过期 / ok:false → 照常重跑 shadow（fail-closed）", async () => {
+	const now = Date.now();
+	const cases = [
+		["无标志", false, { ok: true, spec: "dsh-drydock@1.2.0", at: now - 5000 }],
+		["spec 不符", true, { ok: true, spec: "dsh-drydock@9.9.9", at: now - 5000 }],
+		["过期", true, { ok: true, spec: "dsh-drydock@1.2.0", at: now - 11 * 60_000 }],
+		["ok:false", true, { ok: false, spec: "dsh-drydock@1.2.0", at: now - 5000 }]
+	];
+	for (const [label, flag, testResult] of cases) {
+		writeState(baseState({ testResult }), { dshHome: DSH_HOME });
+		const { calls, deps } = makeRecorder();
+		const r = await runWorker({
+			state: readState({ dshHome: DSH_HOME }),
+			dshHome: DSH_HOME,
+			profileDir: join(DSH_HOME, "profiles", "web"),
+			deps: { ...deps, alreadyTested: flag }
+		});
+		eq(r.ok, true, label);
+		eq(calls.filter((c) => c.kind === "shadow").length, 1, `${label} 应重跑`);
+		eq(r.receipt.shadow.cleanup, "removed", `${label} cleanup`);
+	}
+	return "4 种情形都重跑";
+});
+
+await verify("1.2.5（W-3）：更新锁 CLI 互斥 + worker 接管 CLI + 活 worker 互斥 + 死 pid/超租约可接管", () => {
+	const home = join(TMP, "lock-home");
+	mkdirSync(home, { recursive: true });
+	const first = acquireSelfUpdateLock({ dshHome: home, role: "cli", pid: process.pid, target: "1.2.0" });
+	eq(first.ok, true, "首次加锁");
+	const reentrant = acquireSelfUpdateLock({ dshHome: home, role: "cli", pid: process.pid });
+	eq([reentrant.ok, reentrant.alreadyHeld], [true, true], "同 pid 幂等");
+	const other = acquireSelfUpdateLock({ dshHome: home, role: "cli", pid: process.ppid });
+	eq([other.ok, other.code], [false, "lock-active"], "另一个 CLI 被拒");
+	eq(lockPath(home), join(home, ".drydock", "self-update.lock"), "锁路径");
+	const handoff = handoffSelfUpdateLock({ dshHome: home, fromPid: process.pid, toPid: process.ppid, target: "1.2.0" });
+	eq(handoff.ok, true, "交接给 worker");
+	eq([readSelfUpdateLock({ dshHome: home }).role, readSelfUpdateLock({ dshHome: home }).pid], ["worker", process.ppid], "锁角色/pid");
+	const rival = acquireSelfUpdateLock({ dshHome: home, role: "worker", pid: process.pid });
+	eq([rival.ok, rival.code], [false, "lock-active"], "另一个 worker 被拒");
+	eq(releaseSelfUpdateLock({ dshHome: home, pid: process.pid }).ok, false, "非持有者不删锁");
+	eq(releaseSelfUpdateLock({ dshHome: home, pid: process.ppid }).ok, true, "持有者释放");
+	eq(readSelfUpdateLock({ dshHome: home }), null, "释放后无锁");
+	writeFileSync(lockPath(home), JSON.stringify({ schema: "drydock-self-update-lock/1", role: "worker", pid: 99999999, startedAt: new Date().toISOString(), startedAtMs: Date.now() }));
+	const dead = acquireSelfUpdateLock({ dshHome: home, role: "cli", pid: process.pid });
+	eq([dead.ok, dead.takenOver], [true, true], "死 pid 锁可接管");
+	releaseSelfUpdateLock({ dshHome: home, pid: process.pid });
+	writeFileSync(lockPath(home), JSON.stringify({ schema: "drydock-self-update-lock/1", role: "worker", pid: process.ppid, startedAt: new Date(0).toISOString(), startedAtMs: 0 }));
+	const expired = acquireSelfUpdateLock({ dshHome: home, role: "worker", pid: process.pid, now: () => SELF_UPDATE_LOCK_TTL_MS + 1 });
+	eq([expired.ok, expired.takenOver], [true, true], "超租约可接管");
+	releaseSelfUpdateLock({ dshHome: home, pid: process.pid });
+	return "锁语义";
+});
+
+await verify("1.2.5：parseArgs 认 --already-tested（不落 unknown）；预演预算默认 180s", () => {
+	const a = parseArgs(["--worker", "--already-tested"]);
+	eq(a.alreadyTested, true, "alreadyTested");
+	eq(a.unknown, [], "unknown 空");
+	eq(parseArgs(["--now"]).alreadyTested, false, "默认 false");
+	eq(DEFAULT_SHADOW_TIMEOUT_MS, 180000, "默认预算");
+	return "--already-tested + 180s";
+});
+
+await verify("1.2.5：alreadyTested 时 worker 参数追加 --already-tested（注入 spawn 路径）", () => {
+	let captured = null;
+	const fakeSpawn = (cmd, args, opts) => {
+		captured = { args };
+		return { pid: 1, unref() {} };
+	};
+	spawnDetachedWorker({ selfPath: "x.mjs", dshHome: DSH_HOME, spawn: fakeSpawn, platform: "win32", alreadyTested: true });
+	eq(captured.args, ["x.mjs", "--worker", "--home", DSH_HOME, "--already-tested"], "args");
+});
+
+await verify("1.2.5（W-8）：预演后、停引擎前再确认活跃 turn → 新 active 拦下（正式引擎未停）", async () => {
+	writeState(baseState(), { dshHome: DSH_HOME });
+	const { calls, deps } = makeRecorder();
+	let probes = 0;
+	deps.detectActiveTurns = async () => {
+		calls.push({ kind: "turn" });
+		probes += 1;
+		return probes === 1
+			? idleTurn()
+			: { state: "active", sessions: ["s1"], staleSessions: [], reason: null, available: true, source: "sessions" };
+	};
+	const r = await runWorker({ state: readState({ dshHome: DSH_HOME }), dshHome: DSH_HOME, profileDir: join(DSH_HOME, "profiles", "web"), deps });
+	eq([r.ok, r.code], [false, "active-turn"], "结论");
+	eq(calls.filter((c) => c.kind === "shadow").length, 1, "预演跑过");
+	eq(calls.filter((c) => c.kind === "stop").length, 0, "正式引擎未停");
+	eq(calls.filter((c) => c.kind === "turn").length, 2, "停引擎前二次探测");
+	return "二次探测拦截";
+});
+
+await verify("1.2.5（W-7）：传入 state.phase=running 时 worker 不再重复写 running（`--now` 已写过）", async () => {
+	const writes = [];
+	const { deps } = makeRecorder();
+	const state = { ...baseState(), phase: "running" };
+	const r = await runWorker({
+		state,
+		dshHome: DSH_HOME,
+		profileDir: join(DSH_HOME, "profiles", "web"),
+		deps: { ...deps, writeState: (s) => writes.push({ ...s }) }
+	});
+	eq(r.ok, true, "成功");
+	// 旧行为首写会再落一次 running（`--now` 刚写过同样的 running）；现在首写直接是 shadowing/终态。
+	if (writes.length === 0 || writes[0].phase === "running") throw new Error(`首写不应是 running，实际 ${JSON.stringify(writes.map((w) => w.phase))}`);
+	eq(writes.filter((w) => w.phase === "running").length, 1, "running 只写一次（shadow 结束后恢复）");
+	return writes.map((w) => w.phase).join("→");
+});
+
+await verify("1.2.5（W-4）：engineProcessFacts 解析（CreationDate + 子进程，一次 PowerShell）", () => {
+	const one = parseEngineProcessFacts(JSON.stringify({ CreationDate: "2026-12-22T18:00:00.0000000+08:00", Children: [{ ProcessId: 11, Name: "node.exe", CommandLine: "x" }] }));
+	eq([one.creation.ok, one.children.length], [true, 1], "数组子进程");
+	const single = parseEngineProcessFacts(JSON.stringify({ CreationDate: "2026-12-22T18:00:00.0000000+08:00", Children: { ProcessId: 12, Name: "node.exe", CommandLine: "y" } }));
+	eq(single.children.length, 1, "单子进程归一");
+	const none = parseEngineProcessFacts(JSON.stringify({ CreationDate: null, Children: [] }));
+	eq([none.creation.ok, none.children.length], [false, 0], "无 CreationDate");
+	const bad = parseEngineProcessFacts("not json");
+	eq([bad.creation.ok, bad.children], [false, null], "坏输出");
+	return "解析";
 });
 
 // ── 汇总 ──────────────────────────────────────────────────

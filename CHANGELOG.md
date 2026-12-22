@@ -12,6 +12,43 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.2.5] - 2026-12-22
+
+> 状态：待用户复核发布（本地 release/1.2.5 已构建，未 push / 未打 tag / 未发 npm）。 本版是基于 1.2.4 的性能修复版：只修更新预演与自更新链路的性能、预算和正确性问题，不引入 0.3 适配，不改变更新源信任模型。 通道：发布后为 `latest`（web 正式版）；`next` 仍为 `1.3.0-rc.2` 线、`desktop` 仍为 `1.2.3-desktop.1`，本版不动。 引擎范围不变：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0…
+
+### Changed · 变更
+
+- **端口与日志**：`pickPort`/隔离端口探测按剩余预算约束；就绪轮询改为只读增量日志，减少每 200 ms 整文件读取；profile 名加 pid/随机尾防同秒撞名。
+- **依赖定位**：`resolveDshBinary()` 改为异步探测并缓存，避免 PATH 未命中时在宿主事件循环同步卡 10 s。
+- **隔离目录**：保留隔离 pnpm store 复用；日志按保留策略清理，并提供 store/logs 占用统计（客户端如宿主暴露入口则显示）。
+- **市场安装**：npm 源预演与 commit 优先复用制品或 `--prefer-offline`（不能安全复用时不假装命中）；`assessUpdateTargets` 限流并行 + 总预算封顶。
+- **停止引擎**：合并 `stopEngine` 的两次 PowerShell 查询，减少约 1.5–2 s 固定开销；真实引擎仍保持不带 `/T` 的安全语义。
+- **WMI 拉起 worker**：成功路径加 8 s 上限并留日志；失败回退强制 detached，避免 worker 继承宿主 Job。
+- **客户端渲染**：耗时秒数拆独立子组件；进度快照浅比较；`results` 用 Map；full 目标列表渐进渲染；`MarketPanel` memo + 稳定 key。
+- **预演策略**：`逐个独立` 不再作为默认；组合/全环境优先；单包模式中途失败早停，界面显示场次预估；20 个以上组合拒绝并提示改用 full。
+
+### Fixed · 修复
+
+- 组合预演不再对每个包各起一次 CLI + pnpm 解析，改为按批（默认 60 个/批，与全环境一致）合并 `plugin add`；`link:`/`workspace:` 跳过规则与每包目标版本保持不变。
+- 结果里保留已装/未装边界；中途失败不再继续为后续包付安装成本。
+- `full` 模式的名字数组上限放宽到 200（与 `FULL_ENV_MAX_DEPS` 对齐）；`combined` 仍保留 20 个上限，UI 的「一次最多 20 个」不再误伤 full。
+- 宿主在 full 下仍以 `buildFullEnvDeps()` 的整份 profile 依赖为准，不依赖调用方把 200 个名字逐一传全。
+- `shadow-boot` 增加模块级 `INFLIGHT_PORTS`：`pickPort` 选中即登记、结束时释放；同一进程内两场预演不会拿到同一个 33090。
+- 宿主 `selfUpdateTest` / `modShadowTest` / `marketRehearse` 统一经过单飞序列化，避免单包、组合、市场三条入口同时进入隔离安装。
+- 修复「后完成安装的那场启动时 EADDRINUSE，整套安装白付」。
+- 进入启动阶段前检查剩余预算：不足 `SHADOW_MIN_START_MS`（15 s）时不拉起引擎，直接以 `budget-exhausted` 收口。
+- `stop`/`cleanup` 预留 `SHADOW_CLEANUP_RESERVE_MS`（15 s）计入总预算，避免「180 s 到了再花 0.5 s 收尾」。
+- 默认预算统一走 `lib/shadow-budget.mjs`：预演默认 180 s、全环境 360 s；worker 与 CLI 显式传入，不再各自写死。
+- `startEngine` 成功即代表已通过其内部 `waitForEngine`；自更新与回滚路径不再在外层重复等一次 45 s。失败路径最坏等待从约 180 s 降到约 90 s。
+- 自更新入口用 `.drydock/self-update.lock`（`wx` 创建，写 pid/startedAt/target）防止两个 `--now`、UI 与 CLI 并发停引擎/装包/回滚；已有活跃锁时拒绝并给出正在运行的状态，30 分钟或 pid 已死可接管。
+- 状态写入保留 tmp+rename，并在锁文件与关键状态落盘后刷新。
+- 更新进度、预演、下载、后台监视的轮询改为递归 `setTimeout` + in-flight 守卫；页面隐藏时暂停、`visibilitychange` 回前台补一拍；组件卸载清 timer 与 `AbortController`。
+- 单拍 RPC 失败自动重试 3 次并退避；预演 key 存入 ref，重试优先 attach 宿主仍在跑的预演，不再因一次瞬时错误整轮报错并触发 `rehearsal-busy`；10 分钟超时成为明确可重试终态。
+- 自更新弹窗与市场预演共用同一套托管规则。
+- 客户端优先使用宿主返回的 `targets` / `covered` 判定目标是否覆盖；只有缺字段时才解析 `（已跳过本地依赖：…）` 后缀。宿主已 pass 的组合预演不再被客户端误判为过期。
+
+> 完整发布说明：[`docs/releases/1.2.5.md`](docs/releases/1.2.5.md)
+
 ## [1.2.4] - 2026-12-16
 
 > 已在真实生产环境验证（2026-12-16）：3080 正式 profile 经本地自更新（1.2.3 → 1.2.4）+ 重启安装成功；期间发现并修复「管理器页面消失」回归（见 Fixed · 四），修复后 3080 管理器页面恢复正常。 通道：`latest`（web 正式版）；`next` 为 `1.3.0-rc.1`（0.3 适配预发布，本版不动）、`desktop` 仍为 `1.2.3-desktop.1`，本版不动。 引擎范围不变：`engines.dsh = >=0.1.7-rc.2 <0.3.…
