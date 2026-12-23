@@ -1,6 +1,6 @@
 # 使用说明：管理台 / 事务化卸载 / 下载 / 市场 / 兜底页（docs/USAGE.md）
 
-> 适用版本：**dsh-drydock 1.2.6（待发布；线上 `latest` 仍为 1.2.5，发布后以 npm dist-tags 为准）**。安装与更新见 [INSTALL.md](INSTALL.md)；救援工具链见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用版本：**dsh-drydock 1.2.6（已发布；线上 `latest` 为 1.2.6）**。安装与更新见 [INSTALL.md](INSTALL.md)；救援工具链见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
 
 ## 一、载体一览
 

@@ -1,6 +1,6 @@
 # 安装 / 更新 / 卸载 / 回退（docs/INSTALL.md）
 
-> 适用版本：**dsh-drydock 1.2.6（待发布；线上 `latest` 仍为 1.2.5，发布后以 npm dist-tags 为准）**（桌面通道预览：**1.2.3-desktop.1**）。安装方式与命令在 1.2.x 线内保持一致；版本号以 `package.json` 与 npm 的 dist-tags 为准（`npm view dsh-drydock dist-tags`）。
+> 适用版本：**dsh-drydock 1.2.6（已发布；线上 `latest` 为 1.2.6）**（桌面通道预览：**1.2.3-desktop.1**）。安装方式与命令在 1.2.x 线内保持一致；版本号以 `package.json` 与 npm 的 dist-tags 为准（`npm view dsh-drydock dist-tags`）。
 > 环境要求与兼容矩阵见 [COMPATIBILITY.md](COMPATIBILITY.md)；权限与数据范围见 [SECURITY.md](SECURITY.md)。
 >
 > ⛔ **DSH 0.3.x 尚未支持（含即将发布的 0.3 稳定版）**：`engines.dsh` 上界仍是 `<0.3.0-0`，0.3 宿主会跳过整个 bundle（连它的 patch 一起）。升级 DSH 前先等适配版发布；当前验证宿主是 **0.2.2-rc.5**（DSH 0.3 另要求 Node `^24.22.3 || >=26.13.1`）。
@@ -8,7 +8,7 @@
 ## 一、推荐方式：用 `dsh plugin` 装进 profile
 
 ```sh
-# 1) 推荐：显式版本号，不会被 24 小时冷静期挡住（本安全加固版 1.2.6，发布后可用）
+# 1) 推荐：显式版本号，不会被 24 小时冷静期挡住（本安全加固版 1.2.6，已发布可用）
 dsh plugin --profile web add dsh-drydock@1.2.6
 
 # 2) 发版满 24 小时后，也可以用 latest

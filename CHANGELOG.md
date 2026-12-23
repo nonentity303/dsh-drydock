@@ -14,7 +14,7 @@
 
 ## [1.2.6] - 2026-12-23
 
-> 状态：待发布（2026-12-23）。 计划经 CI OIDC 发布到 npm `latest`，tag `v1.2.6`；发布后以 npm dist-tags 与 `status.json` 为准。 1.2.6 是 1.2.5 的安全加固版：在保留 1.2.5 预览性能修复的基础上，按 2026-12-22/23 安全审计（A/B/C/D/E 与 G2 独立复核）收口 HTTP/救援页、命令执行、更新与下载来源校验、备份恢复、发布链 CI 等边界。 通道：`latest` 发布前仍为 1.2.5；`next…
+> 状态：已发布（2026-12-23）。 `dsh-drydock@1.2.6` 经 CI OIDC 发布到 npm `latest`，tag `v1.2.6`（指向 `f05ab22`）；attestation 与 provenance subject 已核对通过。 1.2.6 是 1.2.5 的安全加固版：在保留 1.2.5 预览性能修复的基础上，按 2026-12-22/23 安全审计（A/B/C/D/E 与 G2 独立复核）收口 HTTP/救援页、命令执行、更新与下载来源校验、备份恢复、发布链 CI 等…
 
 ### Security · 安全
 
@@ -34,7 +34,7 @@
 - **B-08 破坏性 RPC 的授权域（残余，未改代码）**：`lib/remote.js` 的破坏性 RPC 与只读 RPC 仍共用同一授权域，无法在本层区分请求来源；`owner` 会话即信任边界，远程接入（`remote-access`）场景需由消费者自行限制来源或加确认。已写入 `SECURITY.md` 与 `FAQ.md`。
 - **C-01 浏览器更新来源**：`unverifiedDownloads: deny` 下无 provenance 记录的 tgz 不得被安装，也不再进入 pending；显式 allow 才放行并记录 unverified。新增 `test/test-fix-g2-download.mjs`。
 - **C-02 下载重定向主机校验**：下载器逐跳重定向按目标主机白名单/私网拦截校验，不跟随任意 Location；新增 `test/test-fix-g3-downloader.mjs`。
-- **C-03 备份恢复脚本执行边界**：外部备份探测目录里的 `rescue.mjs` / `点我恢复.bat` 不再按“目录内有个脚本”就执行。`rescue.mjs` 必须先在终端用本机 CLI `node bin/rescue-daemon.mjs --trust-backup <dir> [--profile <dir>]` pin 其 SHA-256（`--untrust-backup` 移除、`--list-backup-trust` 查看），哈希不符或未 pin 一律拒绝；`点我恢复.bat` 永不自动执行，仅提示当前用户权限的恢复路径。不新增 HTTP 一键授权。新增 `test/test-fix-g3-rescue-whitelist.mjs`。
+- **C-03 备份恢复脚本执行边界**：外部备份探测目录里的 `rescue.mjs` / `点我恢复.bat` 不再按“目录内有个脚本”就执行。`rescue.mjs` 必须先在终端用本机 CLI `node bin/rescue-daemon.mjs --trust-backup <dir> [--profile <dir>]` pin 其 SHA-256（`--untrust-backup` 移除、`--list-backup-trust` 查看），哈希不符或未 pin 一律拒绝；`点我恢复.bat` 永不自动执行，仅提示当前用户权限的恢复路径。不新增 HTTP 一键授权。**F-01 补充（红队复核）**：Windows NTFS junction 在普通 `realpathSync` 下不展开，pin/拉起两处改用 `realpathSync.native` 并统一走 `resolveTrustedBackupDir`，junction/符号链接/重解析点目录一律拒绝；新增 `test/test-fix-g3-junction.mjs`。新增 `test/test-fix-g3-rescue-whitelist.mjs`。
 - **C-04 归档解压上限**：downloads 目录 tgz 在 provenance 前按大小/解压总量/条目数上限校验，压缩炸弹与畸形 tar 被拒绝且不越界读取。
 - **C-05 发布链 CI 加固**：`.github/workflows/release.yml` 拆分 test/build 与 publish job；只有 publish job 持有 `id-token: write`，运行第三方代码的 `npm ci`/`npm test` 仅在 `contents: read` 的 job 中执行；所有 actions 钉 commit SHA；`npm audit signatures` 失败即阻断，release 资产增加 subject digest / 证书身份比对（`gh attestation verify` + sha256/sha512 比对）。同步更新 `tools/dev/workflow-check.mjs` 与 `test/test-workflow-check.mjs`。
 - **C-06 last-good 状态目录约束**：`state.json` 的 `entry.dir` 校验限制在槽目录内，`rmSync` 与读取不能越出槽目录。
