@@ -200,7 +200,8 @@ try {
 console.log("== 3. C-03：--trust-backup / --list-backup-trust / --untrust-backup 与哈希校验 ==");
 const SCRIPT_CONTENT = "// backup restore script (g3 test)\nconsole.log('restore');\n";
 writeFileSync(join(backupDir, "rescue.mjs"), SCRIPT_CONTENT, "utf8");
-const realBackupDir = realpathSync(backupDir);
+// CI 的临时目录可能以 8.3 短路径传入；守护返回 realpathSync.native 的规范路径。
+const realBackupDir = typeof realpathSync.native === "function" ? realpathSync.native(backupDir) : realpathSync(backupDir);
 const sha = createHash("sha256").update(SCRIPT_CONTENT).digest("hex");
 const trustFile = join(profileDir, ".drydock", "backup-trust.json");
 const readTrust = () => { try { return JSON.parse(readFileSync(trustFile, "utf8")); } catch { return null; } };

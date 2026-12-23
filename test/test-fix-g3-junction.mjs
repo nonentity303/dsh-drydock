@@ -9,7 +9,7 @@
  * 用法：node test/test-fix-g3-junction.mjs
  * 退出码：0 = 全绿；1 = 有 FAIL（非 Windows 跳过时也返回 0）。
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchBackupRestore, trustBackupRestoreScript } from "../bin/rescue-daemon.mjs";
@@ -27,6 +27,7 @@ if (process.platform !== "win32") {
 	process.exit(0);
 }
 
+const canonical = (p) => (typeof realpathSync.native === "function" ? realpathSync.native(p) : realpathSync(p));
 const root = mkdtempSync(join(tmpdir(), "dsh-drydock-junction-"));
 const profile = join(root, "profile");
 const backup = join(root, "backup");
@@ -54,11 +55,11 @@ try {
 
 	// 3) 正常真实目录仍可 pin + 拉起（用假 spawnImpl 避免真的执行脚本）
 	const pinReal = trustBackupRestoreScript({ profile, dir: backup });
-	ok("真实目录可正常 pin", pinReal.ok === true && pinReal.dir === backup, JSON.stringify(pinReal));
+	ok("真实目录可正常 pin", pinReal.ok === true && pinReal.dir === canonical(backup), JSON.stringify(pinReal));
 	const launchReal = launchBackupRestore({
 		profile,
 		dir: backup,
-		spawnImpl: (_cmd, args) => { spawnCalls += 1; ok("spawn 参数指向 rescue.mjs", Array.isArray(args) && args[0] === join(backup, "rescue.mjs")); return { pid: 1, unref() {} }; }
+		spawnImpl: (_cmd, args) => { spawnCalls += 1; ok("spawn 参数指向 rescue.mjs", Array.isArray(args) && args[0] === join(canonical(backup), "rescue.mjs")); return { pid: 1, unref() {} }; }
 	});
 	ok("真实目录 pin 后可拉起", launchReal.ok === true && spawnCalls === 1, JSON.stringify(launchReal));
 } catch (error) {
