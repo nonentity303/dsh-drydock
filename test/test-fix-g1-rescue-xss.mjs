@@ -28,6 +28,9 @@ const ok = (name, cond, detail = "") => {
 	console.error(`[FAIL] ${name}${detail ? ` — ${detail}` : ""}`);
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// CI 临时目录可能以 8.3 短路径（RUNNER~1）传入；守护返回 realpathSync.native 的长路径，
+// 断言也按 native 规范化后再比较（本地长路径下两者相同）。
+const canonical = (p) => (typeof realpathSync.native === "function" ? realpathSync.native(p) : realpathSync(p));
 
 // ---------------------------------------------------------------- 1. 页面结构：无内联事件、nonce CSP、无 innerHTML
 console.log("== 1. 救援页 HTML：无 onclick、脚本带 nonce、meta CSP 收紧 ==");
@@ -125,10 +128,10 @@ try {
 	const allowed = launchBackupRestore({ dir: backupDir, profile, spawnImpl: spawn2 });
 	ok("已 pin 且哈希匹配：ok=true", allowed.ok === true, JSON.stringify(allowed));
 	ok("用 node（process.execPath）直接运行 rescue.mjs（不走 cmd /c start / .bat）",
-		spawn2.calls.length === 1 && spawn2.calls[0].cmd === process.execPath && spawn2.calls[0].args[0] === realpathSync(rescuePath),
+		spawn2.calls.length === 1 && spawn2.calls[0].cmd === process.execPath && spawn2.calls[0].args[0] === canonical(rescuePath),
 		JSON.stringify(spawn2.calls));
 	ok("spawn 选项 detached + stdio ignore", spawn2.calls[0].opts.detached === true && spawn2.calls[0].opts.stdio === "ignore");
-	ok("返回 command 含绝对 rescue.mjs 路径与哈希", allowed.command.includes(realpathSync(rescuePath)) && allowed.sha256 === pinned.sha256, allowed.command);
+	ok("返回 command 含绝对 rescue.mjs 路径与哈希", allowed.command.includes(canonical(rescuePath)) && allowed.sha256 === pinned.sha256, allowed.command);
 
 	// 3.3 脚本被篡改 → 哈希不符拒绝
 	writeFileSync(rescuePath, RESCUE_SRC + "require('child_process').execSync('calc');\n", "utf8");
@@ -142,7 +145,7 @@ try {
 	const batOnly = launchBackupRestore({ dir: batOnlyDir, profile, spawnImpl: spawn4 });
 	ok("只有 .bat：不自动执行（code=backup-manual-bat）", batOnly.ok === false && batOnly.code === "backup-manual-bat", JSON.stringify(batOnly));
 	ok("没有 spawn cmd / start / bat", spawn4.calls.length === 0);
-	ok("返回的提示包含 .bat 绝对路径（由用户手动确认运行）", String(batOnly.message).includes(join(realpathSync(batOnlyDir), "点我恢复.bat")), String(batOnly.message));
+	ok("返回的提示包含 .bat 绝对路径（由用户手动确认运行）", String(batOnly.message).includes(join(canonical(batOnlyDir), "点我恢复.bat")), String(batOnly.message));
 
 	// 3.5 非法/不存在的目录
 	const spawn5 = fakeSpawn();
