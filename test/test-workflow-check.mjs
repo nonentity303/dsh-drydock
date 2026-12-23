@@ -10,7 +10,7 @@
 // 注意：临时样例按 basename 判定 release/test/generic 角色，所以 release 样例必须叫 release.yml。
 // C-05（2026-12-22）：新增 release.yml 权限拆分 / actions 钉 SHA / attestation 真实验签的回归。
 // C-07（2026-12-23）：新增 test.yml 运行时依赖门禁（npm audit --omit=dev，网络波动不误杀）的回归。
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -202,6 +202,18 @@ try {
 		testWorkflow("        node: [22, 24]").replace("  build:\n    runs-on: ubuntu-latest", "  build:\n    continue-on-error: true\n    runs-on: ubuntu-latest")
 	);
 	check("test：audit 门禁位于 continue-on-error 的实验性 job 会失败", 1, run(["--file", auditInExperimental]));
+
+	// ⑨ 1.2.6 首次真实发布暴露：`npm install <pkg> --no-save` 装出的包是 extraneous，
+	// npm audit signatures 的 verified 列表不会包含它；必须先写临时 package.json 的 dependencies。
+	const releaseText = readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8");
+	const depWriteAt = releaseText.indexOf("dependencies = @{ $name = $want }");
+	const auditInstallAt = releaseText.indexOf("npm install --ignore-scripts --no-audit --no-fund 2>&1 | Out-Host");
+	const oldNoSaveInstall = releaseText.includes('npm install "$name@$want" --ignore-scripts --no-audit --no-fund --no-save');
+	check(
+		"release：npm audit signatures 前把目标包写入临时 package.json dependencies（不能依赖 --no-save 的 extraneous 包）",
+		true,
+		depWriteAt >= 0 && auditInstallAt > depWriteAt && !oldNoSaveInstall
+	);
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

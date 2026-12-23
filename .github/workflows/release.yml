@@ -423,12 +423,21 @@ jobs:
           Write-Host "✅ attestation 签发身份：$($certInfo.san)（$($certInfo.issuer)）"
 
           # ── 第 3 层：npm audit signatures 真实验签（Sigstore 链 + 签名 + attestation bundle）──
+          # npm audit signatures 只审计 package.json 依赖树里的包；用 `npm install <pkg> --no-save`
+          # 装的包是 extraneous，不会出现在 verified 列表里（1.2.6 首次真实发布暴露）。
+          # 必须先把目标版本写进临时 package.json 的 dependencies，再执行 npm install。
           $verifyDir = Join-Path $env:RUNNER_TEMP "audit-sig"
           New-Item -ItemType Directory -Path $verifyDir -Force | Out-Null
+          $auditPkg = @{
+            name = "dsh-drydock-release-audit"
+            private = $true
+            dependencies = @{ $name = $want }
+          } | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText((Join-Path $verifyDir "package.json"), $auditPkg, (New-Object System.Text.UTF8Encoding($false)))
           $env:npm_config_cache = Join-Path $env:RUNNER_TEMP "npm-cache-audit"
           Push-Location $verifyDir
           try {
-            npm install "$name@$want" --ignore-scripts --no-audit --no-fund --no-save 2>&1 | Out-Host
+            npm install --ignore-scripts --no-audit --no-fund 2>&1 | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "npm install $name@$want 失败（exit=$LASTEXITCODE），无法执行 npm audit signatures 验签" }
             $sigRaw = (npm audit signatures --json --include-attestations 2>$null | Out-String)
             $sigExit = $LASTEXITCODE
