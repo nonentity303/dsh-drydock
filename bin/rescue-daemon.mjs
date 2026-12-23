@@ -247,7 +247,38 @@ function resolveTrustedBackupDir(rawDir) {
 	} catch {
 		return { ok: false, code: "backup-missing", message: `备份目录不存在或不可读：${raw}` };
 	}
-	if (normalizeDir(realDir) !== normalizeDir(resolved)) {
+	// 逐级比较 lstat(前缀) 与 lstat(realpath.native(前缀)) 的 dev/ino：Windows 下 8.3 短路径
+	// （CI 的 RUNNER~1）经 realpath 会变成长名，但指向同一目录（inode 相同）；而 junction 自身
+	// 与其目标的 inode 不同，且沿途每一级都会在到达该级时被这条比较发现。不能只比较字符串，
+	// 否则 CI 临时目录的短路径会被误判为“经过重解析点”。
+	const parsedRoot = parse(resolved).root;
+	const segments = resolved.slice(parsedRoot.length).split(/[\\/]+/).filter(Boolean);
+	let prefix = parsedRoot;
+	let reparse = false;
+	for (const segment of [...[""], ...segments]) {
+		if (segment !== "") prefix = join(prefix, segment);
+		let realPrefix;
+		try {
+			realPrefix = typeof realpathSync.native === "function" ? realpathSync.native(prefix) : realpathSync(prefix);
+		} catch {
+			reparse = true;
+			break;
+		}
+		let here;
+		let there;
+		try {
+			here = lstatSync(prefix);
+			there = lstatSync(realPrefix);
+		} catch {
+			reparse = true;
+			break;
+		}
+		if (here.isSymbolicLink() || !here.isDirectory() || !there.isDirectory() || here.dev !== there.dev || here.ino !== there.ino) {
+			reparse = true;
+			break;
+		}
+	}
+	if (reparse) {
 		return { ok: false, code: "backup-untrusted-dir", message: `备份目录经过符号链接/junction/重解析点，拒绝执行：${raw} -> ${realDir}` };
 	}
 	if (parse(realDir).root === realDir) {
