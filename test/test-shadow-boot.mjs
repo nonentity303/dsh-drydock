@@ -140,6 +140,10 @@ function scenario({ port = 33091, addCode = 0, initCode = 0, dumpCode = 0, engin
 	const options = {
 		spec: "dsh-drydock@1.1.5",
 		dshHome: SHADOW_HOME,
+		// 1.2.6：CI 上没有全局 dsh CLI 时 runShadowBoot 会走 dshCmd（win32 经 cmd.exe 包装），
+		// 假 spawn 的逐参数匹配会失效。固定走 node bin.js 分支，使本套件不依赖宿主是否装了 dsh；
+		// cmd.exe 包装路径由 test-fix-g2-shadow-env.mjs 单独覆盖。
+		dshBin: join(SHADOW_HOME, "fake-dsh-bin.js"),
 		port,
 		profile: "shadow-test",
 		timeoutMs: 6000,
