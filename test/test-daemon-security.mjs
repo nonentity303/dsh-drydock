@@ -21,13 +21,19 @@ import { fileURLToPath } from "node:url";
 const HERE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DAEMON = join(HERE, "bin", "rescue-daemon.mjs");
 
-/** 与 lib/index.js / bin/rescue-daemon.mjs 保持一致的期望值（精确字符串比较）。 */
-const SECURITY_HEADERS = {
-	"content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+/**
+ * 1.2.5 A-02 起，3082 的安全头分两类（精确字符串比较，不放宽）：
+ *  - HTML 页面：每请求随机 nonce 的 CSP（HTTP 头与 `<meta>` 同一策略，不含 script-src 'unsafe-inline'）；
+ *  - 非 HTML（API/421/401/403/204）：静态严格 CSP（script/style/connect 全禁）。
+ * 其余三项头两类相同。
+ */
+const BASE_SECURITY_HEADERS = {
 	"x-frame-options": "DENY",
 	"x-content-type-options": "nosniff",
 	"referrer-policy": "no-referrer"
 };
+const API_CSP = "default-src 'none'; script-src 'none'; style-src 'none'; img-src 'none'; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const PAGE_CSP_PATTERN = /^default-src 'none'; script-src 'nonce-([A-Za-z0-9+/=]{16,})'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'$/;
 
 const failures = [];
 const ok = (cond, label) => {
@@ -35,9 +41,22 @@ const ok = (cond, label) => {
 	else { failures.push(label); console.error("FAIL:", label); }
 };
 
-/** 断言响应头含四项救援安全头（值与期望一致）。 */
-function checkSecurityHeaders(res, label) {
-	for (const [name, expected] of Object.entries(SECURITY_HEADERS)) {
+/** 断言响应头符合 A-02 期望（页面 = nonce CSP 且 <meta> 一致；其余 = 静态严格 CSP）。 */
+function checkSecurityHeaders(res, label, { page = false } = {}) {
+	const csp = String(res.headers["content-security-policy"] ?? "");
+	if (page) {
+		const matched = csp.match(PAGE_CSP_PATTERN);
+		ok(Boolean(matched), `${label}: CSP = 页面 nonce 策略（非 unsafe-inline 脚本）`);
+		if (matched) {
+			const meta = String(res.body ?? "").match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/);
+			ok(meta?.[1] === csp, `${label}: <meta> CSP 与 HTTP 头 CSP 完全一致（同一 nonce）`);
+			const script = String(res.body ?? "").match(/<script nonce="([^"]+)">/);
+			ok(script?.[1] === matched[1], `${label}: 页面脚本 nonce 与 CSP nonce 一致`);
+		}
+	} else {
+		ok(csp === API_CSP, `${label}: CSP = 静态严格策略（script/style/connect 全禁）`);
+	}
+	for (const [name, expected] of Object.entries(BASE_SECURITY_HEADERS)) {
 		ok(res.headers[name] === expected, `${label}: header ${name} = ${JSON.stringify(expected)}`);
 	}
 }
@@ -116,11 +135,11 @@ try {
 			DSH_ENGINE_PORT: String(deadEnginePort),
 			DSH_LAUNCHER_PORT: String(deadLauncherPort)
 		},
-		stdio: ["ignore", "pipe", "pipe"],
+		// 沙箱下 Node 子进程管道 stdio 会被拒（spawn EPERM）→ 用 ignore，不捕获 stdout/stderr；
+		// 断言只依赖 HTTP 响应与退出状态，失败诊断看下面的 waitForDaemon 信息。
+		stdio: "ignore",
 		windowsHide: true
 	});
-	child.stdout.on("data", (chunk) => { output += String(chunk); });
-	child.stderr.on("data", (chunk) => { output += String(chunk); });
 	const readOutput = () => output.slice(-4000);
 
 	await waitForDaemon(port, child, readOutput);
@@ -131,14 +150,14 @@ try {
 		const res = await httpRequest(port, { headers: { host: `127.0.0.1:${port}` } });
 		ok(res.status === 200, "正常 Host 127.0.0.1:<port> → 200");
 		ok(res.body.includes("DSH 独立救援中心"), "200 body 是救援页");
-		checkSecurityHeaders(res, "页面 200");
+		checkSecurityHeaders(res, "页面 200", { page: true });
 	}
 
 	// 2) localhost 大小写不敏感 → 200。
 	{
 		const res = await httpRequest(port, { headers: { host: `LOCALHOST:${port}` } });
 		ok(res.status === 200, "大小写不敏感的 localhost:<port> → 200");
-		checkSecurityHeaders(res, "页面 200 (localhost)");
+		checkSecurityHeaders(res, "页面 200 (localhost)", { page: true });
 	}
 
 	// 3) IPv6 回环 [::1]:<port> → 200（Host 头允许，实际连接仍走 127.0.0.1）。

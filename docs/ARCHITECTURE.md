@@ -161,7 +161,7 @@
 | 隔离启动期失败的条目 | `isolateFailedEntries()`：从引擎启动日志解析 `failed to apply loader entry …` → 往 patch 写带归属标记的隔离行（可逆） | 启动失败后自动重试一次（`startEngineWithQuarantine`） |
 | 独立救援页 | 3081 `/rescue`（open-boot 内建，复用 3082 的 `handleApi`）、3082 `/`（rescue-daemon 自带页） | 引擎起不来时用 |
 | 浮动救援球 | 页内自建 DOM（不受槽位体系影响），设置页坏了也能点 | 3080 页面右下角 🛟 |
-| 写接口防护 | `guardWriteRequest`（同源 `Origin` = 同机同端口的 `127.0.0.1` / `localhost` / `[::1]` 白名单，**不按 `Host` 头派生**；缺 `Origin` 仍须令牌 + 一次性令牌 `X-DSH-PM-Token`）+ `createSingleFlight`（boot/start 并发第二个 → 409） | 见 [LAUNCHER.md](LAUNCHER.md) §4 |
+| 写接口防护 | `guardWriteRequest`（同源 `Origin` = 同机同端口的 `127.0.0.1` / `localhost` / `[::1]` 白名单，**不按 `Host` 头派生**；缺 `Origin` 仍须令牌 + 每进程令牌 `X-DSH-PM-Token`）+ `createSingleFlight`（boot/start 并发第二个 → 409） | 见 [LAUNCHER.md](LAUNCHER.md) §4 |
 
 自动隔离**默认关**（`rescue.autoQuarantine = false`），且只隔离连续失败达阈值的插件，界面骨架/基础设施条目在保护集内。
 

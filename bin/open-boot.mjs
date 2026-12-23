@@ -72,11 +72,11 @@ import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, 
 import { createServer } from "node:http";
 import { createServer as createLockServer } from "node:net";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyProfile, fixProfile, isolateFailedEntries } from "../lib/preflight.mjs";
 import { removePatchEntriesFor } from "../lib/patch-clean.mjs";
-import { DRYDOCK_FAVICON_LINK, drydockLogoMarkSvg, handleApi as handleRescueApi, rescuePageHtml } from "./rescue-daemon.mjs";
+import { DRYDOCK_FAVICON_LINK, drydockLogoMarkSvg, handleApi as handleRescueApi, rescuePageCsp, rescuePageHtml } from "./rescue-daemon.mjs";
 import { entryUrlOf, launcherPortFromEnv, lockPortOf, rescuePortFromEnv } from "../lib/ports.mjs";
 import {
 	ENGINE_PORT, LAUNCHER_APP, bootWindowPlan, chdirStable, corsPreflightResponse, corsResponseHeaders, createSingleFlight, detectAvailableTerminals, engineHealth,
@@ -683,7 +683,7 @@ function loginLinkStatus() {
 		mtime = new Date(st.mtimeMs).toISOString();
 		hasTokenLine = new RegExp("http:\\/\\/127\\.0\\.0\\.1:" + ENGINE_PORT + "\\/\\?token=[A-Za-z0-9_\\-.]+").test(readWebLogTail(256 * 1024));
 	} catch { /* 不存在/不可读：保持 exists=false */ }
-	return { logPath: file, exists, mtime, hasTokenLine, lastTokenValid: lastTokenCheck.valid, lastTokenCheckedAt: lastTokenCheck.at };
+	return { logPath: file, logFile: basename(String(file)), exists, mtime, hasTokenLine, lastTokenValid: lastTokenCheck.valid, lastTokenCheckedAt: lastTokenCheck.at };
 }
 
 /**
@@ -2435,8 +2435,14 @@ async function refreshOfficialCatalog() {
 	}
 }
 
-/** 是不是核心组件（与 3080 同一口径：包名归一后查 drydock 锁定集）。 */
+/**
+ * 是不是核心组件（与 3080 同一口径：包名归一后查 drydock 锁定集）。
+ * A-01（P1）：缺参/空名必须 fail-closed —— classifyBundle(undefined) 会落到 "builtin"（非 core），
+ * 旧实现里调用点漏传 name 就等于核心包锁整体失效（卸载/更新核心包被放行、userBundleNames 还会把核心包当用户包）。
+ * 非字符串或空白一律按核心处理（拒绝卸载/更新，也不进入用户包列表）。
+ */
 function isCoreBundle(name) {
+	if (typeof name !== "string" || name.trim() === "") return true;
 	return classifyBundle(name, { coreSet: DRYDOCK_LOCKED_CORE_PACKAGES, hiddenSet: OFFICIAL_HIDDEN, origin: "builtin" }) === "core";
 }
 
@@ -2656,7 +2662,7 @@ function patchFilePathOf(profile) { return join(profile, "cordis.patch.yml"); }
 function userBundleNames(profile) {
 	const manifest = readProfileManifest(profile);
 	if (!manifest) return [];
-	return Object.keys(manifest.dependencies ?? {}).filter((name) => !isCoreBundle()).sort();
+	return Object.keys(manifest.dependencies ?? {}).filter((name) => !isCoreBundle(name)).sort();
 }
 
 /**
@@ -2828,7 +2834,7 @@ async function uninstallPackageTransactional(args, pkgName) {
 	const steps = [];
 	const step = (action, status, detail, rollback = null) => steps.push({ action, status, detail, rollback });
 	if (!PKG_NAME_RE.test(pkgName)) return { ok: false, error: `非法包名：${pkgName}`, steps };
-	if (isCoreBundle()) return { ok: false, error: `${pkgName} 是引擎必需的核心组件，不允许卸载。`, steps };
+	if (isCoreBundle(pkgName)) return { ok: false, error: `${pkgName} 是引擎必需的核心组件，不允许卸载。`, steps };
 	const manifest = readProfileManifest(profile);
 	if (!manifest || !(pkgName in (manifest.dependencies ?? {}))) {
 		return { ok: false, error: `profile 里没有安装 ${pkgName}，无事可做。`, steps };
@@ -3006,7 +3012,7 @@ async function checkUpdates(args, { run = runPnpm, now = Date.now } = {}) {
 async function updatePackage(args, pkgName) {
 	const profile = args.profile;
 	if (!PKG_NAME_RE.test(pkgName)) return { ok: false, error: `非法包名：${pkgName}` };
-	if (isCoreBundle()) return { ok: false, error: `${pkgName} 是引擎必需的核心组件，更新请走引擎侧（主界面 → 插件管理）。` };
+	if (isCoreBundle(pkgName)) return { ok: false, error: `${pkgName} 是引擎必需的核心组件，更新请走引擎侧（主界面 → 插件管理）。` };
 	const manifest = readProfileManifest(profile);
 	if (!manifest || !(pkgName in (manifest.dependencies ?? {}))) return { ok: false, error: `profile 里没有安装 ${pkgName}` };
 	const gate = await engineBusyGate();
@@ -3130,6 +3136,16 @@ async function restartEngine(args, flight, entered) {
  * 适用于所有用单引号包路径的 ps1 赋值与 powershell -Command 内联片段。
  */
 const escPs = (value) => value.replace(/'/g, "''");
+/**
+ * A-03：嵌入 dsh-launcher.cmd 的值统一过这道闸：
+ *  - `%` 双写（`%%`）→ cmd 运行批处理时还原成字面 `%`，不会被当成变量/参数展开二次执行；
+ *  - 含 `"` / CR / LF 直接拒绝（会提前闭合引号或注入新命令行；Windows 路径本身不允许这些字符）。
+ */
+const cmdEmbed = (value) => {
+	const text = String(value);
+	if (/["\r\n]/.test(text)) throw new Error(`dsh-launcher.cmd 拒绝嵌入含引号/换行的值：${JSON.stringify(text)}`);
+	return text.replace(/%/g, "%%");
+};
 
 function ensureLauncherCmd(args) {
 	try {
@@ -3177,13 +3193,13 @@ function ensureLauncherCmd(args) {
 			"rem Regenerated automatically at every launcher start; safe to delete (it will come back).",
 			"rem Usage: dsh-launcher.cmd start|stop|status",
 			"setlocal EnableExtensions",
-			"set \"NODE=" + node + "\"",
-			"set \"BOOT=" + boot + "\"",
-			"set \"PROFILE=" + profile + "\"",
-			"set \"PORT=" + port + "\"",
-			"set \"WORKDIR=" + cwd + "\"",
-			"set \"LOGDIR=" + logDir + "\"",
-			"set \"PS1=" + ps1Path + "\"",
+			"set \"NODE=" + cmdEmbed(node) + "\"",
+			"set \"BOOT=" + cmdEmbed(boot) + "\"",
+			"set \"PROFILE=" + cmdEmbed(profile) + "\"",
+			"set \"PORT=" + cmdEmbed(port) + "\"",
+			"set \"WORKDIR=" + cmdEmbed(cwd) + "\"",
+			"set \"LOGDIR=" + cmdEmbed(logDir) + "\"",
+			"set \"PS1=" + cmdEmbed(ps1Path) + "\"",
 			"set \"PIDFILE=%PROFILE%\\.open-boot.pid\"",
 			"rem PIDPS = PIDFILE with ' doubled (cmd substitution) so PowerShell single-quoted paths stay intact",
 			"set \"PIDPS=%PIDFILE:'=''%\"",
@@ -3193,18 +3209,19 @@ function ensureLauncherCmd(args) {
 			"echo Usage: %~nx0 start^|stop^|status",
 			"endlocal & exit /b 2",
 			":start",
-			"if not exist \"%NODE%\" echo [dsh-launcher] node.exe missing: %NODE% & endlocal & exit /b 2",
-			"if not exist \"%BOOT%\" echo [dsh-launcher] open-boot.mjs missing: %BOOT% & endlocal & exit /b 2",
+			"if not exist \"%NODE%\" (echo [dsh-launcher] node.exe missing: \"%NODE%\" & endlocal & exit /b 2)",
+			"if not exist \"%BOOT%\" (echo [dsh-launcher] open-boot.mjs missing: \"%BOOT%\" & endlocal & exit /b 2)",
 			"powershell -NoProfile -ExecutionPolicy Bypass -File \"%PS1%\"",
 			"endlocal & exit /b %ERRORLEVEL%",
 			":stop",
-			"if not exist \"%PIDFILE%\" echo [dsh-launcher] no pid file - launcher not running (or already stopped) & endlocal & exit /b 0",
-			"for /f usebackq delims= %%p in (`powershell -NoProfile -Command \"(Get-Content -Raw '%PIDPS%' | ConvertFrom-Json).pid\"`) do set \"LPID=%%p\"",
-			"if not defined LPID echo [dsh-launcher] pid file unreadable, remove it manually: %PIDFILE% & endlocal & exit /b 1",
+			"if not exist \"%PIDFILE%\" (echo [dsh-launcher] no pid file - launcher not running or already stopped & endlocal & exit /b 0)",
+			"rem A-03：LPID 只接受纯数字（PowerShell 侧正则校验后才输出；非数字 → LPID 未定义 → 下一行拒绝，杜绝 pid 文件内容注入）",
+			"for /f usebackq delims= %%p in (`powershell -NoProfile -Command \"$p = (Get-Content -Raw '%PIDPS%' | ConvertFrom-Json).pid; if ($p -match '^[0-9]+$') { $p }\"`) do set \"LPID=%%p\"",
+			"if not defined LPID (echo [dsh-launcher] pid file unreadable, remove it manually: \"%PIDFILE%\" & endlocal & exit /b 1)",
 			"for /f usebackq delims= %%a in (`powershell -NoProfile -Command \"$p = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + %LPID%); if ($null -eq $p) { 'gone' } elseif ($p.CommandLine -match 'open-boot') { 'match' } else { 'mismatch' }\"`) do set \"OWNER=%%a\"",
 			"rem rc.2 P2-5：OWNER 未取到（for /f 无输出）也必须拒绝——只有显式 'match' 才放行，杜绝空值穿透到 taskkill",
-			"if \"%OWNER%\"==\"gone\" echo [dsh-launcher] pid %LPID% already gone - cleaning stale pid file & del /q \"%PIDFILE%\" >nul 2>&1 & endlocal & exit /b 0",
-			"if not \"%OWNER%\"==\"match\" echo [dsh-launcher] pid %LPID% is NOT a dsh launcher (pid reuse suspected) - refusing to kill & endlocal & exit /b 3",
+			"if \"%OWNER%\"==\"gone\" (echo [dsh-launcher] pid %LPID% already gone - cleaning stale pid file & del /q \"%PIDFILE%\" >nul 2>&1 & endlocal & exit /b 0)",
+			"if not \"%OWNER%\"==\"match\" (echo [dsh-launcher] pid %LPID% is NOT a dsh launcher - pid reuse suspected - refusing to kill & endlocal & exit /b 3)",
 			"echo [dsh-launcher] stopping launcher, pid %LPID% ...",
 			"rem rc.2 P2-5：去掉 /T——不再连坐整棵进程树（启动器自己的子树里可能有用户会话），只结束启动器主进程",
 			"taskkill /F /PID %LPID% >nul 2>&1",
@@ -3647,7 +3664,7 @@ function renderRows(){	var kw = document.getElementById("q").value.trim().toLowe
 		mk.addEventListener("click", function(){
 			var url = "http://127.0.0.1:" + ENGINE_PORT + "/";
 			var w = null;
-			try { w = window.open(url, "_blank"); } catch (e) { w = null; }
+			try { w = window.open(url, "_blank", "noopener,noreferrer"); } catch (e) { w = null; }
 			if (!w) toast("浏览器拦截了新标签页：请允许本站弹窗，或手动打开 " + url, "warn");
 			else toast("已在新标签页打开主界面（" + url + "）", "ok");
 		});
@@ -3985,6 +4002,39 @@ function applySecurityHeaders(res, extra = {}) {
 	return { ...SECURITY_HEADERS, ...extra };
 }
 
+/**
+ * A-04（P3 信息项，复核修复）：无令牌 GET 的响应里不出现本机绝对路径。
+ * `pairs` 由调用方从服务端实况构造（[{ path, token }]），按路径长度降序匹配；
+ * 同时覆盖原始 Windows 反斜杠、JSON 转义后的 `\\` 与正斜杠写法，把命中的前缀换成占位符。
+ * 只用于 JSON/文本正文，不用于 HTML 页面（救援页按 C-03 需要显示恢复脚本的绝对路径）。
+ */
+function maskLocalPaths(text, pairs) {
+	let out = String(text);
+	for (const { path: localPath, token } of pairs || []) {
+		if (typeof localPath !== "string" || localPath.trim() === "" || typeof token !== "string") continue;
+		if (/^[A-Za-z]:[\\/]?$/.test(localPath)) continue; // 盘符根不参与替换，避免整段文本被打码
+		const forms = new Set([localPath, localPath.replace(/\\/g, "/")]);
+		for (const form of [...forms]) forms.add(JSON.stringify(form).slice(1, -1));
+		for (const form of forms) if (form.length >= 4) out = out.split(form).join(token);
+	}
+	return out;
+}
+
+/**
+ * 给响应装上 `res.end` 正文脱敏（供 /preview/api/* 与 /rescue/api/* 转发路径使用；
+ * 不改 rescue-daemon 本体，open-boot 侧兜底把 profile/backup/launcherCmd 绝对路径换成占位符）。
+ */
+function installPathMasking(res, pairs) {
+	if (!res || typeof res.end !== "function" || res.__dshPathMasked) return;
+	res.__dshPathMasked = true;
+	const end = res.end.bind(res);
+	res.end = function (chunk, ...rest) {
+		if (typeof chunk === "string") return end(maskLocalPaths(chunk, pairs), ...rest);
+		if (Buffer.isBuffer(chunk)) return end(maskLocalPaths(chunk.toString("utf8"), pairs), ...rest);
+		return end(chunk, ...rest);
+	};
+}
+
 function startServer(args) {
 	const startedAt = new Date().toISOString();
 	// 1.0.0-rc.1：每次启动器进程起来都重写 dsh-launcher.cmd（重装/升级后自愈，路径全部来自当前实况）
@@ -4007,12 +4057,26 @@ function startServer(args) {
 	const rescueCtx = { profile: args.profile, dsh: args.dsh, cwd: args.cwd, port: args.port, flight, backup };
 	// A2：演习上下文 = 同一份 ctx + 服务端事实 previewOnly（不从 URL/header 读取，前端 disabled 只是体验层）。
 	const previewCtx = { ...rescueCtx, previewOnly: true };
+	// A-04（P3 信息项）：无令牌 GET 的诊断响应不暴露本机布局 —— 字段名与诊断语义保留，绝对路径值统一换成占位符。
+	// 覆盖 /api/status 与 /rescue|/preview 转发 API；HTML 页面不在其列（救援页按 C-03 需显示恢复脚本绝对路径）。
+	const pathMasks = (() => {
+		const pairs = [];
+		const add = (localPath, token) => { if (typeof localPath === "string" && localPath.trim() !== "") pairs.push({ path: localPath, token }); };
+		add(args.profile, "<profile>");
+		try { add(realpathSync(args.profile), "<profile>"); } catch { /* profile 尚不存在时忽略 */ }
+		add(backup && backup.dir, "<backup>");
+		add(launcherCmdPath, "<launcherCmd>");
+		add(webLogPath(), "<webLog>");
+		add(homedir(), "<home>");
+		pairs.sort((a, b) => b.path.length - a.path.length);
+		return pairs;
+	})();
 	const sendJson = (res, code, body) => {
 		// v1.1.0 M6（S6）：正式响应也要带 Access-Control-Allow-Origin + Vary（预检过了、正式响应没带
 		// 浏览器照样拦）；只回显被允许的 Origin（由 handler 入口按同一套白名单算好），来源不允许时为空。
 		// 1.0.3 起安全响应头统一走 applySecurityHeaders（CSP/XFO/nosniff），两者合并成一次 writeHead。
 		res.writeHead(code, applySecurityHeaders(res, { "Content-Type": "application/json; charset=utf-8", ...(res.dshCorsHeaders || {}) }));
-		res.end(JSON.stringify(body));
+		res.end(typeof body === "string" ? body : JSON.stringify(body));
 	};
 	/** L11 ①②：写接口的 Origin + 令牌检查。返回 true 表示已拒绝并应答。 */
 	const rejectWrite = (req, res) => {
@@ -4021,8 +4085,16 @@ function startServer(args) {
 		sendJson(res, failure.status, { ok: false, code: failure.code, error: failure.message });
 		return true;
 	};
-	const sendHtml = (res, html) => {
-		res.writeHead(200, applySecurityHeaders(res, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }));
+	/**
+	 * A-02（1.2.6）：救援/演习页按请求 nonce 下发 CSP，与 rescuePageHtml 的 meta CSP 共用同一个
+	 * rescuePageCsp()；只有带 nonce 的内联脚本可执行，页面没有内联事件处理器。启动页/插件页仍用静态 CSP。
+	 */
+	const sendHtml = (res, html, csp = null) => {
+		res.writeHead(200, applySecurityHeaders(res, {
+			"Content-Type": "text/html; charset=utf-8",
+			"Cache-Control": "no-store",
+			...(csp ? { "Content-Security-Policy": csp } : {})
+		}));
 		res.end(html);
 	};
 
@@ -4058,14 +4130,16 @@ function startServer(args) {
 		// 1.2.0 A2（§3.2）：`/preview` 演习模式 —— 与真实救援页共用 UI 与只读检查，
 		// 但**服务端强制**不落盘（写接口 409 / fix 走 dryRun），不从 URL 打开写能力。
 		if (pathname === "/preview" || pathname === "/preview/") {
+			const nonce = randomBytes(18).toString("base64");
 			sendHtml(res, rescuePageHtml({
-				apiPrefix: "/preview", enginePort: ENGINE_PORT, entryUrl: `http://127.0.0.1:${args.port}/`, token, preview: true, backup
-			}));
+				apiPrefix: "/preview", enginePort: ENGINE_PORT, entryUrl: `http://127.0.0.1:${args.port}/`, token, preview: true, backup, nonce
+			}), rescuePageCsp(nonce));
 			return;
 		}
 		if (pathname === "/preview/api" || pathname.startsWith("/preview/api/")) {
 			const sub = pathname.slice("/preview".length) || "/api/status";
 			if (req.method === "POST" && rejectWrite(req, res)) return;
+			installPathMasking(res, pathMasks); // A-04：转发响应里的 profile/backup/launcherCmd 绝对路径打码
 			await handleRescueApi(sub, req.method, req, res, url, previewCtx);
 			return;
 		}
@@ -4073,14 +4147,16 @@ function startServer(args) {
 		// 救援 API 复用 rescue-daemon 的 handleApi，挂在独立前缀 /rescue/api/* 下，
 		// 因此 `/api/status` 的身份语义（app=dsh-open-boot）不受影响（launcherHealth 照旧可用）。
 		if (pathname === "/rescue" || pathname === "/rescue/") {
+			const nonce = randomBytes(18).toString("base64");
 			sendHtml(res, rescuePageHtml({
-				apiPrefix: "/rescue", enginePort: ENGINE_PORT, entryUrl: `http://127.0.0.1:${args.port}/`, token, backup
-			}));
+				apiPrefix: "/rescue", enginePort: ENGINE_PORT, entryUrl: `http://127.0.0.1:${args.port}/`, token, backup, nonce
+			}), rescuePageCsp(nonce));
 			return;
 		}
 		if (pathname === "/rescue/api" || pathname.startsWith("/rescue/api/")) {
 			const sub = pathname.slice("/rescue".length) || "/api/status";
 			if (req.method === "POST" && rejectWrite(req, res)) return;
+			installPathMasking(res, pathMasks); // A-04：转发响应里的 profile/backup/launcherCmd 绝对路径打码
 			await handleRescueApi(sub, req.method, req, res, url, rescueCtx);
 			// 2026-11-28：记录用户显式意图（只影响看门狗是否会自动拉起；写失败不影响救援响应本身）。
 			// 用户点「停止」后看门狗必须闭嘴；点「启动」/「重启」则恢复自动兜底。
@@ -4226,21 +4302,24 @@ function startServer(args) {
 			const engine = await engineHealth(ENGINE_PORT);
 			const intent = readEngineIntent(args);
 			const wd = readWatchdogState(args);
-			sendJson(res, 200, {
+			// A-04：本机绝对路径（profile / backup.dir / dshLauncherCmd / loginLink.logPath / watchdog 文本）统一打码，
+			// 同时提供不含路径的 *Name 字段供诊断识别；app/identity/engineUp/loginLink 状态等语义不变。
+			const statusPayload = {
 				app: LAUNCHER_APP, identity: LAUNCHER_APP, pid: process.pid, port: args.port,
-				profile: args.profile, startedAt, version: readVersion(),
+				profile: args.profile, profileName: basename(String(args.profile)), startedAt, version: readVersion(),
 				engineUp: engine.ok, enginePort: ENGINE_PORT,
 				engineMarker: engine.marker || null, engineHttpStatus: engine.status ?? null,
 				// 2026-12-16 W12：登录链接诊断（只记状态：web.log 有无/mtime/token 行有无/最后校验结果，不含 token 值）
 				loginLink: loginLinkStatus(),
-				// 2026-11-28：引擎"外灾"可观测性——掉线起点、自动拉起次数、下次重试时间、用户意图
+				// 2026-11-28：引擎"外灾"可观测性——掉线起点、自动拉起次数、下次重试时间、用户意图（lastError 文本打码见下）
 				watchdog: watchdogStatus(wd, { intent }),
 				engineIntent: intent,
 				window: args.window,
-				// 1.2.0 E3：数据备份能力（只读探测；只报目录/新鲜度，不读归档内容、不含凭据）
+				// 1.2.0 E3：数据备份能力（只读探测；只报目录名/新鲜度，不读归档内容、不含凭据）
 				backup: {
 					detected: backup.detected,
 					dir: backup.dir,
+					dirName: backup.dir ? basename(String(backup.dir)) : null,
 					lastArchiveAt: backup.lastArchiveAt,
 					ageHours: backup.ageHours,
 					scheduleHours: backup.scheduleHours,
@@ -4248,8 +4327,10 @@ function startServer(args) {
 				},
 				pluginsPage: "/plugins", pluginsApiPrefix: "/plugins/api",
 				dshLauncherCmd: launcherCmdPath,
+				dshLauncherCmdName: launcherCmdPath ? basename(String(launcherCmdPath)) : null,
 				rescuePage: "/rescue", rescueApiPrefix: "/rescue/api", previewPage: "/preview", previewApiPrefix: "/preview/api"
-			});
+			};
+			sendJson(res, 200, maskLocalPaths(JSON.stringify(statusPayload), pathMasks));
 			return;
 		}
 		res.writeHead(404, applySecurityHeaders(res, { "Content-Type": "text/plain; charset=utf-8" }));
@@ -4416,6 +4497,8 @@ export {
 	uninstallPackageTransactional, updatePackage, checkUpdates, healthReport, restartEngine, ensureLauncherCmd,
 	// 1.0.3 任务 C 测试面：Host 校验 / 安全响应头 / 有界缓冲 / updates 缓存
 	isAllowedHost, SECURITY_HEADERS, PNPM_OUTPUT_CAP, createBoundedBuffer, lockfileStamp, resetUpdatesCacheForTests,
+	// 1.2.5 A-04 测试面：无令牌 GET 响应路径脱敏（maskLocalPaths / installPathMasking）
+	maskLocalPaths, installPathMasking,
 	// U1 测试面：兜底页 HTML 静态断言（test-ux.mjs）直接检查页面结构，不用起浏览器
 	pluginsPageHtml,
 	// 1.2.0 E1 测试面：外置救援副本的安装/比对/清理接线（fs 与探针全部可注入）

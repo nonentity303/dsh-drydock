@@ -871,22 +871,23 @@ await verify("1.2.4：worker --log 把「没有待处理更新」写进日志文
 });
 
 // ── 1.2.5：预演结果复用（P1-1/W-1）+ 更新锁（P1-7/W-3）+ 单层等待（P1-6/W-9）──
-await verify("1.2.5：selfUpdateTestSpec / testResultReusable（同 spec + 10 分钟内 ok 才复用）", () => {
+await verify("1.2.5：selfUpdateTestSpec / testResultReusable（B-02：仅进程内 proven 才可复用，持久化 state 不自证）", () => {
 	const s = baseState({ targetVersion: "1.2.5" });
 	eq(selfUpdateTestSpec(s), "dsh-drydock@1.2.5", "spec");
 	eq(selfUpdateTestSpec({ ...s, targetVersion: "" }), null, "空版本");
 	const now = 10_000_000;
 	const fresh = { ...s, testResult: { ok: true, spec: "dsh-drydock@1.2.5", at: now - 60_000 } };
-	eq(testResultReusable(fresh, { now }), true, "新鲜可复用");
-	eq(testResultReusable(fresh, { now: now + 11 * 60_000 }), false, "超 TTL");
-	eq(testResultReusable({ ...fresh, targetVersion: "1.2.6" }, { now }), false, "spec 不符");
-	eq(testResultReusable({ ...fresh, testResult: { ...fresh.testResult, ok: false } }, { now }), false, "ok=false");
-	eq(testResultReusable({ ...fresh, testResult: { ...fresh.testResult, at: now + 60_000 } }, { now }), false, "未来时间");
-	eq(testResultReusable(null, { now }), false, "null");
-	return "spec + 10 分钟 TTL";
+	eq(testResultReusable(fresh, { now, proven: true }), true, "进程内 proven 且新鲜可复用");
+	eq(testResultReusable(fresh, { now }), false, "只有持久化 state（无 proven）不可复用");
+	eq(testResultReusable(fresh, { now: now + 11 * 60_000, proven: true }), false, "超 TTL");
+	eq(testResultReusable({ ...fresh, targetVersion: "1.2.6" }, { now, proven: true }), false, "spec 不符");
+	eq(testResultReusable({ ...fresh, testResult: { ...fresh.testResult, ok: false } }, { now, proven: true }), false, "ok=false");
+	eq(testResultReusable({ ...fresh, testResult: { ...fresh.testResult, at: now + 60_000 } }, { now, proven: true }), false, "未来时间");
+	eq(testResultReusable(null, { now, proven: true }), false, "null");
+	return "spec + 10 分钟 TTL（proven 门槛）";
 });
 
-await verify("1.2.5（W-1）：--already-tested + 新鲜同 spec → 跳过 shadow，回执 cleanup=reused", async () => {
+await verify("1.2.5（B-02）：--already-tested + 伪造的新鲜同 spec testResult → 不再跳过 shadow（照常重跑）", async () => {
 	const now = Date.now();
 	const state = baseState({ testResult: { ok: true, spec: "dsh-drydock@1.2.0", at: now - 5000 } });
 	writeState(state, { dshHome: DSH_HOME });
@@ -898,10 +899,10 @@ await verify("1.2.5（W-1）：--already-tested + 新鲜同 spec → 跳过 shad
 		deps: { ...deps, alreadyTested: true }
 	});
 	eq(r.ok, true, "升级成功");
-	eq(calls.filter((c) => c.kind === "shadow").length, 0, "shadow 未调用");
-	eq(r.receipt.shadow, { ok: null, ms: 0, port: null, cleanup: "reused" }, "shadow 回执");
+	eq(calls.filter((c) => c.kind === "shadow").length, 1, "shadow 必须重跑（持久化 testResult 不可信）");
+	eq(r.receipt.shadow.cleanup, "removed", "shadow 回执");
 	if (!calls.some((c) => c.kind === "stop")) throw new Error("仍应停引擎安装");
-	return "cleanup=reused";
+	return "重跑 shadow";
 });
 
 await verify("1.2.5（W-1）：无 --already-tested / spec 不符 / 过期 / ok:false → 照常重跑 shadow（fail-closed）", async () => {

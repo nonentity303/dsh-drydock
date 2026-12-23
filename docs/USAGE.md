@@ -1,6 +1,6 @@
 # 使用说明：管理台 / 事务化卸载 / 下载 / 市场 / 兜底页（docs/USAGE.md）
 
-> 适用版本：**dsh-drydock 1.2.5（待复核发布；线上 `latest` 仍为 1.2.4）**。安装与更新见 [INSTALL.md](INSTALL.md)；救援工具链见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用版本：**dsh-drydock 1.2.6（待发布；线上 `latest` 仍为 1.2.5，发布后以 npm dist-tags 为准）**。安装与更新见 [INSTALL.md](INSTALL.md)；救援工具链见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
 
 ## 一、载体一览
 
@@ -103,7 +103,7 @@
 
 - **启停 / 更新 / 卸载**：toggle 写 `dsh.profile.bundles`（写前备份）；`pnpm outdated` 批量比对、逐个更新；事务性卸载（同上，每步落日志）。
 - **mod 体检**：只读 preflight + 引擎日志尾部按包聚合，verdict 三档（ok / suspect / broken）。
-- **重启引擎 / 停止启动器**：确认框 + toast，写接口全部走 Origin + 一次性令牌防护。
+- **重启引擎 / 停止启动器**：确认框 + toast，写接口全部走 Origin + 每进程令牌防护。
 - **有意不做**：行内配置面板、场景管理、下载诊断（依赖引擎 Cordis 运行时，与兜底页定位冲突）——完整功能在 3080 管理台。
 
 ## 七、插件页接管与开关持久化（实现口径）

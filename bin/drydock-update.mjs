@@ -346,6 +346,8 @@ async function main(argv = process.argv.slice(2)) {
 			dshHome,
 			logFile: workerLog,
 			alreadyTested: args.alreadyTested === true,
+			// B-02：跳过预演只把本次显式 CLI 标志传给 worker（persist 的 state.skipShadow 不再作为授权来源）
+			skipShadow: args.skipShadow === true,
 			log: (line) => console.error(line)
 		});
 		if (!spawned.ok) {
@@ -355,7 +357,7 @@ async function main(argv = process.argv.slice(2)) {
 			return 1;
 		}
 		writeState({ ...running, workerPid: spawned.pid }, { dshHome });
-		handoffSelfUpdateLock({ dshHome, fromPid: process.pid, toPid: spawned.pid, target: state.targetVersion });
+		handoffSelfUpdateLock({ dshHome, fromPid: process.pid, toPid: spawned.pid, target: state.targetVersion, fromNonce: lock.lock?.nonce ?? null });
 
 		const what = args.skipShadow === true
 			? "已显式跳过隔离预演（--skip-shadow）"
@@ -446,10 +448,12 @@ async function main(argv = process.argv.slice(2)) {
 				deps: {
 					...engineDeps({ startEngine, stopEngine, waitForEngine, engineHealth, noRestart: args.noRestart || state.noRestart === true, port: resolveEnginePort(workerProfileDir) }),
 					// B2：--now 把决策写进状态，detached worker 只能从这里读（进程边界）
-					skipShadow: args.skipShadow || state.skipShadow === true,
+					// 1.2.5 安全修复 B-02：跳过预演只认 worker 本次的显式 `--skip-shadow`，
+					// 不再读持久化 state.skipShadow（同用户可改的 JSON 不能授权跳门禁）。
+					skipShadow: args.skipShadow === true,
 					forceRestart: args.forceRestart || state.forceRestart === true,
 					shadowTimeoutMs: DEFAULT_SHADOW_TIMEOUT_MS,
-					// 1.2.5（P1-1/W-1）：只有宿主显式传 --already-tested 且 testResult 校验通过才复用预演结果
+					// 1.2.5（P1-1/W-1）：--already-tested 保留兼容；worker 侧已不再据此跳过 Phase 1（B-02）。
 					alreadyTested: args.alreadyTested === true
 				},
 				log: emit
@@ -488,7 +492,11 @@ async function main(argv = process.argv.slice(2)) {
 			dshHome,
 			profileDir
 		};
-		writeState(state, { dshHome });
+		const wrote = writeState(state, { dshHome });
+		if (!wrote.ok) {
+			console.error(`无法写入更新状态：${wrote.error}`);
+			return 1;
+		}
 		out(
 			args.json,
 			{ dshHome, profileDir, form, currentVersion, channel: state.channel, canApply: canSelfApply(form), state, prompt: promptText(state, { canApply: canSelfApply(form) }) },
@@ -534,7 +542,11 @@ async function main(argv = process.argv.slice(2)) {
 		dshHome,
 		profileDir
 	};
-	writeState(state, { dshHome });
+	const wrote = writeState(state, { dshHome });
+	if (!wrote.ok) {
+		console.error(`无法写入更新状态：${wrote.error}`);
+		return 1;
+	}
 	out(
 		args.json,
 		{ dshHome, profileDir, form, currentVersion, channel: state.channel, canApply: canSelfApply(form), state, prompt: promptText(state, { canApply: canSelfApply(form) }) },

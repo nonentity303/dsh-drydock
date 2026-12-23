@@ -11,15 +11,15 @@
 
 > Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, deprecated on npm but not deleted) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows tested; macOS / Linux have experimental Node-layer CI only — global root paths and autostart are untested).
 >
-> **Current version: 1.2.5 (pending review/publish)**; web stable (`latest`) = **1.2.4** (1.2.5 pending release; desktop channel preview remains `1.2.3-desktop.1`). Trust the badges: they show the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
+> **Current version: 1.2.6**; the live `latest` / `desktop` / `next` versions are shown by the three badges above (npm snapshots and third-party catalogs such as ADP may lag). A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
 >
 > ⛔ **DSH 0.3.x is not supported yet (including the upcoming 0.3 stable)**: the `engines.dsh` upper bound is still `<0.3.0-0`, and DSH 0.3 skips the whole bundle (including its patch). Wait for a drydock release adapted to DSH 0.3 before upgrading; the currently validated host is **0.2.2-rc.5**. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## Install (30 seconds)
 
 ```sh
-# Web (stable = npm dist-tag latest, currently 1.2.3)
-dsh plugin --profile web add dsh-drydock@1.2.3
+# Web (stable = npm dist-tag latest)
+dsh plugin --profile web add dsh-drydock@1.2.6
 
 # Desktop (official DSH Desktop, separate desktop profile; desktop channel = npm dist-tag desktop, currently 1.2.3-desktop.1)
 #   Launch the desktop app once (initializes the desktop profile) → fully quit from the tray → use the desktop-bundled CLI → reopen
@@ -27,18 +27,18 @@ dsh plugin --profile web add dsh-drydock@1.2.3
 "%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add dsh-drydock@desktop
 
 # Offline tgz (download the asset for your channel from GitHub Releases, or npm pack)
-dsh plugin --profile web add ./dsh-drydock-1.2.3.tgz
+dsh plugin --profile web add ./dsh-drydock-1.2.6.tgz
 #   Desktop offline package: use the bundled CLI and the desktop-channel asset
 "%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add ./dsh-drydock-1.2.3-desktop.1.tgz
 
-# Roll back web to the previous stable 1.2.1; for desktop prefer uninstall (do not roll back to 1.1.7-desktop.1)
-dsh plugin --profile web add dsh-drydock@1.2.1
+# Roll back web to the previous stable 1.2.5; for desktop prefer uninstall (do not roll back to 1.1.7-desktop.1)
+dsh plugin --profile web add dsh-drydock@1.2.5
 
 # Restart web to apply (client bundles load at engine startup)
 dsh web
 ```
 
-Offline downloads: [Releases](https://github.com/nonentity303/dsh-drydock/releases) — web channel: `dsh-drydock-1.2.3.tgz` from `v1.2.3`; desktop channel: `dsh-drydock-1.2.3-desktop.1.tgz` from the Pre-release `v1.2.3-desktop.1`.
+Offline downloads: [Releases](https://github.com/nonentity303/dsh-drydock/releases) — web channel: `dsh-drydock-1.2.6.tgz` from `v1.2.6`; desktop channel: `dsh-drydock-1.2.3-desktop.1.tgz` from the Pre-release `v1.2.3-desktop.1`.
 
 Web install gives two entries: **3080 sidebar "Plugin manager"** (takes over the built-in plugins page) and the **3081 fallback page** `http://127.0.0.1:3081/plugins`. Set your browser home page to `http://127.0.0.1:3081/` = open → self-check → repair → start.
 On the desktop app: **the official plugins page stays** (drydock appears as a plugin row); no sidebar "Plugin manager" entry is registered; the rescue button 🛟 and the diagnostics/rescue backend remain. Desktop entries and commands: [docs/能力总览.md](docs/能力总览.md) §七.
@@ -51,14 +51,14 @@ On the desktop app: **the official plugins page stays** (drydock appears as a pl
 | Capability | One-liner | Details |
 | --- | --- | --- |
 | **Standalone rescue toolchain** | 3081 launcher / fallback / rescue page + 3082 backup daemon in separate processes and ports, independent of Cordis; `verify/fix/start/stop/status` with exit codes | [RESCUE](docs/RESCUE.md) |
-| **Pre-update rehearsal** | Batch updates rehearse first (each alone / this batch combined / whole plugin set); self-update shows "install & restart" only after the rehearsal passes, with rollback | [自更新](docs/自更新.md) |
+| **Pre-update rehearsal** | Batch updates rehearse first (each alone / this batch combined / whole plugin set); self-update shows "install & restart" only after the rehearsal passes, with rollback. **The rehearsal is not a sandbox: candidate code runs with the current user's privileges** | [自更新](docs/自更新.md) |
 | **Transactional uninstall / rollback / undo** | Impact preview + verdict → backup → remove → verify, automatic rollback; last 20 operations undoable; scenarios | [USAGE](docs/USAGE.md) |
 | **Update-source trust model + provenance** | Defaults: npm `registry.npmjs.org` / GitHub / npmmirror, registry is authoritative, custom sources are fallback only; `http://` sources are labelled "**plaintext · fallback only**", need explicit `authoritative: true` + `allowInsecure: true`; only `@deepseek-ai/*` uses the `next` track; downloads-folder installs must match a **provenance** record | [SECURITY](docs/SECURITY.md) |
 | **3081 fallback page + watchdog** | With the engine down you can still toggle / update / uninstall / restart; two consecutive failed health probes start the engine (unless you stopped it) | [USAGE](docs/USAGE.md) |
 | **Operations core** | `doctor` answers "which host, was it reviewed, which patches must be replayed"; reviewed-host gate; `verify` emits 30-day evidence | [兼容门禁](docs/兼容门禁-reviewed-hosts.md) · [补丁清点](docs/补丁清点与升级.md) |
 | **Desktop (preview)** | The official desktop **keeps its own plugins page** (conditional since 1.2.3-desktop.1; web still hands it to drydock); on desktop only the rescue button and the diagnostics/rescue backend remain — no plugin-manager entry, no takeover, no autostart | [能力总览](docs/能力总览.md) |
 | **1.2 rescue continuity** | Autostart self-heal (E2) + rescue layer externalized (E1: 3081 still starts after `~/.dsh` is gone) + last-good snapshot rollback (A1) + `/preview` rehearsal (A2) | [RESCUE](docs/RESCUE.md) |
-| **Crash attribution / data restore / install probe** | Crash-log signature attribution; read-only backup detection + a "data restore (external backup)" entry on the rescue page; isolated install probe (`probe`, off by default — **not a sandbox, no malware verdict**) | [崩溃归因](docs/崩溃归因.md) · [SECURITY](docs/SECURITY.md) |
+| **Crash attribution / data restore / install probe** | Crash-log signature attribution; read-only backup detection + a "data restore (external backup)" entry on the rescue page; isolated install probe (`probe`, off by default — **not a sandbox**: candidate code runs with the current user's privileges, no malware verdict; narrowing environment variables does not isolate the filesystem or process permissions) | [崩溃归因](docs/崩溃归因.md) · [SECURITY](docs/SECURITY.md) |
 
 ## Upgrade check (pre-0.9.1 builds)
 
@@ -66,7 +66,7 @@ On the desktop app: **the official plugins page stays** (drydock appears as a pl
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro   # drop the old package
-dsh plugin --profile web add dsh-drydock@1.2.3           # the only recommended entry
+dsh plugin --profile web add dsh-drydock@1.2.6           # the only recommended entry
 dsh web                                                   # restart to apply
 ```
 

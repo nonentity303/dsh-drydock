@@ -1979,8 +1979,8 @@ console.log("== 11. R7 救援入口（3081）与端口分工（rescue-daemon →
 			const oursStillAlive = defaultRd.child.exitCode === null && defaultRd.child.signalCode === null;
 			let info = up ? await getJson("http://127.0.0.1:3082/api/status") : { json: null, error: "端口未就绪" };
 			if (!info.json && up) { await wait(400); info = await getJson("http://127.0.0.1:3082/api/status"); }
-			// 归属判定：/api/status 暴露 profile（rescue-daemon.mjs:182）→ 能区分"我们的守护"与"并发实例的守护"
-			const identifiedOurs = info.json?.profile === defaultRdProfile && info.json?.port === 3082;
+			// 归属判定（1.2.5 A-04）：/api/status 不再回 profile 绝对路径（改为 "<profile>" + profileName）→ 用本进程 pid 区分
+			const identifiedOurs = info.json?.pid === defaultRd.child.pid && info.json?.port === 3082;
 			const contended = !oursStillAlive || Boolean(info.error) || (info.json != null && !identifiedOurs);
 			if (contended) {
 				// Windows 的 SO_REUSEADDR 允许两个实例抢同一端口；并发跑时这里无法得出"我们的守护落到 3082"的结论
@@ -3130,9 +3130,12 @@ const securityHeadersOk = (headers) => headers["x-content-type-options"] === "no
 	&& headers["x-frame-options"] === "DENY"
 	&& headers["referrer-policy"] === "no-referrer"
 	&& /default-src 'none'/.test(String(headers["content-security-policy"] ?? ""));
-const cspOk = (headers) => {
+const cspOk = (headers, { nonceScript = false } = {}) => {
 	const csp = String(headers["content-security-policy"] ?? "");
-	return csp.includes("script-src 'unsafe-inline'")
+	const scriptOk = nonceScript
+		? /script-src 'nonce-[^']+'/.test(csp) && !csp.includes("script-src 'unsafe-inline'")
+		: csp.includes("script-src 'unsafe-inline'");
+	return scriptOk
 		&& csp.includes("style-src 'unsafe-inline'")
 		&& csp.includes("connect-src 'self'")
 		&& csp.includes("frame-ancestors 'none'")
@@ -3281,8 +3284,9 @@ if (openBoot) {
 				const res = await getWithHeaders(`${base}${pathname}`);
 				ok(`C2: ${pathname} 带 nosniff / X-Frame-Options: DENY / Referrer-Policy: no-referrer`,
 					securityHeadersOk(res.headers), `status=${res.status} headers=${Object.keys(res.headers).join(",")}`);
-				ok(`C2: ${pathname} 带 CSP（unsafe-inline 脚本/样式 + connect-src 'self' + frame-ancestors 'none'，无 unsafe-eval）`,
-					cspOk(res.headers), String(res.headers["content-security-policy"] ?? "(无)").slice(0, 160));
+				const nonceScript = pathname === "/rescue";
+				ok(`C2: ${pathname} 带 CSP（${nonceScript ? "nonce 脚本" : "unsafe-inline 脚本"}/样式 + connect-src 'self' + frame-ancestors 'none'，无 unsafe-eval）`,
+					cspOk(res.headers, { nonceScript }), String(res.headers["content-security-policy"] ?? "(无)").slice(0, 160));
 			}
 			const pluginsPage = await getText(`${base}/plugins`);
 			ok("C2: 插件页仍含内联 <script>/<style>（CSP 保留 unsafe-inline，3081 页照常可跑）",

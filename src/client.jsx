@@ -1985,7 +1985,7 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 				url = info.url.replace(/\/+$/, "") + "/plugins#health";
 			}
 		} catch { /* 引擎侧路由不可用（旧版/headless）：回退默认启动器端口 */ }
-		window.open(url, "_blank");
+		window.open(url, "_blank", "noopener,noreferrer");
 	};
 
 	const runDiagnose = async () => {
@@ -5752,7 +5752,7 @@ async function apply(ctx) {
 		rescueBall.addEventListener("pointercancel", finishDrag);
 		rescueBall.addEventListener("click", () => {
 			if (moved) { moved = false; return; } // 拖拽结束的这一次 click 不触发打开
-			window.open("/rescue", "_blank");
+			window.open("/rescue", "_blank", "noopener,noreferrer");
 		});
 		// rc.2 P2-8：移除 dblclick 监听——click 已经打开一次，双击会再触发两个浏览器默认
 		// dblclick→click 序列，一次双击会开出 3 个救援标签页（实测复现的 bug）。

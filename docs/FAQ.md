@@ -1,6 +1,6 @@
 # 常见问题与排错（docs/FAQ.md）
 
-> 适用版本：**dsh-drydock 1.2.5（待复核发布；线上 `latest` 仍为 1.2.4）**（**0.3.x 尚未支持**：`engines.dsh` 上界 `<0.3.0-0`，0.3 适配在 `release/1.3.0` / `next` 线；升级 DSH 0.3 前先看 [COMPATIBILITY.md](COMPATIBILITY.md)）。安装细节见 [INSTALL.md](INSTALL.md)；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用版本：**dsh-drydock 1.2.6（待发布；线上 `latest` 仍为 1.2.5，发布后以 npm dist-tags 为准）**（**0.3.x 尚未支持**：`engines.dsh` 上界 `<0.3.0-0`，0.3 适配在 `release/1.3.0` / `next` 线；升级 DSH 0.3 前先看 [COMPATIBILITY.md](COMPATIBILITY.md)）。安装细节见 [INSTALL.md](INSTALL.md)；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
 
 ## 一、安装与升级
 
@@ -60,9 +60,13 @@
 
 | 疑问 | 回答 |
 | --- | --- |
-| 第三方网页能触发启动 / 停止吗？ | 不能：写接口要**同源 `Origin`**（同主机同端口，绝不由 `Host`/`Referer` 推导）+ **一次性令牌**（`X-DSH-PM-Token`），且有单飞闸门（403 / 401 / 409）。见 [SECURITY.md](SECURITY.md) §4 |
+| 第三方网页能触发启动 / 停止吗？ | 不能：写接口要**同源 `Origin`**（同主机同端口，绝不由 `Host`/`Referer` 推导）+ **每进程随机令牌**（`X-DSH-PM-Token`，进程内不轮换、不落盘、不写日志），且有单飞闸门（403 / 401 / 409）。见 [SECURITY.md](SECURITY.md) §4 |
 | 它会把我的数据传出去吗？ | 不会：没有账号、没有云端、没有遥测；只查询你配置的更新源。见 [SECURITY.md](SECURITY.md) §1 |
-| 读得到我的 API Key 吗？ | 读不到：`lib/` 里没有读取 `settings.yaml` / `.credentials.yaml` 的代码路径 |
+| 读得到我的 API Key 吗？ | 读不到：`lib/` 里没有读取 `settings.yaml` / `.credentials.yaml` 的代码路径。唯一只读扫描是 `lib/active-turn.mjs`：只提取 `<DSH_HOME>/sessions/**` 会话日志的 turn 起止 / `seq` / `time` 元数据，不保留消息正文、不写入文件、不外传；读不到或解不开 → `unknown`（fail-closed，不当作空闲）。见 [SECURITY.md](SECURITY.md) §1 |
+| 远程打开同一个 owner 会话，能卸载 / 重启 / 更新吗？ | 本版破坏性 RPC 与只读 RPC 同属 `pluginManagerPro` 的 owner 授权域：**owner 会话 = 信任边界**，客户端有二次确认，但没有额外的本机来源约束或短期确认令牌（残余风险）。见 [SECURITY.md](SECURITY.md) §5 |
+| GET 接口不校验令牌，会泄露本机路径吗？ | 3081 `/api/status` 与经它转发的 `/rescue\|/preview/api/*`、3082 自身的 `/api/status\|verify` 等 JSON 响应会把 profile / home / 备份目录 / cwd 等绝对路径替换成 `<profile>` 等占位符；HTML 救援页与恢复确认弹窗仍显示真实备份目录与将执行的 `rescue.mjs` 路径（C-03 需要）。见 [SECURITY.md](SECURITY.md) §4 |
+| 救援页会被注入脚本吗？ | 3081 `/rescue`、`/preview` 与 3082 救援页每请求随机 nonce，HTTP 头与页面 `<meta>` CSP 同一策略（不再有 `script-src 'unsafe-inline'`），页面无内联事件、动态文本用 `textContent`；3081 `/`、`/plugins` 仍保留 `unsafe-inline`；引擎内 3080 `/rescue` 本轮未收紧（残余，经宿主准入）。见 [SECURITY.md](SECURITY.md) §4.2、§5 |
+| 备份恢复会自动运行外部脚本吗？ | 只自动执行已 pin 且 SHA-256 匹配的 `rescue.mjs`（当前用户权限、用 `node` 直接执行，不经 `cmd`）；`点我恢复.bat` 永不自动执行，只显示路径供手动确认。pin 只能在本机终端用 `node bin/rescue-daemon.mjs --trust-backup <dir>` / `--untrust-backup` / `--list-backup-trust` 管理，救援页不提供一键授权。见 [SECURITY.md](SECURITY.md) §4.6 |
 | 下载的包怎么保证没被篡改？ | 摘要校验 + 重定向逐跳明文检测 + provenance 来源记录；但只有摘要没有签名，挡不住恶意发布者（见 [SECURITY.md](SECURITY.md) §5） |
 
 ## 六、性能与延迟（1.1.5 实测口径）
