@@ -878,6 +878,10 @@ const stubServer = createServer((req, res) => {
 await new Promise((resolve) => stubServer.listen(0, "127.0.0.1", resolve));
 const stubBase = `http://127.0.0.1:${stubServer.address().port}`;
 const realFetch = globalThis.fetch;
+// 1.3.0：宿主不再因 globalThis.fetch 被替换（测试桩/0.3 host 包装）自动关掉 dshmarket 搜索；
+// 本段整体走桩网络，显式关掉 dshmarket 目录，免得绕桩打真实网络。
+const prevNoDshmarket = process.env.DSH_DRYDOCK_NO_DSHMARKET;
+process.env.DSH_DRYDOCK_NO_DSHMARKET = "1";
 globalThis.fetch = async (input, init) => {
 	const url = typeof input === "string" ? input : input?.url ?? String(input);
 	// 1.1.6：市场改成搜索（npm registry 搜索），桩也换成搜索端点
@@ -1099,6 +1103,8 @@ ok(c09MissingItem.status === "not-found" && /没有此插件/.test(c09MissingIte
 
 console.log(`弱网四连实测汇总：C-02 网络失败写负缓存 0 条（VERSION_CACHE 为空），force 重试即拿真实版本；C-03 宿主总预算 ${net.REFRESH_BUDGET_DEFAULT_MS / 1000}s（实测预算 ${c03Info?.budgetMs}ms 内中止 ${c03Info?.checked}/${c03Info?.total}，AbortError ${netStats.aborted}）vs 客户端 withTimeout 120s（原 240s）；C-04 队头被占 800ms 时目录 ${c04Ms}ms 返回、只打 1 次网络；C-09 404=not-found / 5xx=network 文案分流；dshfind 源已随 CWE-494 修复移除（信任分级回归见 test-security-provenance.mjs）。`);
 globalThis.fetch = realFetch;
+if (prevNoDshmarket === undefined) delete process.env.DSH_DRYDOCK_NO_DSHMARKET;
+else process.env.DSH_DRYDOCK_NO_DSHMARKET = prevNoDshmarket;
 await new Promise((resolve) => stubServer.close(resolve));
 net.resetRefreshBudgetMs();
 net.resetNetworkState();

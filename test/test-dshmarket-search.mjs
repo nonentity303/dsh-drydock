@@ -5,6 +5,10 @@
  *       抓取缓存（注入 fetchImpl，不访问网络）/失败降级/坏 JSON、非法输入。
  * 用法：node test/test-dshmarket-search.mjs
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
 	parseDshmarketIndex,
 	searchDshmarket,
@@ -12,6 +16,7 @@ import {
 	fetchDshmarketCatalog,
 	resetDshmarketCache
 } from "../lib/dshmarket-search.mjs";
+import { PluginManagerPro } from "../lib/index.js";
 
 let passed = 0;
 let failed = 0;
@@ -128,6 +133,44 @@ ok("fetch：HTTP 非 2xx → ok:false", badStatus.ok === false && String(badStat
 resetDshmarketCache();
 const timeout = await fetchDshmarketCatalog({ fetchImpl: async () => { const e = new Error("timed out"); e.name = "TimeoutError"; throw e; }, cachePath: null, timeoutMs: 2000 });
 ok("fetch：TimeoutError → ok:false 且文案说明超时", timeout.ok === false && String(timeout.error).includes("超时"), JSON.stringify(timeout));
+
+// ---- 1.3.0 真机回归（2026-12-24 17:54）：0.3 宿主加载插件后会包装 globalThis.fetch。
+// 旧实现「加载后 fetch 被替换就自动关 dshmarket」在真机恒真 → marketSearch 永远悄悄退回 npm。
+// 现在只认显式 env；这里模拟「import 之后 fetch 被替换」并断言 host 仍走 dshmarket 目录。
+{
+	const dir = mkdtempSync(join(tmpdir(), "dm-host-"));
+	writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "dm-host-test", private: true, dependencies: {} }, null, 2) + "\n", "utf8");
+	const ctx = {
+		loader: { ctx: { baseUrl: pathToFileURL(dir + "/").href }, entries: () => [], resolve: () => undefined },
+		on: () => {},
+		inject: (servs, okCb, failCb) => { if (typeof failCb === "function") failCb(); },
+		logger: { info: () => {} },
+		reflect: { provide: () => {} }
+	};
+	const svc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 200 });
+	svc.sources = [{ name: "test", url: "https://registry.npmjs.org", enabled: true, official: true, type: "registry" }];
+	resetDshmarketCache();
+	const realFetch = globalThis.fetch;
+	const urls = [];
+	globalThis.fetch = async (input) => {
+		const url = typeof input === "string" ? input : input?.url ?? String(input);
+		urls.push(url);
+		if (url.includes("dshmarket.com/index.json")) return { ok: true, status: 200, text: async () => JSON.stringify(DOC) };
+		throw new Error("unexpected fetch " + url);
+	};
+	try {
+		const r = await svc.marketSearch("DSH 计划", { from: 0, size: 5 });
+		ok("host：globalThis.fetch 被替换后仍走 dshmarket 目录（source=dshmarket-index）", r.source === "dshmarket-index", `source=${r.source} notice=${r.notice}`);
+		ok("host：目录命中后保留 ★ 数", r.items[0]?.name === "dsh-plan-note" && r.items[0]?.stars === 3, JSON.stringify(r.items[0]).slice(0, 200));
+		ok("host：目录命中后不再打 npm（fetch 桩只允许 dshmarket 目录）", urls.every((u) => u.includes("dshmarket.com/index.json")), urls.join(","));
+	} catch (error) {
+		ok("host：marketSearch 不应抛错", false, String(error?.stack ?? error));
+	} finally {
+		globalThis.fetch = realFetch;
+		resetDshmarketCache();
+		try { rmSync(dir, { recursive: true, force: true }); } catch { /* 清理失败不影响结论 */ }
+	}
+}
 
 console.log(`\n${failed === 0 ? "PASS" : "FAIL"} ${passed} / ${passed + failed}`);
 process.exit(failed === 0 ? 0 : 1);
