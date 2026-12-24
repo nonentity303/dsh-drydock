@@ -35,7 +35,12 @@
 - **桌面形态隐藏 mod 体检入口**：右侧栏「快速检查与修复」在桌面不渲染依赖 3081 的「🩺 mod 体检」按钮与提示（改用启动前自检/诊断）；web 形态保留 3081 入口。
 - **版本与轨道**：登记 1.3.x「功能车次」显式例外（1.3.1/1.3.2/1.3.3 可携带功能，对应 `docs/1.3.x版本目标与大方针.md` §5.1），`test/test-channels.mjs` 同步断言。
 - **文档/兼容矩阵**：README、README.en、COMPATIBILITY、FAQ、INSTALL、LAUNCHER、RESCUE、SECURITY、USAGE、能力总览、版本与轨道同步 1.3.0 口径；1.2.6 安全口径与 1.3.0 桌面口径合并保留。
-- 状态：待用户复核。未打 tag、未发布 npm、未建 GitHub Release。
+- 2026-12-24 发布（用户授权「推送到 git 和 npm」）：npm `dsh-drydock@1.3.0` 经 CI OIDC（`release.yml` run 51569727751，verify + publish 全绿）发布 → dist-tag `latest` = **1.3.0**（next 仍 1.3.0-rc.3、desktop 仍 1.2.3-desktop.1）；attestations 2 条（`GET /-/npm/v1/attestations/dsh-drydock@1.3.0` → 200）。
+- 提交 / 标签：`release/1.3.0` = 7885088 → `master` = 51c0809（Merge）；tag `v1.3.0` 指向 51c0809。
+- 发布物（D1 同字节）：registry tarball = CI artifact = GitHub Release asset：`dsh-drydock-1.3.0.tgz`，769948 B，sha256 `5E45E3CF11C7E403CEADC3BAA0F026AC8C1B131D1C4171C53A2AA0B96C7A1B59`。GitHub Release <https://github.com/nonentity303/dsh-drydock/releases/tag/v1.3.0>（Latest，非 prerelease；正文 = `release-body.mjs 1.3.0` 导出的公开区）。
+- 发布前门禁：master `Test` run 51567953106 的 Windows node 22 / node 24 门禁 success（Ubuntu 实验腿 failure 非门禁、macOS queued）；本地全量 `npm test` exit 0（`.dsh-tmp\drydock-130-npm-test-2026-12-24j.log`）；`release-ready` 通过；`test-docs` 24/24、`test-release-body` 15/15。
+- 发布含本轮全部改动：获取插件页签与添加插件归位、open-boot 进程树杀保护、手动 `dsh web`（无 --port）认领、dshmarket 搜包转接、隔离预演 0.3 适配（compatibility.json 豁免复制 + dsh 跟随当前运行引擎）、README/README.en 的 `dsh-plugin` 徽章。
+- 待办：3080 的 profile 已装本地 b11（等价 51c0809，只是 README 少徽章）；发布后收尾时切回 registry `dsh-drydock@1.3.0` 并重启。
 
 ### Fixed · 修复
 
