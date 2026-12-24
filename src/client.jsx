@@ -1386,8 +1386,10 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 						{selfUpdate.message !== null ? <span style={{ color: "var(--dsw-alias-label-secondary)" }}>{selfUpdate.message}</span> : null}
 					</div>
 				) : null}
-				{/* 新设计：搜索框与全部操作按钮收进同一行工具栏（搜索弹性占宽，按钮自动换行） */}
-				<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+				{/* 1.3.0 打磨：工具区分层 —— 搜索行（搜索 + 次级动作 + 加插件 + 刷新）→ 加插件展开区 → 更新条。
+				    重置开关等低频维护动作挪到「维护」页签，日常区只留高频操作。 */}
+				<div data-plugin-toolbar style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+					<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
 					<label style={{ flex: "1 1 210px", position: "relative", display: "inline-flex", alignItems: "center", minWidth: 200 }}>
 						<span style={{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 }}>{t("search")}</span>
 						<input
@@ -1409,42 +1411,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 							}}
 						/>
 					</label>
-					{updatable.length > 0 ? (
-						<>
-							{/* 1.1.7：批量更新必须“先预演后更新”（用户明确要求）——不再有直更快路径 */}
-							<button type="button" data-batch-rehearse onClick={openBatchRehearsal} disabled={busy !== null}
-								title={t("batchUpdateAllHint")}
-								style={{ ...buttonStyle, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", color: "#fff", fontWeight: 600 }}>
-								{t("batchUpdateAll")} ({updatable.length})
-							</button>
-							{/* 1.1.7：更新前预演策略（宿主侧车持久化；旧宿主读不到时保持 combined） */}
-							<label data-rehearsal-policy title={t("updateRehearsalHint")} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap" }}>
-								{t("updateRehearsalLabel")}
-								<select value={rehearsal} onChange={(event) => changeRehearsal(event.currentTarget.value)} disabled={busy !== null}
-									aria-label={t("updateRehearsalLabel")}
-									style={{ fontSize: 11.5, borderRadius: 6, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", color: "var(--dsw-alias-label-primary)", padding: "3px 4px", cursor: "pointer" }}>
-									<option value="single">{t("updateRehearsalSingle")}</option>
-									<option value="combined">{t("updateRehearsalCombined")}</option>
-									<option value="full">{t("updateRehearsalFull")}</option>
-								</select>
-							</label>
-						</>
-					) : null}
-					{/* 1.1.6（新需求 7）：360 式批量 —— 全选/取消全选可更新行（勾选后出批量工具条） */}
-					{updatable.length > 0 ? (
-						<button type="button" onClick={toggleSelectAll} disabled={busy !== null}
-							style={{ ...buttonStyle, fontWeight: selected.size === updatable.length && selected.size > 0 ? 600 : 400 }}>
-							{selected.size === updatable.length && selected.size > 0 ? t("deselectAll") : t("selectAllUpdatable")}
-						</button>
-					) : null}
-					{embedded ? (
-						updatable.length > 0 ? (
-							<button type="button" onClick={() => setOnlyUpdatableSelf((v) => !v)}
-								style={{ ...buttonStyle, fontWeight: onlyUpdatable || onlyUpdatableSelf ? 600 : 400 }}>
-								{t("onlyUpdatable")} ({updatable.length})
-							</button>
-						) : null
-					) : (
+					{embedded ? null : (
 						<>
 						<button type="button" onClick={() => setShowMarket((v) => !v)} disabled={busy !== null}
 							style={{ ...buttonStyle, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", fontWeight: showMarket ? 600 : 400 }}>
@@ -1467,32 +1434,75 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 						</button>
 						</>
 					)}
-					{/* 1.3.0 B/D：0.3 的 plugins.add.actions 不再常驻占两块大卡，收进「＋ 添加插件」折叠按钮 */}
+					{/* 1.3.0 B/D：0.3 的 plugins.add.actions 收进「＋ 添加插件」折叠按钮，与搜索同一行；展开区独占下一行 */}
 					{modernSlots === true && allowThirdPartySlots === true ? (
-						<div style={{ flexBasis: "100%", width: "100%", marginTop: 4 }}>
-							<button type="button" data-plugin-add-actions-toggle aria-expanded={showAddActions}
-								onClick={() => setShowAddActions((v) => !v)} style={buttonStyle}>
-								{showAddActions ? t("addPluginCollapse") : t("addPluginToggle")}
-							</button>
-							{showAddActions ? (
-								<div data-plugin-slot="plugins.add.actions" data-plugin-add-actions-panel
-									style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-									{safeRenderSlot(renderSlot, "plugins.add.actions", { onDismiss: () => setShowAddActions(false) })}
-								</div>
-							) : null}
-						</div>
+						<button type="button" data-plugin-add-actions-toggle aria-expanded={showAddActions}
+							onClick={() => setShowAddActions((v) => !v)} style={{ ...buttonStyle, flex: "none" }}>
+							{showAddActions ? t("addPluginCollapse") : t("addPluginToggle")}
+						</button>
 					) : null}
 					{/* 2026-12-10 体检：重置开关与刷新是一组，包一个不换行的容器，
 					    否则窄屏换行时「↻」会被甩到下一行独自占一行。 */}
-					<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: "none" }}>
-						<button type="button" onClick={resetAll} disabled={busy !== null}
-							style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>
-							{t("resetToggles")}
-						</button>
+					<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: "none", marginLeft: "auto" }}>
+						{/* 1.3.0 打磨：嵌入 0.3 接管页时，重置开关归「维护」页签；页头这一行只留刷新 */}
+						{embedded ? null : (
+							<button type="button" onClick={resetAll} disabled={busy !== null}
+								style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>
+								{t("resetToggles")}
+							</button>
+						)}
 						<button type="button" aria-label={t("refresh")} title={t("refresh")} onClick={refreshAll} disabled={busy !== null} style={{ ...buttonStyle, width: 32, height: 32, display: "grid", placeItems: "center" }}>
 							{busy === "refresh" ? "…" : "↻"}
 						</button>
 					</div>
+					{/* 展开区放在刷新按钮之后：flex-basis 100% 独占下一行，刷新仍留在搜索行（不独自掉行） */}
+					{modernSlots === true && allowThirdPartySlots === true && showAddActions ? (
+						<div data-plugin-slot="plugins.add.actions" data-plugin-add-actions-panel
+							style={{ flexBasis: "100%", width: "100%", marginTop: 2, padding: "8px 10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-1)", display: "flex", flexDirection: "column", gap: 6 }}>
+							{safeRenderSlot(renderSlot, "plugins.add.actions", { onDismiss: () => setShowAddActions(false) })}
+						</div>
+					) : null}
+					</div>
+					{/* 更新才出现独立的「更新条」：左 = 可更新数 + 预演并更新全部 + 预演策略；右 = 全选 / 仅看可更新 */}
+					{updatable.length > 0 ? (
+						<div data-update-bar style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "7px 10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-2)" }}>
+							<span style={{ fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-state-warning-primary, #f59e0b)", whiteSpace: "nowrap" }}>
+								{t("updateBarCount").replace("{n}", String(updatable.length))}
+							</span>
+							{/* 1.1.7：批量更新必须“先预演后更新”（用户明确要求）——不再有直更快路径 */}
+							<button type="button" data-batch-rehearse onClick={openBatchRehearsal} disabled={busy !== null}
+								title={t("batchUpdateAllHint")}
+								style={{ ...buttonStyle, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", color: "#fff", fontWeight: 600 }}>
+								{t("batchUpdateAll")} ({updatable.length})
+							</button>
+							{/* 1.1.7：更新前预演策略 —— 嵌入 0.3 接管页时已挪到「维护 → 管理器配置」（不再常驻顶部）；
+							    非嵌入（旧版单页形态/渲染测试）仍留在更新条，行为不变 */}
+							{embedded ? null : (
+								<label data-rehearsal-policy title={t("updateRehearsalHint")} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap" }}>
+									{t("updateRehearsalLabel")}
+									<select value={rehearsal} onChange={(event) => changeRehearsal(event.currentTarget.value)} disabled={busy !== null}
+										aria-label={t("updateRehearsalLabel")}
+										style={{ fontSize: 11.5, borderRadius: 6, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", color: "var(--dsw-alias-label-primary)", padding: "3px 4px", cursor: "pointer" }}>
+										<option value="single">{t("updateRehearsalSingle")}</option>
+										<option value="combined">{t("updateRehearsalCombined")}</option>
+										<option value="full">{t("updateRehearsalFull")}</option>
+									</select>
+								</label>
+							)}
+							<span style={{ flex: "1 1 auto" }} />
+							{/* 1.1.6（新需求 7）：360 式批量 —— 全选/取消全选可更新行（勾选后出批量工具条） */}
+							<button type="button" onClick={toggleSelectAll} disabled={busy !== null}
+								style={{ ...buttonStyle, fontWeight: selected.size === updatable.length && selected.size > 0 ? 600 : 400 }}>
+								{selected.size === updatable.length && selected.size > 0 ? t("deselectAll") : t("selectAllUpdatable")}
+							</button>
+							{embedded ? (
+								<button type="button" onClick={() => setOnlyUpdatableSelf((v) => !v)}
+									style={{ ...buttonStyle, fontWeight: onlyUpdatable || onlyUpdatableSelf ? 600 : 400 }}>
+									{t("onlyUpdatable")} ({updatable.length})
+								</button>
+							) : null}
+						</div>
+					) : null}
 				</div>
 			</header>
 
@@ -2355,6 +2365,16 @@ function UninstallFlow({ packageName, preview, uninstall, t, onDone }) {
 	const [cascade, setCascade] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [report, setReport] = useState(null);
+	const rootRef = useRef(null);
+
+	// 1.3.0 打磨（用户 15:16）：卸载按钮在长列表里，确认卡片渲染在列表上方 —— 卡片出现即自动滚到可见处，
+	// 不让用户点完「卸载」后还要手动往回翻。只在挂载时滚一次（换包名重新挂载由 React 处理或再次 scroll）。
+	useEffect(() => {
+		const node = rootRef.current;
+		if (node && typeof node.scrollIntoView === "function") {
+			try { node.scrollIntoView({ block: "start", behavior: "smooth" }); } catch { /* 不可滚动环境（测试桩）忽略 */ }
+		}
+	}, [packageName]);
 
 	useEffect(() => {
 		let current = true;
@@ -2388,7 +2408,7 @@ function UninstallFlow({ packageName, preview, uninstall, t, onDone }) {
 	const autostartMeta = autostart === null ? null : AUTOSTART_META[autostart.status] ?? AUTOSTART_META.failed;
 
 	return (
-		<div style={{ border: "1px solid var(--dsw-alias-state-warning-primary, #f59e0b)", background: "color-mix(in srgb, var(--dsw-alias-state-warning-primary, #f59e0b) 8%, transparent)", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
+		<div ref={rootRef} data-uninstall-flow="1" style={{ border: "1px solid var(--dsw-alias-state-warning-primary, #f59e0b)", background: "color-mix(in srgb, var(--dsw-alias-state-warning-primary, #f59e0b) 8%, transparent)", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
 			<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 				<span style={{ fontSize: 13, fontWeight: 600, color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }}>{t("uninstallTitle")}: {packageName}</span>
 				<button type="button" onClick={() => onDone(false)} disabled={busy} style={linkButtonStyle}>{t("cancel")}</button>
@@ -4537,6 +4557,31 @@ function PluginManagerProPage(props) {
 	// 默认显示但带归属（重名带来源、添加动作折叠）；关掉后本页只剩 drydock 自己的功能。
 	const [allowThirdPartySlots, setAllowThirdPartySlots] = useState(() => readThirdPartySlotsPref());
 	useEffect(() => { writeThirdPartySlotsPref(allowThirdPartySlots); }, [allowThirdPartySlots]);
+	// 1.3.0 打磨：更新预演策略改在「维护 → 管理器配置」里设置（不再常驻「全部插件」顶部）
+	const [rehearsal, setRehearsal] = useState("combined");
+	const [settingsFeedback, setSettingsFeedback] = useState(null);
+	useEffect(() => {
+		let alive = true;
+		if (typeof props.getUpdateConfig !== "function") return undefined;
+		props.getUpdateConfig().then(
+			(config) => { const next = config?.rehearsal; if (alive && (next === "single" || next === "combined" || next === "full")) setRehearsal(next); },
+			() => { /* 读不到就保持 combined：预演绝不跳过 */ }
+		);
+		return () => { alive = false; };
+	}, [props.getUpdateConfig]);
+	const changeRehearsal = (mode) => {
+		if (mode === rehearsal) return;
+		const previous = rehearsal;
+		setRehearsal(mode);
+		if (typeof props.setUpdateConfig !== "function") return;
+		props.setUpdateConfig({ rehearsal: mode }).then(
+			() => setSettingsFeedback({ severity: "success", message: t("updateRehearsalSaved") }),
+			(error) => {
+				setRehearsal(previous);
+				setSettingsFeedback({ severity: "error", message: `${t("updateRehearsalSaveFailed")}（${String(error?.message ?? error)}）` });
+			}
+		);
+	};
 	const contributedTabs = useSyncExternalStore(
 		(props.pluginTabsSource ?? EMPTY_ITEMS_SOURCE).subscribe,
 		(props.pluginTabsSource ?? EMPTY_ITEMS_SOURCE).getSnapshot,
@@ -4633,6 +4678,20 @@ function PluginManagerProPage(props) {
 		}
 	};
 	const entries = snapshot !== null ? snapshot.entries : EMPTY_ENTRIES;
+	// 1.3.0 打磨：重置开关从「全部插件」工具条挪到「维护」页签——低频、破坏性，需确认后再调宿主。
+	const resetAllToggles = async () => {
+		if (typeof props.resetToggles !== "function") return;
+		if (!window.confirm(t("resetConfirm"))) return;
+		setBusy("reset");
+		try {
+			const next = await props.resetToggles();
+			if (next) setSnapshot(next);
+		} catch {
+			/* 失败时宿主会保留旧快照；刷新页面可看最新状态 */
+		} finally {
+			setBusy(null);
+		}
+	};
 
 	return (
 		// 关键：main 面板不会替本页滚动，页面自己必须是滚动容器
@@ -4653,11 +4712,6 @@ function PluginManagerProPage(props) {
 					}}>{t("managerBadge")}</span>
 				</div>
 				<p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("pageSubtitle")}</p>
-						<label style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", cursor: "pointer" }}>
-							<input type="checkbox" data-allow-third-party-slots checked={allowThirdPartySlots === true}
-								onChange={(event) => setAllowThirdPartySlots(event.currentTarget.checked)} />
-							{t("thirdPartySlotsToggle")}
-						</label>
 			</header>
 			<nav style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--dsw-alias-border-l2)", flexWrap: "wrap" }}>
 				{tabs.map((item) => (
@@ -4698,8 +4752,50 @@ function PluginManagerProPage(props) {
 
 			{tab === "maintenance" ? (
 				<TabBoundary>
-					{segmented([{ id: "sources", label: t("sources") }, { id: "rescue", label: t("rescue") }], maintTab, setMaintTab)}
-					{maintTab === "sources"
+					{segmented([
+						{ id: "sources", label: t("sources") },
+						{ id: "rescue", label: t("rescue") },
+						{ id: "settings", label: t("maintSettingsLabel") }
+					], maintTab, setMaintTab)}
+					{/* 1.3.0 打磨（用户 15:16）：显示偏好 + 更新预演策略放进「维护 → 管理器配置」，
+					    不再常驻「全部插件」顶部/页头；重置开关同属维护区。 */}
+					{maintTab === "settings" ? (
+						<div data-maintenance-settings style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+							<section style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-1)" }}>
+								<span style={{ fontSize: 12.5, fontWeight: 600 }}>{t("maintSettingsDisplay")}</span>
+								<label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--dsw-alias-label-secondary)", cursor: "pointer" }}>
+									<input type="checkbox" data-allow-third-party-slots checked={allowThirdPartySlots === true}
+										onChange={(event) => setAllowThirdPartySlots(event.currentTarget.checked)} />
+									{t("thirdPartySlotsToggle")}
+								</label>
+							</section>
+							<section style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-1)" }}>
+								<span style={{ fontSize: 12.5, fontWeight: 600 }}>{t("updateRehearsalLabel")}</span>
+								<label data-rehearsal-policy style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--dsw-alias-label-secondary)" }}>
+									<select value={rehearsal} onChange={(event) => changeRehearsal(event.currentTarget.value)} disabled={busy !== null}
+										aria-label={t("updateRehearsalLabel")}
+										style={{ fontSize: 12.5, borderRadius: 6, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-2)", color: "var(--dsw-alias-label-primary)", padding: "5px 8px", cursor: "pointer" }}>
+										<option value="single">{t("updateRehearsalSingle")}</option>
+										<option value="combined">{t("updateRehearsalCombined")}</option>
+										<option value="full">{t("updateRehearsalFull")}</option>
+									</select>
+								</label>
+								<p style={{ margin: 0, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "17px" }}>{t("updateRehearsalHint")}</p>
+								{settingsFeedback ? (
+									<p role="status" style={{ margin: 0, fontSize: 12, color: settingsFeedback.severity === "error" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-state-success-primary, #22c55e)" }}>{settingsFeedback.message}</p>
+								) : null}
+							</section>
+							{typeof props.resetToggles === "function" ? (
+								<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "10px 12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-1)" }}>
+									<span style={{ fontSize: 12.5, fontWeight: 600 }}>{t("maintSettingsReset")}</span>
+									<button type="button" data-reset-toggles onClick={resetAllToggles} disabled={busy !== null}
+										style={{ ...buttonStyle, marginLeft: "auto", color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>
+										{busy === "reset" ? "…" : t("resetToggles")}
+									</button>
+								</div>
+							) : null}
+						</div>
+					) : maintTab === "sources"
 						? <SourcesPanel sources={snapshot !== null ? snapshot.sources : []} save={saveSources} busy={busy !== null} t={t} />
 						: <RescuePanel
 							diagnose={props.diagnose}
@@ -4753,6 +4849,9 @@ const zh = {
 	addPluginCollapse: "收起添加插件",
 	tabOps: "操作与场景",
 	tabMaintenance: "维护",
+	maintSettingsLabel: "管理器配置",
+	maintSettingsDisplay: "界面显示",
+	maintSettingsReset: "插件开关",
 	onlyUpdatable: "仅显示可更新",
 	pageSubtitle: "已接管内置插件页 · 侧边栏「插件管理」",
 	// 1.1.5：设置页入口只留卡片（避免在弹窗里嵌套整个管理器）
@@ -4893,6 +4992,7 @@ const zh = {
 	upToDate: "已是最新版本",
 	notManaged: "随安装更新",
 	updateAvailable: "可更新",
+	updateBarCount: "可更新 {n} 项",
 	// 1.1.0：管理器自身更新
 	selfUpdateTitle: "管理器自身",
 	selfUpdateUpToDate: "已是最新（当前 {v}）",
@@ -5152,6 +5252,9 @@ const en = {
 	addPluginCollapse: "Collapse add plugin",
 	tabOps: "Operations",
 	tabMaintenance: "Maintenance",
+	maintSettingsLabel: "Manager settings",
+	maintSettingsDisplay: "Interface display",
+	maintSettingsReset: "Plugin toggles",
 	onlyUpdatable: "Updates only",
 	pageSubtitle: "Takes over the built-in Plugins page · sidebar entry",
 	// 1.1.5: the settings entry is a card only (don't nest the whole manager in the dialog)
@@ -5292,6 +5395,7 @@ const en = {
 	upToDate: "Already up to date",
 	notManaged: "ships with install",
 	updateAvailable: "updates",
+	updateBarCount: "{n} updates available",
 	// 1.1.0: self-update
 	selfUpdateTitle: "Drydock itself",
 	selfUpdateUpToDate: "Up to date ({v})",
