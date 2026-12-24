@@ -589,6 +589,56 @@ await check("启动失败命中 EADDRINUSE → phase=start 且原因标注宿主
 	assert(/宿主端口冲突/.test(result.reason ?? ""), "原因应含宿主端口冲突：" + result.reason);
 });
 
+// ---------------------------------------------------------------- ①⓪ 0.3 兼容豁免（2026-12-24）
+
+await check("0.3 兼容豁免：把源 profile 的 compatibility.json 抄进临时 profile（0.3 安装门禁所需）", async () => {
+	const s = scenario();
+	const srcDir = join(tmpdir(), "drydock-shadow-compat-src");
+	const compatPath = join(srcDir, "compatibility.json");
+	const compatText = JSON.stringify({ "@dmh2002/dsh-connect-qoder@1.27.1": ["0.3.0-rc.5"] });
+	const fsx = {
+		...s.options.deps.fsx,
+		existsSync: (p) => String(p) === compatPath,
+		readFileSync: (p) => {
+			if (String(p) === compatPath) return compatText;
+			// 假 dshBin 直接放在 SHADOW_HOME 下 → dirname(..)/package.json 就是 tmpdir/package.json
+			if (String(p) === join(SHADOW_HOME, "..", "package.json")) return JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.3.0-rc.5" });
+			throw new Error("EACCES: " + p);
+		}
+	};
+	const result = await runShadowBoot({ ...s.options, compatibilityFrom: srcDir, deps: { ...s.options.deps, fsx } });
+	eq(result.ok, true, "应成功：" + String(result.reason ?? ""));
+	const compatSteps = result.steps.filter((step) => /compatibility\.json/.test(step.detail ?? ""));
+	eq(compatSteps.length, 1, "应恰好一条兼容豁免步骤");
+	assert(compatSteps[0].ok === true && /1 条/.test(compatSteps[0].detail ?? ""), "步骤应说明复制 1 条：" + compatSteps[0].detail);
+	const written = s.fakeFsx.calls.write.find((w) => /compatibility\.json$/.test(w.path));
+	assert(written !== undefined, "应写入临时 profile 的 compatibility.json");
+	assert(written.path.includes("shadow-test"), "应写进临时 profile（" + written.path + "）");
+	assert(written.data === compatText, "复制内容应逐字一致");
+	assert(/引擎 dsh/.test(result.steps[0].detail ?? ""), "prepare 步骤应记录所用 dsh（防悄然回退 0.2.2）：" + result.steps[0].detail);
+});
+
+await check("0.3 兼容豁免：源文件不存在 → 不写、不挡预演；坏 JSON 不挡预演但记一条失败步骤", async () => {
+	const a = scenario();
+	const ra = await runShadowBoot({ ...a.options, compatibilityFrom: join(tmpdir(), "no-such-compat-src") });
+	eq(ra.ok, true, "缺文件仍成功");
+	eq(a.fakeFsx.calls.write.filter((w) => /compatibility\.json$/.test(w.path)).length, 0, "缺文件不应写 compatibility.json");
+
+	const b = scenario();
+	const srcDir = join(tmpdir(), "drydock-shadow-compat-bad");
+	const badPath = join(srcDir, "compatibility.json");
+	const fsx = {
+		...b.options.deps.fsx,
+		existsSync: (p) => String(p) === badPath,
+		readFileSync: (p) => { if (String(p) === badPath) return "{bad json"; throw new Error("EACCES: " + p); }
+	};
+	const rb = await runShadowBoot({ ...b.options, compatibilityFrom: srcDir, deps: { ...b.options.deps, fsx } });
+	eq(rb.ok, true, "坏 JSON 仍成功（不影响其余步骤）");
+	const badStep = rb.steps.find((step) => /compatibility\.json/.test(step.detail ?? ""));
+	assert(badStep !== undefined && badStep.ok === false, "应记一条失败的兼容豁免步骤");
+	eq(b.fakeFsx.calls.write.filter((w) => /compatibility\.json$/.test(w.path)).length, 0, "坏 JSON 不应写文件");
+});
+
 // ---------------------------------------------------------------- 汇总
 
 let passed = 0;
