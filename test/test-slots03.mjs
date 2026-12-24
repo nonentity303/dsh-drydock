@@ -594,7 +594,17 @@ const spySlot = (calls) => (name, owner, opts) => {
 	ok(labels.filter((l) => l === "精选市场").length === 1, "重名处理：drydock 自己的「精选市场」仍只出现一次");
 	ok(labels.includes("精选市场（dshmarket）"), "重名处理：第三方同名 tab 应加「（dshmarket）」来源后缀");
 	ok(labels.includes("Unique Tab"), "重名处理：不重名的第三方 tab 保持原名");
-	ok(view.container.querySelector('[data-allow-third-party-slots]')?.checked === true, "开关：默认显示第三方槽位（勾选）");
+	// 1.3.0 打磨：开关挪到「维护」页签——页头/日常页签不再出现这个低频开关
+	ok(view.container.querySelector('[data-allow-third-party-slots]') === null, "开关：默认页不再显示第三方槽位开关（挪到维护页签）");
+	const maintButton = Array.from(view.container.querySelectorAll("nav button")).find((b) => b.textContent === "tabMaintenance");
+	ok(maintButton !== undefined, "打磨：应有「维护」页签");
+	await act(async () => { maintButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	const settingsButton = Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent === "maintSettingsLabel");
+	ok(settingsButton !== undefined, "打磨：维护页签内有「管理器配置」子页签");
+	await act(async () => { settingsButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	ok(view.container.querySelector('[data-maintenance-settings]') !== null, "打磨：管理器配置子页签有设置卡片");
+	ok(view.container.querySelector('[data-rehearsal-policy] select') !== null, "打磨：管理器配置里有预演策略选择");
+	ok(view.container.querySelector('[data-allow-third-party-slots]')?.checked === true, "开关：位于维护-管理器配置且默认显示第三方槽位（勾选）");
 	await view.close();
 }
 // 5e) 1.3.0 D：关掉开关后第三方 tab / 槽位消失（localStorage 持久化）
@@ -615,8 +625,14 @@ const spySlot = (calls) => (name, owner, opts) => {
 	}));
 	const before = Array.from(view.container.querySelectorAll("nav button")).map((b) => b.textContent);
 	ok(before.includes("精选市场"), "开关前：默认显示第三方 tab（精选市场 标签）");
+	ok(view.container.querySelector('[data-allow-third-party-slots]') === null, "开关：非维护页签不显示开关");
+	const maintButton = Array.from(view.container.querySelectorAll("nav button")).find((b) => b.textContent === "tabMaintenance");
+	await act(async () => { maintButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	const settingsButton = Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent === "maintSettingsLabel");
+	ok(settingsButton !== undefined, "开关：维护页签内有「管理器配置」子页签");
+	await act(async () => { settingsButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	const toggle = view.container.querySelector('[data-allow-third-party-slots]');
-	ok(toggle !== null, "开关：页面应有第三方槽位开关");
+	ok(toggle !== null, "开关：维护-管理器配置子页签应有第三方槽位开关");
 	await act(async () => {
 		toggle.click();
 		await new Promise((resolve) => setTimeout(resolve, 10));
