@@ -571,7 +571,7 @@ const NARROW_ROW_LAYOUT = {
 	status: { display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 64, fontSize: 12 }
 };
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, hostForm, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, modernSlots = false, onOpenMarket }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, hostForm, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, modernSlots = false, allowThirdPartySlots = true, onOpenMarket }) {
 	// 面板宽度自适应：半屏 / 小窗 / 缩放时切窄布局（见 NARROW_ROW_LAYOUT 的注释）。
 	// 用回调 ref 而非 useRef：section 要等 list() 回来才挂载，节点变化必须能重新触发观察。
 	const [panelNode, setPanelNode] = useState(null);
@@ -594,6 +594,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const [showMarket, setShowMarket] = useState(false);
 	const [showScenarios, setShowScenarios] = useState(false);
 	const [showHistory, setShowHistory] = useState(false);
+	// 1.3.0（B/D）：0.3 槽位「添加插件」折叠——不再常驻两块大卡；点击才展开 plugins.add.actions
+	const [showAddActions, setShowAddActions] = useState(false);
 	const [openConfig, setOpenConfig] = useState(null);
 	const [marketSeed, setMarketSeed] = useState({ q: "", n: 0 });
 	const [uninstallTarget, setUninstallTarget] = useState(null);
@@ -1465,10 +1467,19 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 						</button>
 						</>
 					)}
-					{/* W4（1.3.0）：0.3 新增 plugins.add.actions（官方插件页「添加」菜单的动作出口） */}
-					{modernSlots === true ? (
-						<div data-plugin-slot="plugins.add.actions">
-							{safeRenderSlot(renderSlot, "plugins.add.actions", { onDismiss: () => {} })}
+					{/* 1.3.0 B/D：0.3 的 plugins.add.actions 不再常驻占两块大卡，收进「＋ 添加插件」折叠按钮 */}
+					{modernSlots === true && allowThirdPartySlots === true ? (
+						<div style={{ flexBasis: "100%", width: "100%", marginTop: 4 }}>
+							<button type="button" data-plugin-add-actions-toggle aria-expanded={showAddActions}
+								onClick={() => setShowAddActions((v) => !v)} style={buttonStyle}>
+								{showAddActions ? t("addPluginCollapse") : t("addPluginToggle")}
+							</button>
+							{showAddActions ? (
+								<div data-plugin-slot="plugins.add.actions" data-plugin-add-actions-panel
+									style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+									{safeRenderSlot(renderSlot, "plugins.add.actions", { onDismiss: () => setShowAddActions(false) })}
+								</div>
+							) : null}
 						</div>
 					) : null}
 					{/* 2026-12-10 体检：重置开关与刷新是一组，包一个不换行的容器，
@@ -3355,7 +3366,7 @@ function unwrapEngine(result) {
 	return result;
 }
 
-function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, modernSlots = false, focusItem = null, t }) {
+function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, modernSlots = false, allowThirdPartySlots = true, focusItem = null, t }) {
 	const [state, setState] = useState({ status: "loading" });
 	const [busy, setBusy] = useState(null);
 	const [feedback, setFeedback] = useState(null);
@@ -3675,7 +3686,7 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, m
 											)}
 										</div>
 										{/* W4（1.3.0）：0.3 新增 plugins.item.control（条目卡片上的第三方控制出口） */}
-										{modernSlots === true ? (
+										{modernSlots === true && allowThirdPartySlots === true ? (
 											<div data-plugin-slot="plugins.item.control">
 												{safeRenderSlot(renderSlot, "plugins.item.control", {}, { entryKey: item.id })}
 											</div>
@@ -4498,6 +4509,19 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 	);
 }
 
+// 1.3.0（B/D）：是否在本页显示第三方插件注入的 0.3 槽位入口（dshmarket 等）。
+// 默认显示（带来源后缀/折叠），用户可关；localStorage 持久化，读不到时安全回退为 true。
+const THIRD_PARTY_SLOTS_PREF_KEY = "dsh-drydock.third-party-slots";
+function readThirdPartySlotsPref() {
+	try {
+		const raw = window.localStorage.getItem(THIRD_PARTY_SLOTS_PREF_KEY);
+		return raw === null ? true : raw !== "0";
+	} catch { return true; }
+}
+function writeThirdPartySlotsPref(value) {
+	try { window.localStorage.setItem(THIRD_PARTY_SLOTS_PREF_KEY, value ? "1" : "0"); } catch { /* 隐私模式等：只影响持久化 */ }
+}
+
 function PluginManagerProPage(props) {
 	const t = props.t;
 	const [tab, setTab] = useState("official");
@@ -4509,6 +4533,10 @@ function PluginManagerProPage(props) {
 	const [marketSeed, setMarketSeed] = useState({ q: "", n: 0 });
 	// W4（1.3.0）：0.3 新增 plugins.tab（第三方在插件页贡献页签）+ 外部 pluginNavigation.openItem(id)
 	const [focusItem, setFocusItem] = useState(null);
+	// 1.3.0（B/D）：第三方插件注入本页的入口（dshmarket 的 plugins.tab / plugins.add.actions / plugins.item.control）
+	// 默认显示但带归属（重名带来源、添加动作折叠）；关掉后本页只剩 drydock 自己的功能。
+	const [allowThirdPartySlots, setAllowThirdPartySlots] = useState(() => readThirdPartySlotsPref());
+	useEffect(() => { writeThirdPartySlotsPref(allowThirdPartySlots); }, [allowThirdPartySlots]);
 	const contributedTabs = useSyncExternalStore(
 		(props.pluginTabsSource ?? EMPTY_ITEMS_SOURCE).subscribe,
 		(props.pluginTabsSource ?? EMPTY_ITEMS_SOURCE).getSnapshot,
@@ -4544,18 +4572,27 @@ function PluginManagerProPage(props) {
 		return () => { alive = false; };
 	}, [tab, props.list]);
 
-	const tabs = [
+	const ownTabs = [
 		{ id: "official", label: t("tabOfficial") },
 		{ id: "list", label: t("tabAll") },
 		{ id: "market", label: t("tabMarket") },
 		{ id: "ops", label: t("tabOps") },
 		{ id: "maintenance", label: t("tabMaintenance") },
-		...(props.modernSlots === true
-			? contributedTabs
-				.filter((item) => typeof item?.id === "string" && item.id !== "")
-				.map((item) => ({ id: `slot:${item.id}`, slotId: item.id, label: item.label ?? item.id }))
-			: [])
 	];
+	// 1.3.0（B）：第三方 plugins.tab 与我们的标签重名时自动加「（来源）」（如「插件市场（dshmarket）」）；
+	// 同一来源的多个 tab 重名也会被追加 id 区分。drydock 自己的市场叫「精选市场」，dshmarket 叫「插件市场」，默认不再重名。
+	const usedTabLabels = new Set(ownTabs.map((item) => item.label));
+	const thirdPartyTabs = allowThirdPartySlots && props.modernSlots === true
+		? contributedTabs
+			.filter((item) => typeof item?.id === "string" && item.id !== "")
+			.map((item) => {
+				const base = item.label ?? item.id;
+				const label = usedTabLabels.has(base) ? `${base}${t("thirdPartyTabSuffix").replace("{id}", item.id)}` : base;
+				usedTabLabels.add(label);
+				return { id: `slot:${item.id}`, slotId: item.id, label };
+			})
+		: [];
+	const tabs = [...ownTabs, ...thirdPartyTabs];
 	const tabStyle = (active) => ({
 		padding: "7px 11px",
 		fontSize: 13,
@@ -4616,6 +4653,11 @@ function PluginManagerProPage(props) {
 					}}>{t("managerBadge")}</span>
 				</div>
 				<p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("pageSubtitle")}</p>
+						<label style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", cursor: "pointer" }}>
+							<input type="checkbox" data-allow-third-party-slots checked={allowThirdPartySlots === true}
+								onChange={(event) => setAllowThirdPartySlots(event.currentTarget.checked)} />
+							{t("thirdPartySlotsToggle")}
+						</label>
 			</header>
 			<nav style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--dsw-alias-border-l2)", flexWrap: "wrap" }}>
 				{tabs.map((item) => (
@@ -4625,11 +4667,11 @@ function PluginManagerProPage(props) {
 
 			{tab === "official" ? (
 				<TabBoundary>
-					<OfficialPluginsPanel officialApi={props.officialApi} hostApi={props} itemsSource={props.officialItemsSource} renderSlot={props.renderSlot} modernSlots={props.modernSlots === true} focusItem={focusItem} t={t} />
+					<OfficialPluginsPanel officialApi={props.officialApi} hostApi={props} itemsSource={props.officialItemsSource} renderSlot={props.renderSlot} modernSlots={props.modernSlots === true} allowThirdPartySlots={allowThirdPartySlots} focusItem={focusItem} t={t} />
 				</TabBoundary>
 			) : null}
 
-			{tab === "list" ? <TabBoundary><PluginManagerTab {...props} embedded onOpenMarket={(seedQuery) => { setMarketSeed((prev) => ({ q: seedQuery, n: prev.n + 1 })); setTab("market"); }} /></TabBoundary> : null}
+			{tab === "list" ? <TabBoundary><PluginManagerTab {...props} embedded allowThirdPartySlots={allowThirdPartySlots} onOpenMarket={(seedQuery) => { setMarketSeed((prev) => ({ q: seedQuery, n: prev.n + 1 })); setTab("market"); }} /></TabBoundary> : null}
 
 			{tab === "market" ? (
 				<TabBoundary>
@@ -4703,7 +4745,12 @@ const zh = {
 	tabOfficial: "官方内置（可选）",
 	tabAll: "全部插件",
 	tabUpdate: "可更新",
-	tabMarket: "插件市场",
+	tabMarket: "精选市场",
+	// 1.3.0（B/D）：第三方插件 0.3 槽位入口的归属/开关文案
+	thirdPartyTabSuffix: "（{id}）",
+	thirdPartySlotsToggle: "显示第三方插件注入的入口（dshmarket 等；重名带来源）",
+	addPluginToggle: "＋ 添加插件",
+	addPluginCollapse: "收起添加插件",
 	tabOps: "操作与场景",
 	tabMaintenance: "维护",
 	onlyUpdatable: "仅显示可更新",
@@ -4772,7 +4819,7 @@ const zh = {
 	recommendedTagHint: "推荐加装：管理器建议安装的第三方增强插件",
 	managerBadge: "管理器",
 	marketDetail: "市场详情",
-	marketDetailHint: "在插件市场（ADP 精选目录）中查看该插件",
+	marketDetailHint: "在精选市场（ADP 精选目录）中查看该插件",
 	statusError: "错误/需检查",
 	statusUpdate: "需更新",
 	statusDisabled: "未启用",
@@ -5034,7 +5081,7 @@ const zh = {
 	scenarioApplied: "场景已应用",
 	restartHint: "如运行期未收敛，重启 profile 后生效。",
 	market: "市场",
-	marketTitle: "插件市场",
+	marketTitle: "精选市场",
 	marketSearch: "搜索 dsh 插件（名称 / 关键词 / 描述）…",
 	marketHint: "直接查 npm 上打了 dsh-plugin 关键词的插件：输入即搜（300ms 防抖），回车或点 ↻ 立刻重搜；完整包名一定命中。",
 	marketIdle: "输入关键词开始搜；想看全部可按关键词 dsh-plugin 搜一次。",
@@ -5098,7 +5145,11 @@ const en = {
 	tabOfficial: "Official (optional)",
 	tabAll: "All plugins",
 	tabUpdate: "Updates",
-	tabMarket: "Market",
+	tabMarket: "Curated Market",
+	thirdPartyTabSuffix: " ({id})",
+	thirdPartySlotsToggle: "Show entries injected by third-party plugins (dshmarket, etc.; duplicates get their source)",
+	addPluginToggle: "+ Add plugin",
+	addPluginCollapse: "Collapse add plugin",
 	tabOps: "Operations",
 	tabMaintenance: "Maintenance",
 	onlyUpdatable: "Updates only",
@@ -5429,7 +5480,7 @@ const en = {
 	scenarioApplied: "Scenario applied",
 	restartHint: "If runtime state does not converge, restart the profile.",
 	market: "Market",
-	marketTitle: "Plugin market",
+	marketTitle: "Curated market",
 	marketSearch: "Search dsh plugins (name / keyword / description)…",
 	marketHint: "Searches npm for packages tagged dsh-plugin: type to search (300ms debounce), press Enter or ↻ to search now; an exact package name always hits.",
 	marketIdle: "Type a keyword to search; to see everything, search for dsh-plugin.",

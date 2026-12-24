@@ -366,6 +366,8 @@ global.HTMLElement = dom.window.HTMLElement;
 global.Node = dom.window.Node;
 global.getComputedStyle = dom.window.getComputedStyle;
 global.CSS = dom.window.CSS;
+// 1.3.0 B/D：组件在 vm sandbox 的 window 下读 localStorage（偏好开关），给它接上 jsdom 的 storage
+sandbox.window.localStorage = dom.window.localStorage;
 
 const t = (k) => k;
 const renderInto = async (element) => {
@@ -474,10 +476,28 @@ const spySlot = (calls) => (name, owner, opts) => {
 		modernSlots: true,
 		configSurfaces: stableSource({ rows: [], bundles: [] })
 	}));
+	// 1.3.0 B：add.actions 默认折叠，不常驻大卡；点「＋ 添加插件」才渲染
+	const addToggle = view.container.querySelector('[data-plugin-add-actions-toggle]');
+	ok(addToggle !== null, "渲染：modernSlots=true 应有「＋ 添加插件」折叠按钮");
+	ok(calls.find((c) => c.name === "plugins.add.actions") === undefined, "渲染：折叠状态（默认）不渲染 plugins.add.actions");
+	await act(async () => { addToggle.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	const addAction = calls.find((c) => c.name === "plugins.add.actions");
-	ok(addAction !== undefined, "渲染：modernSlots=true 应渲染 plugins.add.actions");
+	ok(addAction !== undefined, "渲染：点「＋ 添加插件」后应渲染 plugins.add.actions");
 	ok(addAction.owner && typeof addAction.owner.onDismiss === "function", "渲染：plugins.add.actions owner 应带 onDismiss");
-	ok(view.container.querySelector('[data-plugin-slot="plugins.add.actions"]') !== null, "渲染：add.actions 槽位容器缺失");
+	ok(view.container.querySelector('[data-plugin-slot="plugins.add.actions"]') !== null, "渲染：展开后 add.actions 槽位容器缺失");
+	await view.close();
+}
+{
+	// 1.3.0 D：关掉第三方槽位后不渲染 add.actions（也不给折叠按钮）
+	const calls = [];
+	const snapshot = { profileName: "web", entries: [], sources: [] };
+	const api = { list: async () => snapshot, refresh: async () => snapshot, setSources: async () => snapshot };
+	const view = await renderInto(React.createElement(PluginManagerTab, {
+		...api, t, renderSlot: spySlot(calls), modernSlots: true, allowThirdPartySlots: false,
+		configSurfaces: stableSource({ rows: [], bundles: [] })
+	}));
+	ok(!calls.some((c) => c.name === "plugins.add.actions"), "渲染：allowThirdPartySlots=false 不渲染 plugins.add.actions");
+	ok(view.container.querySelector('[data-plugin-add-actions-toggle]') === null, "渲染：allowThirdPartySlots=false 不显示添加插件折叠按钮");
 	await view.close();
 }
 
@@ -549,6 +569,72 @@ const spySlot = (calls) => (name, owner, opts) => {
 	}));
 	const navButtons = Array.from(view.container.querySelectorAll("nav button"));
 	ok(!navButtons.some((b) => b.textContent === "TP Tab"), "渲染：0.2.x 不得显示 0.3 贡献页签");
+	await view.close();
+}
+
+// 5d) 1.3.0 B：第三方 plugins.tab 与自有标签重名 → 自动加「（来源）」；不重名 → 原样
+{
+	const tZh = (k) => (k === "tabMarket" ? "精选市场" : k === "thirdPartyTabSuffix" ? "（{id}）" : k);
+	const snapshot = { profileName: "web", entries: [], sources: [] };
+	const view = await renderInto(React.createElement(PluginManagerProPage, {
+		t: tZh,
+		list: async () => snapshot,
+		setSources: async () => snapshot,
+		officialApi: null,
+		officialBundles: async () => ({ available: true, bundles: [], exemptions: {} }),
+		officialItemsSource: stableSource([]),
+		renderSlot: spySlot([]),
+		modernSlots: true,
+		pluginTabsSource: stableSource([
+			{ id: "dshmarket", label: "精选市场" },
+			{ id: "unique", label: "Unique Tab" }
+		])
+	}));
+	const labels = Array.from(view.container.querySelectorAll("nav button")).map((b) => b.textContent);
+	ok(labels.filter((l) => l === "精选市场").length === 1, "重名处理：drydock 自己的「精选市场」仍只出现一次");
+	ok(labels.includes("精选市场（dshmarket）"), "重名处理：第三方同名 tab 应加「（dshmarket）」来源后缀");
+	ok(labels.includes("Unique Tab"), "重名处理：不重名的第三方 tab 保持原名");
+	ok(view.container.querySelector('[data-allow-third-party-slots]')?.checked === true, "开关：默认显示第三方槽位（勾选）");
+	await view.close();
+}
+// 5e) 1.3.0 D：关掉开关后第三方 tab / 槽位消失（localStorage 持久化）
+{
+	dom.window.localStorage.clear();
+	const snapshot = { profileName: "web", entries: [], sources: [] };
+	const calls = [];
+	const view = await renderInto(React.createElement(PluginManagerProPage, {
+		t: (k) => k,
+		list: async () => snapshot,
+		setSources: async () => snapshot,
+		officialApi: null,
+		officialBundles: async () => ({ available: true, bundles: [], exemptions: {} }),
+		officialItemsSource: stableSource([]),
+		renderSlot: spySlot(calls),
+		modernSlots: true,
+		pluginTabsSource: stableSource([{ id: "dshmarket", label: "精选市场" }])
+	}));
+	const before = Array.from(view.container.querySelectorAll("nav button")).map((b) => b.textContent);
+	ok(before.includes("精选市场"), "开关前：默认显示第三方 tab（精选市场 标签）");
+	const toggle = view.container.querySelector('[data-allow-third-party-slots]');
+	ok(toggle !== null, "开关：页面应有第三方槽位开关");
+	await act(async () => {
+		toggle.click();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	});
+	const after = Array.from(view.container.querySelectorAll("nav button")).map((b) => b.textContent);
+	ok(!after.includes("精选市场"), "开关后：第三方 tab 消失");
+	ok(dom.window.localStorage.getItem("dsh-drydock.third-party-slots") === "0", "开关：关掉后写入 localStorage=0");
+	await view.close();
+}
+// 5f) 1.3.0 B：item.control 在 allowThirdPartySlots=false 时不渲染
+{
+	const calls = [];
+	const itemsSource = stableSource([{ id: "acme", label: "Acme" }]);
+	const hostApi = { officialBundles: async () => ({ available: true, bundles: [], exemptions: {} }) };
+	const view = await renderInto(React.createElement(OfficialPluginsPanel, {
+		officialApi: null, hostApi, itemsSource, renderSlot: spySlot(calls), modernSlots: true, allowThirdPartySlots: false, t: (k) => k
+	}));
+	ok(!calls.some((c) => c.name === "plugins.item.control"), "渲染：allowThirdPartySlots=false 不渲染 plugins.item.control");
 	await view.close();
 }
 
