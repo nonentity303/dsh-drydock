@@ -594,8 +594,6 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const [showMarket, setShowMarket] = useState(false);
 	const [showScenarios, setShowScenarios] = useState(false);
 	const [showHistory, setShowHistory] = useState(false);
-	// 1.3.0（B/D）：0.3 槽位「添加插件」折叠——不再常驻两块大卡；点击才展开 plugins.add.actions
-	const [showAddActions, setShowAddActions] = useState(false);
 	const [openConfig, setOpenConfig] = useState(null);
 	const [marketSeed, setMarketSeed] = useState({ q: "", n: 0 });
 	const [uninstallTarget, setUninstallTarget] = useState(null);
@@ -1434,13 +1432,6 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 						</button>
 						</>
 					)}
-					{/* 1.3.0 B/D：0.3 的 plugins.add.actions 收进「＋ 添加插件」折叠按钮，与搜索同一行；展开区独占下一行 */}
-					{modernSlots === true && allowThirdPartySlots === true ? (
-						<button type="button" data-plugin-add-actions-toggle aria-expanded={showAddActions}
-							onClick={() => setShowAddActions((v) => !v)} style={{ ...buttonStyle, flex: "none" }}>
-							{showAddActions ? t("addPluginCollapse") : t("addPluginToggle")}
-						</button>
-					) : null}
 					{/* 2026-12-10 体检：重置开关与刷新是一组，包一个不换行的容器，
 					    否则窄屏换行时「↻」会被甩到下一行独自占一行。 */}
 					<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: "none", marginLeft: "auto" }}>
@@ -1455,13 +1446,6 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 							{busy === "refresh" ? "…" : "↻"}
 						</button>
 					</div>
-					{/* 展开区放在刷新按钮之后：flex-basis 100% 独占下一行，刷新仍留在搜索行（不独自掉行） */}
-					{modernSlots === true && allowThirdPartySlots === true && showAddActions ? (
-						<div data-plugin-slot="plugins.add.actions" data-plugin-add-actions-panel
-							style={{ flexBasis: "100%", width: "100%", marginTop: 2, padding: "8px 10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-1)", display: "flex", flexDirection: "column", gap: 6 }}>
-							{safeRenderSlot(renderSlot, "plugins.add.actions", { onDismiss: () => setShowAddActions(false) })}
-						</div>
-					) : null}
 					</div>
 					{/* 更新才出现独立的「更新条」：左 = 可更新数 + 预演并更新全部 + 预演策略；右 = 全选 / 仅看可更新 */}
 					{updatable.length > 0 ? (
@@ -2785,7 +2769,7 @@ function entryInstalled(item, installedNames, justInstalled) {
 // 1.2.5（P2-10 C6）：memo 化 —— 父组件进度 tick 重渲染时，只要 props 引用没变就不重跑市场列表。
 // 1.2.5（P2-10）：内层 memo 化，外层保留普通函数导出（测试/element 校验要求 typeof MarketPanel === "function"，
 // React.memo 返回的是对象；外层包装只做一次浅 props 转发，内层按浅比较跳过重渲染）。
-const MarketPanelInner = React.memo(function MarketPanelInner({ marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, busy, t, entries, initialQuery = "", restartHarness }) {
+const MarketPanelInner = React.memo(function MarketPanelInner({ marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, busy, t, entries, initialQuery = "", restartHarness, addActionsToggle = null, addActionsPanel = null }) {
 	const [query, setQuery] = useState(initialQuery);
 	const [debounced, setDebounced] = useState(initialQuery.trim());
 	const [result, setResult] = useState({ items: [], hasMore: false, source: null, notice: null });
@@ -3019,8 +3003,12 @@ const MarketPanelInner = React.memo(function MarketPanelInner({ marketSearch, ma
 				/>
 				<button type="button" data-market-refresh onClick={() => void runSearch(query, 0)} disabled={busy || loading}
 					title={loading ? t("marketLoading") : t("marketSearchRun")} style={{ ...buttonStyle, height: 30, display: "grid", placeItems: "center" }}>{loading ? "…" : "↻"}</button>
+				{/* 1.3.0（用户 16:xx 拍板）：0.3 的 plugins.add.actions 从「全部插件」工具条挪到「获取插件」页签，
+				   折叠按钮与市场搜索同一行，展开卡片在提示行下方。 */}
+				{addActionsToggle}
 			</div>
 			<p className="muted" style={{ margin: 0, fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("marketHint")}</p>
+			{addActionsPanel}
 			{feedback ? <p role="alert" style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap", color: feedback.severity === "error" ? "var(--dsw-alias-state-error-primary)" : feedback.severity === "warning" ? "var(--dsw-alias-state-warning-primary, #f59e0b)" : "var(--dsw-alias-state-success-primary, #22c55e)" }}>{feedback.message}</p> : null}
 			{searchFeedback !== null ? (
 				<p data-market-refresh-feedback role="status" style={{ margin: 0, fontSize: 12, color: searchFeedback.severity === "error" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-state-success-primary, #22c55e)" }}>{searchFeedback.message}</p>
@@ -4557,6 +4545,10 @@ function PluginManagerProPage(props) {
 	// 默认显示但带归属（重名带来源、添加动作折叠）；关掉后本页只剩 drydock 自己的功能。
 	const [allowThirdPartySlots, setAllowThirdPartySlots] = useState(() => readThirdPartySlotsPref());
 	useEffect(() => { writeThirdPartySlotsPref(allowThirdPartySlots); }, [allowThirdPartySlots]);
+	// 1.3.0（用户 2026-12-24 拍板）：「＋ 添加插件」折叠按钮与 plugins.add.actions 聚合卡片
+	// 从「全部插件」工具条挪到「获取插件」页签——那里才是安装插件的地方。
+	const [showAddActions, setShowAddActions] = useState(false);
+	const addActionsEnabled = props.modernSlots === true && allowThirdPartySlots === true;
 	// 1.3.0 打磨：更新预演策略改在「维护 → 管理器配置」里设置（不再常驻「全部插件」顶部）
 	const [rehearsal, setRehearsal] = useState("combined");
 	const [settingsFeedback, setSettingsFeedback] = useState(null);
@@ -4729,7 +4721,20 @@ function PluginManagerProPage(props) {
 
 			{tab === "market" ? (
 				<TabBoundary>
-					<MarketPanel key="market" initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} marketRehearse={props.marketRehearse} marketRehearseStatus={props.marketRehearseStatus} marketCommitInstall={props.marketCommitInstall} marketRehearseSupport={props.marketRehearseSupport} restartHarness={props.restartHarness} busy={busy !== null} t={t} entries={entries} />
+					<MarketPanel key="market" initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} marketRehearse={props.marketRehearse} marketRehearseStatus={props.marketRehearseStatus} marketCommitInstall={props.marketCommitInstall} marketRehearseSupport={props.marketRehearseSupport} restartHarness={props.restartHarness} busy={busy !== null} t={t} entries={entries}
+						addActionsToggle={addActionsEnabled ? (
+							<button type="button" data-plugin-add-actions-toggle aria-expanded={showAddActions}
+								onClick={() => setShowAddActions((v) => !v)} style={{ ...buttonStyle, flex: "none", height: 30 }}>
+								{showAddActions ? t("addPluginCollapse") : t("addPluginToggle")}
+							</button>
+						) : null}
+						addActionsPanel={addActionsEnabled && showAddActions ? (
+							<div data-plugin-slot="plugins.add.actions" data-plugin-add-actions-panel
+								style={{ padding: "8px 10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-1)", display: "flex", flexDirection: "column", gap: 6 }}>
+								{safeRenderSlot(props.renderSlot, "plugins.add.actions", { onDismiss: () => setShowAddActions(false) })}
+							</div>
+						) : null}
+					/>
 				</TabBoundary>
 			) : null}
 
@@ -4841,7 +4846,7 @@ const zh = {
 	tabOfficial: "官方内置（可选）",
 	tabAll: "全部插件",
 	tabUpdate: "可更新",
-	tabMarket: "精选市场",
+	tabMarket: "获取插件",
 	// 1.3.0（B/D）：第三方插件 0.3 槽位入口的归属/开关文案
 	thirdPartyTabSuffix: "（{id}）",
 	thirdPartySlotsToggle: "显示第三方插件注入的入口（dshmarket 等；重名带来源）",
@@ -5181,7 +5186,7 @@ const zh = {
 	scenarioApplied: "场景已应用",
 	restartHint: "如运行期未收敛，重启 profile 后生效。",
 	market: "市场",
-	marketTitle: "精选市场",
+	marketTitle: "获取插件",
 	marketSearch: "搜索 dsh 插件（名称 / 关键词 / 描述）…",
 	marketHint: "直接查 npm 上打了 dsh-plugin 关键词的插件：输入即搜（300ms 防抖），回车或点 ↻ 立刻重搜；完整包名一定命中。",
 	marketIdle: "输入关键词开始搜；想看全部可按关键词 dsh-plugin 搜一次。",
@@ -5245,7 +5250,7 @@ const en = {
 	tabOfficial: "Official (optional)",
 	tabAll: "All plugins",
 	tabUpdate: "Updates",
-	tabMarket: "Curated Market",
+	tabMarket: "Get plugins",
 	thirdPartyTabSuffix: " ({id})",
 	thirdPartySlotsToggle: "Show entries injected by third-party plugins (dshmarket, etc.; duplicates get their source)",
 	addPluginToggle: "+ Add plugin",
@@ -5584,7 +5589,7 @@ const en = {
 	scenarioApplied: "Scenario applied",
 	restartHint: "If runtime state does not converge, restart the profile.",
 	market: "Market",
-	marketTitle: "Curated market",
+	marketTitle: "Get plugins",
 	marketSearch: "Search dsh plugins (name / keyword / description)…",
 	marketHint: "Searches npm for packages tagged dsh-plugin: type to search (300ms debounce), press Enter or ↻ to search now; an exact package name always hits.",
 	marketIdle: "Type a keyword to search; to see everything, search for dsh-plugin.",

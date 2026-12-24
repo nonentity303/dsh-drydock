@@ -432,73 +432,71 @@ const spySlot = (calls) => (name, owner, opts) => {
 	await view.close();
 }
 
-// 5b) PluginManagerTab：plugins.add.actions 渲染位
+// 5b) 1.3.0（用户 2026-12-24 拍板）：「＋ 添加插件」与 plugins.add.actions 聚合卡片
+//     已从「全部插件」工具条挪到「获取插件」页签——在 ProPage 上验收。
 {
+	dom.window.localStorage.clear();
 	const calls = [];
-	const snapshot = {
-		profileName: "web",
-		entries: [],
-		sources: [{ name: "官方源", url: "https://registry.npmjs.org", enabled: true, official: true, type: "registry" }]
-	};
-	const api = {
-		list: async () => snapshot,
-		refresh: async () => snapshot,
-		setEnabled: async () => ({ enabled: true, items: [], snapshot }),
-		update: async () => ({ items: [], snapshot }),
-		setSources: async () => snapshot,
-		resetToggles: async () => snapshot,
-		diagnose: async () => ({ ok: true }),
-		quarantine: async () => ({ ok: true }),
-		repairHarness: async () => ({ ok: true }),
-		restartHarness: async () => ({ ok: true }),
-		uninstallPackages: async () => ({ ok: true }),
-		uninstallPreview: async () => ({ ok: true }),
-		operationHistory: async () => ({ items: [] }),
-		undoOperation: async () => ({ ok: true }),
-		setSourceOverride: async () => ({ ok: true }),
-		scenarioList: async () => ({ items: [] }),
-		scenarioSave: async () => ({ ok: true }),
-		scenarioUpdate: async () => ({ ok: true }),
-		scenarioDelete: async () => ({ ok: true }),
-		scenarioApply: async () => ({ ok: true }),
-		getRescueConfig: async () => ({}),
-		setRescueConfig: async () => ({ ok: true }),
-		getDownloadConfig: async () => ({}),
-		checkDownloads: async () => ({}),
-		updateBrowser: async () => ({}),
-		verifyProfile: async () => ({}),
-		fixProfile: async () => ({})
-	};
-	const view = await renderInto(React.createElement(PluginManagerTab, {
-		...api,
+	const snapshot = { profileName: "web", entries: [], sources: [] };
+	const baseProps = {
 		t,
+		list: async () => snapshot,
+		setSources: async () => snapshot,
+		officialApi: null,
+		officialBundles: async () => ({ available: true, bundles: [], exemptions: {} }),
+		officialItemsSource: stableSource([]),
 		renderSlot: spySlot(calls),
 		modernSlots: true,
-		configSurfaces: stableSource({ rows: [], bundles: [] })
-	}));
-	// 1.3.0 B：add.actions 默认折叠，不常驻大卡；点「＋ 添加插件」才渲染
+		pluginTabsSource: stableSource([]),
+		marketSearch: async () => ({ items: [] })
+	};
+	const view = await renderInto(React.createElement(PluginManagerProPage, baseProps));
+	const navButtons = () => Array.from(view.container.querySelectorAll("nav button"));
+	const marketNav = navButtons().find((b) => b.textContent === "tabMarket");
+	ok(marketNav !== undefined, "渲染：应有「获取插件」页签（tabMarket）");
+	await act(async () => { marketNav.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	// 折叠状态：默认不渲染 plugins.add.actions；点「＋ 添加插件」才展开
 	const addToggle = view.container.querySelector('[data-plugin-add-actions-toggle]');
-	ok(addToggle !== null, "渲染：modernSlots=true 应有「＋ 添加插件」折叠按钮");
+	ok(addToggle !== null, "渲染：获取插件页签 modernSlots=true 应有「＋ 添加插件」折叠按钮");
 	ok(calls.find((c) => c.name === "plugins.add.actions") === undefined, "渲染：折叠状态（默认）不渲染 plugins.add.actions");
 	await act(async () => { addToggle.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	const addAction = calls.find((c) => c.name === "plugins.add.actions");
 	ok(addAction !== undefined, "渲染：点「＋ 添加插件」后应渲染 plugins.add.actions");
 	ok(addAction.owner && typeof addAction.owner.onDismiss === "function", "渲染：plugins.add.actions owner 应带 onDismiss");
 	ok(view.container.querySelector('[data-plugin-slot="plugins.add.actions"]') !== null, "渲染：展开后 add.actions 槽位容器缺失");
+	// 「全部插件」页签不再有折叠按钮与聚合槽位
+	const listNav = navButtons().find((b) => b.textContent === "tabAll");
+	ok(listNav !== undefined, "渲染：应有「全部插件」页签（tabAll）");
+	await act(async () => { listNav.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	ok(view.container.querySelector('[data-plugin-add-actions-toggle]') === null, "渲染：全部插件页签不应再有添加插件折叠按钮（已挪到获取插件）");
+	ok(view.container.querySelector('[data-plugin-slot="plugins.add.actions"]') === null, "渲染：全部插件页签不应再有 add.actions 槽位容器");
 	await view.close();
 }
 {
-	// 1.3.0 D：关掉第三方槽位后不渲染 add.actions（也不给折叠按钮）
+	// 1.3.0 D：关掉第三方槽位后不渲染 add.actions（也不给折叠按钮）——同样在获取插件页签验收
+	dom.window.localStorage.clear();
+	dom.window.localStorage.setItem("dsh-drydock.third-party-slots", "0");
 	const calls = [];
 	const snapshot = { profileName: "web", entries: [], sources: [] };
-	const api = { list: async () => snapshot, refresh: async () => snapshot, setSources: async () => snapshot };
-	const view = await renderInto(React.createElement(PluginManagerTab, {
-		...api, t, renderSlot: spySlot(calls), modernSlots: true, allowThirdPartySlots: false,
-		configSurfaces: stableSource({ rows: [], bundles: [] })
+	const view = await renderInto(React.createElement(PluginManagerProPage, {
+		t,
+		list: async () => snapshot,
+		setSources: async () => snapshot,
+		officialApi: null,
+		officialBundles: async () => ({ available: true, bundles: [], exemptions: {} }),
+		officialItemsSource: stableSource([]),
+		renderSlot: spySlot(calls),
+		modernSlots: true,
+		pluginTabsSource: stableSource([]),
+		marketSearch: async () => ({ items: [] })
 	}));
+	const marketNav = Array.from(view.container.querySelectorAll("nav button")).find((b) => b.textContent === "tabMarket");
+	ok(marketNav !== undefined, "开关：应有「获取插件」页签");
+	await act(async () => { marketNav.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	ok(!calls.some((c) => c.name === "plugins.add.actions"), "渲染：allowThirdPartySlots=false 不渲染 plugins.add.actions");
 	ok(view.container.querySelector('[data-plugin-add-actions-toggle]') === null, "渲染：allowThirdPartySlots=false 不显示添加插件折叠按钮");
 	await view.close();
+	dom.window.localStorage.clear();
 }
 
 // 5c) PluginManagerProPage：plugins.tab 贡献页签渲染位
@@ -574,7 +572,7 @@ const spySlot = (calls) => (name, owner, opts) => {
 
 // 5d) 1.3.0 B：第三方 plugins.tab 与自有标签重名 → 自动加「（来源）」；不重名 → 原样
 {
-	const tZh = (k) => (k === "tabMarket" ? "精选市场" : k === "thirdPartyTabSuffix" ? "（{id}）" : k);
+	const tZh = (k) => (k === "tabMarket" ? "获取插件" : k === "thirdPartyTabSuffix" ? "（{id}）" : k);
 	const snapshot = { profileName: "web", entries: [], sources: [] };
 	const view = await renderInto(React.createElement(PluginManagerProPage, {
 		t: tZh,
@@ -586,13 +584,13 @@ const spySlot = (calls) => (name, owner, opts) => {
 		renderSlot: spySlot([]),
 		modernSlots: true,
 		pluginTabsSource: stableSource([
-			{ id: "dshmarket", label: "精选市场" },
+			{ id: "dshmarket", label: "获取插件" },
 			{ id: "unique", label: "Unique Tab" }
 		])
 	}));
 	const labels = Array.from(view.container.querySelectorAll("nav button")).map((b) => b.textContent);
-	ok(labels.filter((l) => l === "精选市场").length === 1, "重名处理：drydock 自己的「精选市场」仍只出现一次");
-	ok(labels.includes("精选市场（dshmarket）"), "重名处理：第三方同名 tab 应加「（dshmarket）」来源后缀");
+	ok(labels.filter((l) => l === "获取插件").length === 1, "重名处理：drydock 自己的「获取插件」仍只出现一次");
+	ok(labels.includes("获取插件（dshmarket）"), "重名处理：第三方同名 tab 应加「（dshmarket）」来源后缀");
 	ok(labels.includes("Unique Tab"), "重名处理：不重名的第三方 tab 保持原名");
 	// 1.3.0 打磨：开关挪到「维护」页签——页头/日常页签不再出现这个低频开关
 	ok(view.container.querySelector('[data-allow-third-party-slots]') === null, "开关：默认页不再显示第三方槽位开关（挪到维护页签）");
