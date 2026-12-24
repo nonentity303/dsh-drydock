@@ -226,7 +226,11 @@ check("isDshWebCommandLine（1.3.0 0.3 无 PID 文件认领）：0.2/0.3 两种 
 	eq(isDshWebCommandLine(real03, 3080), true, "0.3 真机命令行形状");
 	eq(isDshWebCommandLine(real03, 3081), false, "端口不符拒绝");
 	eq(isDshWebCommandLine(`node.exe dsh web --port 3080`, 3080), true, "dsh web 简写");
-	eq(isDshWebCommandLine(`node.exe dsh web`, 3080), false, "无 --port 拒绝（不会把没标端口的 dsh 当本端口引擎）");
+	// 1.3.0 真机（2026-12-24 16:40）：用户手动 `dsh web` 默认 3080、没带 --port（pid 17468）；
+	// 端口主人由 portOwnerProbe 独立证实，命令行是 dsh web 且没标别的端口 → 必须认（否则 PID 文件永远陈旧，重启被拒）
+	eq(isDshWebCommandLine(`"node" "C:\\Users\\x\\AppData\\Roaming\\npm\\\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js" web`, 3080), true, "无 --port 的 dsh web（默认端口）应认");
+	eq(isDshWebCommandLine(`node.exe dsh web`, 3080), true, "dsh web 简写无 --port 也应认（端口已由端口探测证实）");
+	eq(isDshWebCommandLine(`node.exe dsh web --port 3081`, 3080), false, "显式标了别的端口 → 拒绝");
 	eq(isDshWebCommandLine(`node.exe something web --port 3080`, 3080), false, "非 dsh 命令拒绝");
 	eq(isDshWebCommandLine("", 3080), false, "空命令行拒绝");
 });
