@@ -45,6 +45,7 @@
 | 版本号规则与三条发布通道 | [版本与轨道.md](版本与轨道.md) |
 | 构建、打包、CI OIDC、attestation、发布核对表 | [RELEASING.md](RELEASING.md) |
 | 兼容矩阵（引擎版本 × 平台） | [COMPATIBILITY.md](COMPATIBILITY.md) |
+| 1.3.x 版本目标与大方针（临时） | [1.3.x版本目标与大方针.md](1.3.x版本目标与大方针.md)（**1.3.x 全部更新完成后删除**） |
 | 证据生成与校验（`drydock-verify` / `matrix` / `badge`） | [../schema/README.md](../schema/README.md) · [../evidence/README.md](../evidence/README.md) |
 
 ## 4. 历史与归档（只作参考，不代表当前实现）

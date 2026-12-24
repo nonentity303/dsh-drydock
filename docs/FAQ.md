@@ -1,6 +1,6 @@
 # 常见问题与排错（docs/FAQ.md）
 
-> 适用版本：**dsh-drydock 1.2.6（已发布；线上 `latest` 为 1.2.6）**（**0.3.x 尚未支持**：`engines.dsh` 上界 `<0.3.0-0`，0.3 适配在 `release/1.3.0` / `next` 线；升级 DSH 0.3 前先看 [COMPATIBILITY.md](COMPATIBILITY.md)）。安装细节见 [INSTALL.md](INSTALL.md)；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用版本：**dsh-drydock 1.3.0（web 正式版 / `latest` 通道；实测宿主 0.2.2-rc.5 与 0.3.0-rc.2 / 0.3.0-rc.5 web）**。通道口径：`latest` = **1.3.0**（含 0.3 适配）、`next` = **1.3.0-rc.3**（含 0.3 适配，0.3.0-rc.1 起（实测 0.3.0-rc.2））、桌面通道 `desktop` = **1.2.3-desktop.1**（不含 0.3）。安装细节见 [INSTALL.md](INSTALL.md)；升级 0.3 先看下方「0.3 升级前检查清单」；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
 
 ## 一、安装与升级
 
@@ -15,6 +15,19 @@
 | 在 profile 里 `npm install` 报 `ERESOLVE` | 不要在 profile 里用 npm 装；用 `dsh plugin --profile web add`（pnpm 复用引擎自带的 `@deepseek-ai/*`），详见 [INSTALL.md](INSTALL.md) §2 |
 | 刚发版装不到 | pnpm 24 小时冷静期，见上；或改用离线 tgz |
 | 卸载后自启 / 守护还在 | `npx dsh-drydock --uninstall-autostart`，必要时 `npx dsh-drydock --uninstall`（退出码 2 = 归属未确认，不动任何进程） |
+
+## 一之二、DSH 0.3 升级前检查清单
+
+> 适用：准备把 DSH 引擎从 0.2.x 升到 **0.3.0-rc.1 ~ 0.3.0-rc.5**（web 形态实测 0.3.0-rc.2 与 0.3.0-rc.5，rc.1 未单独实测）的用户。**顺序：先装 drydock 适配版，再升引擎**——反过来 0.3 宿主会因 `engines.dsh` 不满足而跳过整个 drydock bundle（连它的 patch 一起）。
+
+1. **先把 Node 升到位**：DSH 0.3 要求 Node `^24.22.3 || >=26.13.1`（本包 `engines.node` 仍是 `>=22.12.0`）。
+2. **备份 `~/.dsh`**（profile、配置与凭据都在里面）。
+3. **装 drydock 的 0.3 适配版**：`dsh plugin --profile web add dsh-drydock@1.3.0`（正式版 `latest` 已含 0.3 适配；显式版本号不受 24 小时冷静期影响；也可用 `dsh-drydock@next`）。**1.2.x（含 1.2.6）不含 0.3**（`engines.dsh` 上界仍 `<0.3.0-0`）；也不要对 1.2.x 用 `compatibility.json` / `dsh plugin --profile web allow-version` 强行豁免当作已适配。
+4. **再升 DSH 引擎**：1.3.0 的 `engines.dsh` 区间为 `>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`，覆盖 0.3.0-rc.1 起。
+
+**实测范围（只写已验证的）**：0.3 适配在 **0.3.0-rc.2 与 0.3.0-rc.5 的 web 形态**做过隔离 canary 实测（rc.5：drydock 1.3.0 候选未豁免 add 成功、动态断言 pass、`/?token` 登录后 200、`/rescue` 未登录 401 → 带 `dsh-auth-*` cookie 200、`client.js` 200；snapshot 与 16 条只读 RPC 全部 `200 ok:true`；rc.5 与 rc.2 的官方 bundle 清单逐项一致）；旧版 **0.2.2-rc.5 web** 仍兼容。0.3.0-rc.1 按用户反馈纳入 `engines.dsh` 与复核行区间（`>=0.3.0-rc.1`），但**未单独实测**。**未覆盖**：0.3 桌面形态（**不写 desktop 0.3 行**）、0.3.0-rc.1、0.3 稳定版、0.3.0-rc.5 之外未逐一实测的 rc。
+
+**升级后 drydock 不见了 / 引擎起不来**：先开 **3081** `http://127.0.0.1:3081/`（独立进程，0.3 下仍可用）→ 自检 → 修复 → 启动；0.3 的 3080 `/rescue` 需先登录引擎（未登录 401，带 `dsh-auth-*` cookie 后 200）；看 `<DSH_HOME>/logs/web.log`，或跑 `npx dsh-drydock-doctor` 离线诊断。兼容复核表见 [COMPATIBILITY.md](COMPATIBILITY.md) §二。
 
 ## 二、使用与界面
 
@@ -40,7 +53,9 @@
 | 不知道 3080/3081/3082/4081 状态 | `npx dsh-drydock --status`（追加 `health.log` 留痕）；端口属于别人会报告占用 pid |
 | 3081 打不开 / 端口被占 | 端口属于别的进程：`--status` 报告 pid；杀掉或改 `--port` 并同步更新浏览器主页（工具**绝不**静默换端口） |
 | 3081 给不出带 token 的入口链接 | 启动器拉起的引擎会把 token 行写进 `<DSH_HOME>/logs/web.log`；手工/其他路径启动的不会。升级到含修复的版本后，`/rescue` 重启引擎一次即可恢复 |
-| 3080 `/rescue` 地址栏直开报 403 | 引擎内救援路由经宿主准入（无来源顶层导航被拒）：请从应用内（救援球 / 插件页）进入，或用 3081 的独立救援页 |
+| 3080 `/rescue` 地址栏直开报 403 | 引擎内救援路由经宿主准入（无来源顶层导航被拒）：请从应用内（救援球 / 插件页）进入，或用 3081 的独立救援页。桌面版请点击救援球打开官方右侧栏「快速检查与修复」卡片（右侧栏不可用回退 3081 控制台）；`/rescue` 不再作为桌面主入口（仍可直达应急） |
+| 桌面版自检报官方 experimental bundle 不可解析 | 1.3.0-rc.3 及更早在官方桌面 0.2.2-rc.5 上会把引擎内置的 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 与 `@deepseek-ai/dsh-experimental-forge-bundle` 误报为「包未安装或未声明 dsh.bundle」——preflight 未扫描 `app.asar/dsh/node_modules` 的已知误报。**已在 1.3.0 正式版修复**：preflight 与 index 的 bundle 解析统一补扫桌面宿主 resources（loose 与 `app.asar` 归档内 `dsh/node_modules`、`node_modules`）；rc.3 及更早请**不要隔离/禁用**这两个官方 bundle（引擎实际可启动），升级到 1.3.0 即可。详见 [releases/1.3.0.md](releases/1.3.0.md) |
+| 桌面版点 mod 体检拒绝访问 | 桌面形态不自启 3081/3082；右侧栏的 mod 体检链接回退 `http://127.0.0.1:3081/plugins#health`，当前会连接失败。可手动启动 3081 控制台，或等待后续按桌面能力隐藏/内置化 |
 | 走开一段时间回来，引擎没了（但 3081 还活着） | 1.1.0 起常驻守护有**引擎看门狗**：连续 2 次健康探测失败（约 2 分钟）就按「重启引擎」同一条直达路径自动拉起；若你之前点过「停止引擎」，它不会动手。看 `/api/status` 的 `watchdog` 字段（意图 / 掉线起点 / 自动拉起次数）或 3081 `/plugins` 的引擎状态行 |
 | 3081 页面能开但一直转圈 / 显示异常 | 旧版本在"启动器自己卡死但仍占着 3081 端口"时会永远判成"外人占用"。1.1.0 起：占用者与 pid 文件一致且是 node → 等 15 s 仍不通就回收重拉；真正的别的进程仍只报告不动手 |
 | 点「启动」不行、点「重启」才行 | 1.1.0 已对齐：可见启动窗口超时后会回退到「重启引擎」用的直达启动路径，两条路能力一致 |

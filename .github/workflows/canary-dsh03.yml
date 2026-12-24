@@ -1,0 +1,79 @@
+# W7：0.3 canary —— 非门禁实验腿（CI 会话，1.3.0 线）
+# 目的：在 0.3.0-rc.2 隔离引擎上对拍候选 drydock 的接触面并留证（只跑不修，不阻塞 master）。
+# 不发布、不碰 release.yml；产物（evidence + 脱敏日志）始终上传为 artifact。
+name: Canary 0.3 (non-gating)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+  pull_request:
+    paths:
+      - ".github/workflows/canary-dsh03.yml"
+      - "tools/dev/verify-dsh03*.mjs"
+      - "package.json"
+      - "cordis.patch.yml"
+      - "lib/**"
+  push:
+    branches: [master, "release/1.3.0"]
+    paths:
+      - ".github/workflows/canary-dsh03.yml"
+      - "tools/dev/verify-dsh03*.mjs"
+      - "package.json"
+      - "cordis.patch.yml"
+      - "lib/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canary-dsh03-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  canary-dsh03:
+    name: DSH 0.3 canary（非门禁）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      CANARY_DIR: ${{ runner.temp }}/dsh03-canary
+      DSH_VERSION: 0.3.0-rc.2
+      COREPACK_ENABLE_STRICT: "0"
+      npm_config_ignore_workspace_root_check: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node 24.22.3
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - name: Install drydock dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install isolated DSH 0.3 runtime
+        run: |
+          npm install --prefix "$CANARY_DIR/runtime" --cache "$CANARY_DIR/npm-cache" --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}"
+      - name: Pack candidate drydock
+        run: |
+          mkdir -p "$CANARY_DIR/pack"
+          npm pack --pack-destination "$CANARY_DIR/pack"
+      - name: Run 0.3 canary against isolated engine
+        run: |
+          TGZ="$(ls "$CANARY_DIR"/pack/*.tgz | head -n 1)"
+          node tools/dev/verify-dsh03-canary.mjs \
+            --runtime "$CANARY_DIR/runtime" \
+            --work-dir "$CANARY_DIR/work" \
+            --dsh-version "$DSH_VERSION" \
+            --tgz "$TGZ"
+      - name: Upload canary evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh03-canary-evidence
+          path: ${{ runner.temp }}/dsh03-canary/work/evidence
+          retention-days: 14
+          if-no-files-found: warn

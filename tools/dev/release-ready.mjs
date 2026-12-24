@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractReleaseBody } from "./release-body.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
@@ -80,6 +81,19 @@ add("readme-version", readmeHit && readmeEnHit, "README / README.en 版本行与
 const clHit = changelog.includes(`## [${version}]`);
 add("changelog-entry", clHit, "CHANGELOG 含本版条目", clHit ? `## [${version}]` : `缺少 ## [${version}]（先 node tools/dev/gen-changelog.mjs）`);
 add("release-doc", existsSync(releaseDoc), `docs/releases/${version}.md 存在`, existsSync(releaseDoc) ? "存在" : "缺失");
+// 3bis. 发布说明公开正文格式（公开区 / 内部状态区以 <!-- drydock:internal --> 分隔）
+let releaseBodyOk = false;
+let releaseBodyDetail = "缺失";
+if (existsSync(releaseDoc)) {
+	try {
+		const body = extractReleaseBody(readFileSync(releaseDoc, "utf8"), { version });
+		releaseBodyOk = true;
+		releaseBodyDetail = `公开正文 ${body.length} 字符（内部状态区不进入 GitHub Release）`;
+	} catch (error) {
+		releaseBodyDetail = error instanceof Error ? error.message : String(error);
+	}
+}
+add("release-body", releaseBodyOk, `docs/releases/${version}.md 公开正文格式合格`, releaseBodyDetail);
 
 // 4. tag 不存在
 const localTag = run("git", ["tag", "--list", tag]);

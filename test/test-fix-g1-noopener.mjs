@@ -51,7 +51,7 @@ const clientJsx = readFileSync(join(SELF_DIR, "src", "client.jsx"), "utf8");
 const jsxCalls = openCalls(clientJsx);
 ok("src/client.jsx 的 window.open 调用不少于 2 处", jsxCalls.length >= 2, `${jsxCalls.length} 处`);
 ok("src/client.jsx:1988 处（url）带 noopener,noreferrer", clientJsx.includes('window.open(url, "_blank", "noopener,noreferrer")'));
-ok("src/client.jsx:5755 处（/rescue）带 noopener,noreferrer", clientJsx.includes('window.open("/rescue", "_blank", "noopener,noreferrer")'));
+ok("src/client.jsx 不再直接 window.open(\"/rescue\")（1.3.0 起由 openRescueEntry 打开右侧栏/3081 回退，回退调用带 noopener）", !clientJsx.includes('window.open("/rescue"'));
 ok("src/client.jsx 里所有 _blank 的 window.open 调用都带 noopener,noreferrer",
 	jsxCalls.filter((call) => call.includes("_blank")).every((call) => call.includes("noopener")),
 	jsxCalls.join(" | "));

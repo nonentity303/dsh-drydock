@@ -139,6 +139,13 @@ check("docs/版本与轨道.md 覆盖每个启用通道（标题 + dist-tag + �
 	return `${enabled.length} 个启用通道都在位`;
 });
 
+check("docs/版本与轨道.md 写明 1.3.x 功能车次例外（显式偏离 minor+1，方针 §5.1）", () => {
+	const md = readText(join("docs", "版本与轨道.md"));
+	if (!/1\.3\.x\s*阶段例外/.test(md) || !/功能车次/.test(md)) throw new Error("缺少 1.3.x 功能车次例外的显式登记（方针 §5.1 要求必须写进版本与轨道文档）");
+	if (!/1\.3\.1[\s\S]{0,120}1\.3\.2[\s\S]{0,120}1\.3\.3/.test(md)) throw new Error("1.3.x 例外没有列出 1.3.1/1.3.2/1.3.3 的功能车次范围");
+	return "已登记 1.3.x 例外";
+});
+
 check("docs/RELEASING.md 有「多通道发布」节并指向 channels.json", () => {
 	const md = readText(join("docs", "RELEASING.md"));
 	if (!/##\s*11\.\s*多通道发布/.test(md)) throw new Error("缺少 `## 11. 多通道发布` 一节");

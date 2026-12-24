@@ -518,6 +518,11 @@ tar -xOzf dsh-plugin-manager-pro-0.8.3.tgz package/lib/index.js     | grep -c 'A
 >
 > 发布说明模板：`docs/releases/<版本>.md`（历史样例：`0.9.0.md` 面向用户、`RELEASE_NOTES_0.8.x.md` 按模块分节）。
 > 版本历史汇总由 `node tools/dev/gen-changelog.mjs` 生成 `CHANGELOG.md`，**不要手改**。
+>
+> **发布说明的公开正文格式（2026-12-16 固化）**：`docs/releases/<版本>.md` 分两区 —— **公开区**写在前（H1、通道/引擎范围引用块、定位、Fixed/Added 小节、安装、已知限制 / 未验证），**内部状态区**写在后（测试证据 / 复核记录 / 发布记录 等），两区之间**单独一行**写内部分隔标记 `<!-- drydock:internal -->`。
+> - **公开区 = GitHub Release 正文**：不得出现内部状态信息（「待复核」「测试证据」「复核记录」「发布记录」、`> **状态：…**` 行、`evidence/dsh-drydock@…` 路径、收口占位）；写文档时就按此分区，不要等建 Release 时手工删。
+> - **生成器**：`node tools/dev/release-body.mjs <版本> [--out <文件>]` 导出公开正文（`--check` 校验格式）；`tools/dev/publish-all.mjs` 建 Release 时只把公开正文传给 `--notes`（不再整份 `--notes-file`），文档格式不合格则 `gh` 步直接失败、不建 Release；人工建 Release 也用它导出正文。
+> - **检查器**：`test/test-docs.mjs`（当前版本发布说明）与 `tools/dev/release-ready.mjs`（`release-body` 项）在提交/发布前拦截不合格文档；`test/test-release-body.mjs` 覆盖生成器与检查器行为。
 
 ---
 

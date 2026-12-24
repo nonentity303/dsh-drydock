@@ -1,6 +1,6 @@
 # 安全口径：权限、信任模型、下载 provenance（docs/SECURITY.md）
 
-> 适用版本：**dsh-drydock 1.2.x（本文以 1.2.6 为基线；1.2.6 已发布，线上 `latest` 为 1.2.6）**；各 dist-tag 的当前版本以 npm 页面为准。本文回答「它到底动了我什么」「更新源凭什么可信」「哪些边界没做」。
+> 适用版本：**dsh-drydock 1.3.0**（web 正式版 / `latest` 通道；桌面通道预览 1.2.3-desktop.1，不含 0.3）；各 dist-tag 的当前版本以 npm 页面为准。本文回答「它到底动了我什么」「更新源凭什么可信」「哪些边界没做」；1.2.6 安全加固（活跃 turn 只读探测、noopener、路径打码、junction/重解析点拒绝、发布后验签/CI 等）继续适用。
 > 安装命令见 [INSTALL.md](INSTALL.md)；命令行与退出码见 [LAUNCHER.md](LAUNCHER.md)；进程架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 一、权限与数据范围
@@ -79,7 +79,7 @@
 引擎内的 `/rescue` 与 `/plugins-launcher` 走宿主同一套准入（`ctx.connection.requestRejection`）：
 
 - Host / Origin 不符 → **403**；浏览器未认证 → **401**；判定抛错 → **fail-closed 403**。
-- 宿主没有 Connection 服务（headless / 早期引擎）时退回旧行为（放行，仅回环部署可用），并只记一次日志。
+- 宿主没有 Connection 服务（headless / 早期引擎）或没有 `ctx.connection.requestRejection` 时，**按回环校验兜底**（仅放行回环请求，不再未认证全放行；1.2.6 B-06），并只记一次日志。
 - **从应用内进入**（浮动救援球 / 插件页链接）可正常打开；直接在地址栏输入 `http://127.0.0.1:3080/rescue` 属无来源顶层导航，会被 403 拒绝——引擎完全起不来时请用 3081 的独立救援页。
 
 ### 4.5 引擎与端口
@@ -96,11 +96,17 @@
 - **B1 备份包**：每次卸载产出的 `<profile>/.plugin-manager/backups/<id>/` 只含 5 个白名单配置文件 + 零依赖 `rescue/rescue.mjs` + 中文说明；**凭据文件与会话数据永不入包**（由字节扫描测试钉住：`sk-` / `API_KEY=` / `.credentials` 0 命中）；恢复只写白名单、先强制 `--dry-run`、覆盖前留 `.pre-restore-<ts>`；包内会含 profile 名与插件清单，外发前请自行评估。
 - **E3/E4 外部备份探测与恢复入口**：只做**只读探测**（目录 + `rescue.mjs` + `auto.json`/`*.tar.gz.sha256` marker）；不 import 对方代码、不解析归档内容、不代理凭据、不把对方目录纳入 drydock 事务回滚。**探测目录内的脚本（`rescue.mjs` / `点我恢复.bat`）如被执行，都以当前用户权限运行**；恢复动作必须由用户点击并经用户确认、由服务端用**自己探测到的目录**拉起（请求体不能指定路径），恢复前界面会显示将执行的脚本路径。**边界**：只自动执行在 `<profile>/.drydock/backup-trust.json` 中显式 pin 且 SHA-256 校验一致的 `rescue.mjs`（以当前用户权限用 `node` 直接拉起，不经 `cmd`）；`点我恢复.bat` **永不自动执行**，只返回绝对路径供用户手动确认运行；未 pin、哈希不符、脚本为符号链接、目录为相对路径/UNC/盘符根或经过符号链接/junction/重解析点（用 `realpathSync.native` 展开校验）一律拒绝。**1.2.6 新增本机 CLI**（`node bin/rescue-daemon.mjs`，不启动服务、不占端口、不暴露 HTTP 一键授权）：`--trust-backup <dir> [--profile <profileDir>]`（确认并 pin 该备份目录的 `rescue.mjs` 后退出）、`--untrust-backup <dir>`、`--list-backup-trust`；pin 文件为 `<profile>/.drydock/backup-trust.json`（仅 SHA-256 匹配的 `rescue.mjs` 由 `node` 拉起；脚本内容变化后哈希失效，需重新确认并 pin）。
 
+### 4.7 桌面 profile 控制面只读（1.3.0 起，1.3.0-rc.3 引入）
+
+- `profiles/desktop` 下 3081/3082 控制面不启动、不停止、不重启引擎（引擎启停/重启类写接口返回 **409 `desktop-managed`**）；引擎生命周期由官方桌面应用管理。
+- 桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时，修复 / 插件增删改 / 更新等写操作返回 **409 `desktop-locked`**（只读）；应用完全退出后可离线修复与改插件；只读诊断 / verify / preview 保留。
+- 桌面版点击救援球 🛟 打开官方右侧栏「快速检查与修复」卡片（右侧栏不可用时回退 3081 外部控制台）；`/rescue` 不再作为桌面主入口（仍可直达应急）。web profile 的行为不变。
+
 ## 五、威胁模型与已知限制（如实）
 
 1. **只有摘要、没有签名**：校验锚定 registry / GitHub 摘要，挡传输篡改与投毒包体，**挡不住恶意发布者**；发布者签名（sigstore）未做。
 2. **provenance 记录是本机信任**：`pendingDownloads` 在 profile 侧车，同用户可写；它挡的是「别的程序往 downloads 里丢包」，不是 OS 级隔离。
-3. **Node / 引擎版本已收紧**：`package.json` 的 `engines.node` 为 `>=22.12.0`、`engines.dsh` 为 `>=0.1.7-rc.2 <0.3.0-0`（0.3.x 会被跳过）。自更新前的活跃 turn 探测要解 `.jsonl.zstd` 会话日志，依赖 Node 22.15+ / 24 的 `zlib.zstdDecompressSync`；当前 Node 不具备该能力时，探测 fail-closed 为 `unknown`（不当作空闲，不阻断其余功能）。
+3. **Node / 引擎版本已收紧**：`package.json` 的 `engines.node` 为 `>=22.12.0`、`engines.dsh` 为 `>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`（1.3.0 起含 0.3.0-rc.1 适配；0.3 实测仅 0.3.0-rc.2 web，0.3 桌面形态与 0.3 稳定版未测；1.2.x 仍为 `<0.3.0-0`，0.3.x 会被跳过）。自更新前的活跃 turn 探测要解 `.jsonl.zstd` 会话日志，依赖 Node 22.15+ / 24 的 `zlib.zstdDecompressSync`；当前 Node 不具备该能力时，探测 fail-closed 为 `unknown`（不当作空闲，不阻断其余功能）。
 4. **codeload 兜底仍是 movable tag**（1.0.4 未改）。
 5. **3080 破坏性 RPC 与只读 RPC 同属 owner 授权域（B-08，残余）**：`pluginManagerPro` 的 `uninstallPackages` / `update` / `marketInstall` / `selfUpdateDecide` / `restartHarness` / `undoOperation` 等只按 owner 会话放行；`lib/remote.js` 只有 Typert 描述符、拿不到请求来源，本轮无法加本机来源约束或短期确认令牌，`src/client.jsx` 也不在本轮范围；继续依赖 **owner 会话 = 信任边界**与客户端二次确认。被劫持 / 共享的 owner 会话仍可调用这些破坏性操作；建议下一版在宿主 `remote-access` 策略收紧或增加短期确认 ticket。
 6. **英文详解文档暂未拆分**：`README.en.md` 为精简入口，细节以中文 `docs/` 为准。

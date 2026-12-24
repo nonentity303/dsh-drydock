@@ -12,6 +12,41 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.0] - 2026-12-24
+
+> 通道：`latest` = 1.3.0（web 正式版，含 DSH 0.3 适配）；`next` 仍为 `1.3.0-rc.3`、`desktop` 仍为 `1.2.3-desktop.1`，本版不动它们。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；0.3 适配实测 web 形态 0.3.0-rc.2 与 0.3.0-rc.5（0.3.0-rc.1 未单独实测；0.3 桌面形态未测）。 合并口径：1.3.0 是 `r…
+
+### Added · 新增
+
+- **DSH 0.3 客户端槽位**：`settings.section` 设置入口、10 个 `plugins.*` 子槽位（含新增 `plugins.tab` / `plugins.item.control` / `plugins.add.actions`）、`pluginNavigation` 补 `openList` / `openItem` / `openBundle`；可选槽位缺失时容错。
+- **0.3 官方清单回落**：`lib/bundles-official.mjs` 跟随 0.3 的 `PROTECTED_PLUGINS` / `HIDDEN_BUNDLES` / `PROFILE_TEMPLATES` / `RETIRED_BUNDLES`；新增 `test/test-bundles-03.mjs`。
+- **0.3 canary CI**：`.github/workflows/canary-dsh03.yml`（非门禁）与 `tools/dev/verify-dsh03-canary.mjs`（隔离 DSH_HOME + 0.3.0-rc.x 运行时）。
+- **桌面救援卡片**：`sidebar.right.pane.tab` 注册「快速检查与修复」，复用 `RescuePanel`；救援球拖动/位置记忆/清理幂等保留。
+- **桌面控制面只读**：`lib/desktop-console.mjs` 统一判定（仅 `profiles/desktop`），3081/3082 共用同一套 409 响应与诊断字段；新增 `test/test-desktop-console.mjs`（50 项）、`test/test-right-dock.mjs`、`test/test-escape-hatch.mjs`。
+- **桌面 preflight 扫描**：`verifyProfile`/`fixProfile` 的 bundle 解析补扫桌面宿主 `resources`（`app.asar.unpacked/dsh/node_modules`、`dsh/node_modules`、以及 `app.asar` 归档内 `dsh/node_modules/<pkg>/package.json`），官方 `@deepseek-ai/dsh-experimental-plugin-market-bundle` / `forge-bundle` 不再被误报，也不会被一键修复隔离；新增 `test/test-preflight-desktop.mjs`。
+
+### Changed · 变更
+
+- **DSH 0.3 适配收口**：0.3 门禁（双区间 engines/peers）、官方清单跟随、设置入口与插件页新槽位、`pluginNavigation` 三方法、0.3 canary CI 腿、升级前检查清单；0.3 snapshot/RPC 首次实调通过（0.3.0-rc.5 隔离 web，16 条只读 RPC 全部 `200 ok:true`）。
+- **3080/rescue 入口迁移**：悬浮球保留，点击打开官方右侧栏「快速检查与修复」卡片（复用 `RescuePanel`），右侧栏不可用时回退 3081 外部控制台；`/rescue` 退为主入口但保留 dormant 路由。
+- **3081/3082 桌面感知**：桌面 profile 下独立控制面不启动/不停止/不重启引擎（409 `desktop-managed`）；桌面应用运行中（进程探测 + 写锁，探测失败保守只读）写操作 409 `desktop-locked`；离线后可修复与改插件；3081 `/plugins` 与启动页在桌面形态不再指向 3080。
+- **合入 1.2.5 / 1.2.6**：更新预演性能与可靠性修复（9 项 P1）与安全加固（A/B/C/D 组）全部带回 1.3.0。
+- **3081 `/plugins` 与启动页桌面化**：桌面形态隐藏「主界面」与引擎地址入口、禁用重启/停止按钮并提示从桌面应用退出/重开；启动页不再假设 3080。web 形态不变。
+- **桌面形态隐藏 mod 体检入口**：右侧栏「快速检查与修复」在桌面不渲染依赖 3081 的「🩺 mod 体检」按钮与提示（改用启动前自检/诊断）；web 形态保留 3081 入口。
+- **版本与轨道**：登记 1.3.x「功能车次」显式例外（1.3.1/1.3.2/1.3.3 可携带功能，对应 `docs/1.3.x版本目标与大方针.md` §5.1），`test/test-channels.mjs` 同步断言。
+- **文档/兼容矩阵**：README、README.en、COMPATIBILITY、FAQ、INSTALL、LAUNCHER、RESCUE、SECURITY、USAGE、能力总览、版本与轨道同步 1.3.0 口径；1.2.6 安全口径与 1.3.0 桌面口径合并保留。
+- 状态：待用户复核。未打 tag、未发布 npm、未建 GitHub Release。
+
+### Fixed · 修复
+
+- **合并带回 1.2.5 性能修复（9 项 P1）**：预演通过后 `--already-tested` 复用（1.2.6 起收紧为仅进程内凭证）、组合/全环境预演 120 批合并、full 预演 21–200、跨入口单飞 + 端口预留、预算闭合（180s/360s + 恢复/清理预留）、重启/回滚只等一层就绪、`--now`/worker 进程锁、客户端轮询托管（in-flight/可见性/退避）、`link:`/`workspace:` 覆盖判定。
+- **合并带回 1.2.6 安全加固**：A-01 核心包锁 fail-closed、A-02 救援/演习页每请求 nonce CSP、A-03 启动脚本命令注入、A-04 无令牌 GET JSON 路径脱敏、D-01 救援守护页 XSS、D-02 `noopener`；B 组自更新/预演/宿主准入；C 组来源与下载、备份恢复 pin 与 junction 拒绝、归档上限、发布链 CI 加固；C-07 CI 运行时依赖审计门禁；C-08 恢复 manifest 白名单。
+- **桌面两项已知限制修复**：preflight 官方 bundle 误报/误隔离（见上）；桌面 mod 体检入口不再指向不存在的 3081。
+- **桌面 HTTP 状态脱敏**：`desktop.lockPath` / `profileDir` 在 `/api/status` 中被 `<profile>` 占位符替换（与 1.2.6 A-04 同口径）。
+- **3082 自身 `/api/status` 自探递归修复**：合并后跑 `test-escape-hatch` 暴露——3082 的 `launcherHealth(ctx.port)` 探的是自己的端口，每层 `/api/status` 再发一次 `/api/status`（每次 ~1.5s 超时、请求无限增殖，30s 等待超时）。改为 `launcherHealth(ctx.launcherPort ?? ctx.port)`，3082 显式传 `launcherPortFromEnv()`；open-boot 复用 `handleApi` 时 `ctx.port` 仍是启动器自身端口，语义不变。修复后 3082 响应 ~80ms，`test-escape-hatch` 7/7 通过。
+
+> 完整发布说明：[`docs/releases/1.3.0.md`](docs/releases/1.3.0.md)
+
 ## [1.2.6] - 2026-12-23
 
 > 状态：已发布（2026-12-23）。 `dsh-drydock@1.2.6` 经 CI OIDC 发布到 npm `latest`，tag `v1.2.6`（指向 `f05ab22`）；attestation 与 provenance subject 已核对通过。 1.2.6 是 1.2.5 的安全加固版：在保留 1.2.5 预览性能修复的基础上，按 2026-12-22/23 安全审计（A/B/C/D/E 与 G2 独立复核）收口 HTTP/救援页、命令执行、更新与下载来源校验、备份恢复、发布链 CI 等…
@@ -87,6 +122,77 @@
 
 > 完整发布说明：[`docs/releases/1.2.5.md`](docs/releases/1.2.5.md)
 
+## [1.3.0-rc.3] - 2026-12-20（预发布）
+
+> 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.4`、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；0.3 适配实测 0.3.0-rc.2 web，0.3.0-rc.1 纳入门禁区间但未单独实测；0.3 桌面形态未测。
+
+### Added · 新增
+
+- 版本号与文档同步到 `1.3.0-rc.3`：README、`docs/COMPATIBILITY.md`、`docs/INSTALL.md`、`docs/FAQ.md`、`docs/RESCUE.md`、`docs/SECURITY.md`、`docs/USAGE.md`、`docs/能力总览.md`、`docs/版本与轨道.md`。
+- 本版继续包含 1.3.0-rc.2 的 DSH 0.3 web 适配、发布说明公开正文格式，以及 1.2.4 的 Windows `.cmd` 启动引擎日志修复、市场页 README 入口 / 自荐条 / 安装预演与客户端减重。
+
+### Fixed · 修复
+
+- **桌面救援球改开官方右侧栏卡片**：保留悬浮球 🛟 与拖动换位；点击打开官方右侧栏「快速检查与修复」卡片（复用 `RescuePanel`）；右侧栏不可用时回退 `http://127.0.0.1:3081/` 外部控制台；`/rescue` 不再作为桌面主入口（仍可直达应急）；web 端不回归。
+- **桌面控制面只读**：`profiles/desktop` 下 3081/3082 控制面不启动、不停止、不重启引擎（409 `desktop-managed`）；桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时，修复 / 插件增删改 / 更新等写操作只读（409 `desktop-locked`）；应用完全退出后可离线修复与改插件；只读诊断 / verify / preview 保留；web 行为不变。
+
+> 完整发布说明：[`docs/releases/1.3.0-rc.3.md`](docs/releases/1.3.0-rc.3.md)
+
+## [1.3.0-rc.2] - 2026-12-16（预发布）
+
+> 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.4`、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；0.3 适配实测 0.3.0-rc.2 web，0.3.0-rc.1 按用户反馈纳入门禁区间但未单独实测；0.3 桌面形态未测。
+
+### Added · 新增
+
+- **发布说明公开正文格式固化**：`docs/RELEASING.md` 明确 `docs/releases/<版本>.md` 分公开区与内部状态区，以单行 `<!-- drydock:internal -->` 分隔；公开区禁止出现内部过程性信息（复核状态、测试明细、发布流水等）与 `evidence/` 路径。
+- 新增生成器 `tools/dev/release-body.mjs`（`<版本|路径> [--out <文件>] [--check]`，导出 `extractReleaseBody` 等）与检查器：`tools/dev/publish-all.mjs` 改为只把公开区作为 GitHub Release 正文（格式不合格直接 FAIL、不建 Release）；`test/test-docs.mjs` 与 `tools/dev/release-ready.mjs`（`release-body` 项）检查当前版本发布说明格式；新增 `test/test-release-body.mjs` 并挂进 `npm test`。
+- 发布说明整理：`docs/releases/1.2.4.md` / `docs/releases/1.3.0-rc.1.md` 把内部状态段移到分隔标记之后、移除公开区里的证据文件名与状态行。
+
+### Changed · 变更
+
+- 推送：`release/1.3.0` @ `2e54cb9` 与 tag `v1.3.0-rc.2` → `origin`（tag 指向 `2e54cb9`）。
+- CI：`.github/workflows/release.yml` run [49821075101](https://github.com/nonentity303/dsh-drydock/actions/runs/49821075101) 成功（9m42s）；同一提交触发的 `canary-dsh03.yml`（非门禁腿）失败，不阻塞发布。
+- npm：`1.3.0-rc.2` 已发布，`dist-tags.next = 1.3.0-rc.2`（`latest = 1.2.4`、`desktop = 1.2.3-desktop.1` 未动）；attestation 端点 HTTP 200，2 条（publish v0.1 + SLSA provenance v1）。
+- 双轨同字节：registry 下载件 = 本地 pack 件 = GitHub Release 附件，`701,068 B` / `sha256 6b8fbbe2cc1d96f0535925f2a10a529fe174a9933dc931a2b68bba55dc18c8c6`。
+- GitHub Release：`v1.3.0-rc.2` 为 Pre-release（`--latest=false`），标题 `1.3.0-rc.2`，正文为 `release-body.mjs` 导出的公开区（2410 字符，无内部状态词），附件 `dsh-drydock-1.3.0-rc.2.tgz`（registry 下载件；首次误用临时文件名 `registry-130-rc2.tgz`，已删除该资产并按要求重传正确文件名）。
+
+### Fixed · 修复
+
+- **0.3 兼容门禁纳入 0.3.0-rc.1**：`package.json` 的 `engines.dsh` 与 `peerDependencies`（`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/dsh-typert-protocol`）区间改为 `>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；`compat/reviewed-hosts.json` 的 `dsh-web-0.3.0-rc.2` 行 `kernelRange` 同步下调到 `>=0.3.0-rc.1 <0.4.0-0` 并在 notes 诚实注明 **rc.1 未单独实测（实测仍为 rc.2）**。
+- 文档与测试口径同步：`test/test-desktop.mjs` 的 `engines.dsh` 断言、`test/test-escape-hatch.mjs` 增加 0.3.0-rc.1 覆盖断言；`README.md` / `README.en.md` / `docs/COMPATIBILITY.md` / `docs/FAQ.md` / `docs/INSTALL.md` / `docs/版本与轨道.md` 更新版本号与区间说明。
+
+> 完整发布说明：[`docs/releases/1.3.0-rc.2.md`](docs/releases/1.3.0-rc.2.md)
+
+## [1.3.0-rc.1] - 2026-12-16（预发布）
+
+> ⚠️ 未在实际生产环境验证：仅完成隔离引擎（DSH 0.3.0-rc.2 web、隔离 DSH_HOME）实测，未在真实生产 profile / 3080 环境运行过；0.3 桌面形态未测，snapshot/RPC 未实调。 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.3`（`1.2.4` 待本地自更新复核后另行推送）、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3…
+
+### Added · 新增
+
+- `lib/bundles-official.mjs` 回落快照升级到 `0.3.0-rc.2`：`PROTECTED 16 / HIDDEN 11 / TEMPLATES 7`，新增 `RETIRED 4 / DESKTOP_ONLY 1 / CONNECTOR 7 / ON_DEMAND 2 / OPTIONAL 19 / EXTENSION 4 / EXPERIMENTAL 19 / MORE 12` 与 `INSTALLATION_OWNED_PROFILE_TUPLES`；退役包 `DRYDOCK_RETIRED_PACKAGES = ["@deepseek-ai/dsh-client-ui-settings-plugin-inventory"]`；`classifyBundle` 新增可选 `retiredSet` 参数、新增 `isRetiredBundle`；`officialCatalog`/`wireOfficialCatalog` 带 `discontinued`。新集合按可选校验（缺失=空集、坏类型=整包回落）。
+- 新增 `test/fixtures/bundles-official/{0.2.2-rc.5,0.3.0-rc.2}.json` 与 `test/test-bundles-03.mjs`；`test/test-bundle.mjs` 按 0.3 `DESKTOP_ONLY_BUNDLES` 判版本、`test/test-mod-list.mjs` 隐藏样本钉 `@deepseek-ai/dsh-headless`；`tools/dev/verify-dsh03.mjs` 的 `official-bundles-exports` 升级为 8 新集合。
+- 事实澄清：0.2.2-rc.5 官方包也导出部分新集合（RETIRED 2/OPTIONAL 16/EXPERIMENTAL 15/EXTENSION 3/MORE 11/ON_DEMAND 2/INSTALLATION_OWNED），缺 DESKTOP_ONLY/CONNECTOR；`dsh-experimental-terminal-bundle` 只是移出 HIDDEN，非退役。
+- `src/client.jsx` 只注册 `settings.section`（order 60）作为入口（0.2.2 与 0.3 都由它提供）；`pluginNavigation` 提供 `{ openList, openItem, openBundle }`；`sidebar.panellist`/`main` 走安全注入。
+- 版本探测：优先 `window.__DSH_BOOT__.release.version`，否则 `settings.section` 存在且 `settings.plugins.tab` 不存在 → 0.3，否则回落 0.2.x；0.3 走 `LEGACY_PLUGIN_CHILDREN`(7) / `MODERN_PLUGIN_CHILDREN`(10，含 `plugins.add.actions list/root`、`plugins.tab list/root`、`plugins.item.control keyed/root`)，槽位缺失/抛错降级不崩。
+- 新增 `test/test-slots03.mjs`（91 checks）；`test/test-desktop.mjs` / `test/test-render.mjs` 槽位预期同步。bundle `P-01 = 199,846 B / gzip 50,466 B`（预算内）。
+- `docs/RESCUE.md` 新增「十、逃生舱契约」：0.3 拒载（`engines.dsh` 不满足）时 3081 `/plugins`、3082 `/rescue` 仍可用，内核未知走 `warn` 放行不 fail-closed。
+- 新增 `test/test-escape-hatch.mjs`（默认 7 项 + `--with-engine` 8 项）；`package.json` 增加 `test:escape-hatch` / `test:escape-hatch-engine` 并把默认腿挂进 `npm test`。
+- 新增 `.github/workflows/canary-dsh03.yml`（Node 24.22.3，`continue-on-error: true`，workflow_dispatch / schedule / PR / push master+release/1.3.0）与 `tools/dev/verify-dsh03-canary.mjs`（未豁免 add 记录退出码 → 精确版本豁免后 add → 隔离 0.3 引擎启动 → 调 `verify-dsh03 --scenario exempt` → 证据 token 脱敏）。
+- 本地端到端：verdict=pass（W7 回执：未豁免 add=1、豁免后 add=0；引擎 49921；drydock 加载=true、官方插件页不加载、client.inject 4/4、`/rescue` 未登录 401 → cookie 200、`client.js` 200）。1.3.0-rc.1 最终候选 tgz 复跑：verdict=pass、未豁免 add 退出码=0（engines 已含 0.3，无需豁免）、动态 `drydockEntry=true officialPluginManagerEntry=false inject4=4/4 /rescue(noCookie)=401 /rescue(cookie)=200 client.js=200`、接触面 9 pass/1 fail/1 unknown。
+- 修复 `tools/dev/verify-dsh03.mjs` 的 platform 取值为 `process.platform`；`official-page-slots` 与 `plugin-navigation-port` 两条静态启发式按 W4 后的实现更新（children 改扫槽位名常量、pluginNavigation 键窗口放宽到 60 行），剩下 1 fail 为 `webserver-rescue`（0.3 鉴权语义变化，已知设计差异）、1 unknown 为 0.3 desktop；`tools/dev/README.md` 登记 canary 脚本。
+- `compat/reviewed-hosts.json` 新增 `dsh-web-0.3.0-rc.2` 行（form=web、`kernelRange=>=0.3.0-rc.2 <0.4.0-0`、`shellRange=null`、复核 2026-12-16、到期 2027-01-15；不写 desktop 0.3 行，notes 写明未覆盖 snapshot/RPC 实调、desktop、rc.2 之后版本）；`engines.dsh` 与 `peerDependencies`（`@deepseek-ai/dsh-home-paths`、`dsh-typert-protocol`）同步到新区间；版本切 `1.3.0-rc.1`。
+- 新增 0.3.0-rc.2 web 浅档验证证据（5 项 pass，证据有效期至 2027-01-15）并重建 `matrix.json`（3 条、0 过期、工具 `1.3.0-rc.1`）。
+- 文档同步 1.3.0-rc.1 / `next` 通道与 0.3 口径：`docs/FAQ.md` 新增「DSH 0.3 升级前检查清单」（Node `^24.22.3 || >=26.13.1` → 备份 `~/.dsh` → 装 `dsh-drydock@1.3.0-rc.1`/`@next` → 再升引擎；附 drydock 消失时的就诊入口），`docs/COMPATIBILITY.md` 加 0.3 行与通道拆表，`docs/INSTALL.md` / `docs/USAGE.md` / `docs/SECURITY.md` / `docs/RESCUE.md` / `docs/版本与轨道.md` / `README.md`(119 行) / `README.en.md`(116 行) 同步；不改 1.2.4 发布说明。
+- `test/test-desktop.mjs` 版本/引擎断言与 `test/test-escape-hatch.mjs` 拒载模拟区间随 1.3 口径更新（拒载模拟改用显式不兼容区间，不再依赖候选 `engines.dsh`）。
+
+### Changed · 变更
+
+- tag `v1.3.0-rc.1` 指向 `33ad3e1`（分支 `release/1.3.0`）；CI run `49795210040`（push tag，约 10m1s）全绿（回归测试 / 发布通道 / npm OIDC 发布 / registry 核对 / provenance+attestation 核对）。
+- npm：`next=1.3.0-rc.1`（`latest=1.2.3`、`desktop=1.2.3-desktop.1` 未动）；发布件 698,428 B / 75 文件 / sha256 `cf04d58b…0478c`，与本地候选 tgz 逐字节一致；attestation `GET /-/npm/v1/attestations/dsh-drydock@1.3.0-rc.1` = 200（2 条：publish + SLSA provenance）。
+- GitHub Pre-release `v1.3.0-rc.1`（非 Latest，资产 = registry 同字节 `dsh-drydock-1.3.0-rc.1.tgz`），发布说明含「未在实际生产环境验证」标注。
+
+> 完整发布说明：[`docs/releases/1.3.0-rc.1.md`](docs/releases/1.3.0-rc.1.md)
+
 ## [1.2.4] - 2026-12-16
 
 > 已在真实生产环境验证（2026-12-16）：3080 正式 profile 经本地自更新（1.2.3 → 1.2.4）+ 重启安装成功；期间发现并修复「管理器页面消失」回归（见 Fixed · 四），修复后 3080 管理器页面恢复正常。 通道：`latest`（web 正式版）；`next` 为 `1.3.0-rc.1`（0.3 适配预发布，本版不动）、`desktop` 仍为 `1.2.3-desktop.1`，本版不动。 引擎范围不变：`engines.dsh = >=0.1.7-rc.2 <0.3.…
@@ -97,9 +203,17 @@
 - 市场页顶部自荐/求 Star 提示条：✕ 当次隐藏，「不再提示」持久化到 localStorage `dsh-drydock.marketPromo.v1`；zh/en；桌面官方页不显示。
 - 客户端不再打包 `zod`：改用 `lib/remote-wire.mjs` 无 zod 线格式描述符（48 个，与宿主 zod 描述符逐项一致；host 端校验仍用 zod，wire 格式 / RPC 名称不变）。
 - 体积：raw `392,002 → 198,007 B`，gzip `104,766 → 49,823 B`（预算保持 raw ≤393,000 / gzip ≤100,000，未抬预算、未加运行时依赖）。
-- 在隔离 web 宿主 0.2.2-rc.5 上续期 `compat/reviewed-hosts.json` 的 `web` 行（TTL 30 天，到期 2027-01-15，`kernelRange` 不变），`matrix.json` 对齐，并新增隔离验证证据（`evidence/dsh-drydock@1.2.3-desktop.1.json`）。
+- 在隔离 web 宿主 0.2.2-rc.5 上续期 `compat/reviewed-hosts.json` 的 `web` 行（TTL 30 天，到期 2027-01-15，`kernelRange` 不变），`matrix.json` 对齐，并补充隔离验证证据。
 - CI 新增实验性 `macos-latest` 腿（`continue-on-error: true`），平台相关用例显式 skip；README/README.en 的平台表述同步改为「Windows 已实测；macOS/Linux 仅 Node 层实验性 CI，未实测」。
 - `docs/ARCHITECTURE.md` 去写死版本行与行号锚点；清理 `docs/`（含历史发布说明）里失效的 `dev-docs/` 引用，新增 `docs/dev-notes/README.md` 并登记索引。
+
+### Changed · 变更
+
+- 通道：`latest`（web）；tag `v1.2.4`（`b9601d4`，分支 `feat/1.2.4-window`）。
+- CI：`Release to npm` run `49808616714` **success**（11m45s）；发布到 npm（OIDC）与发布后核对 / attestation 步骤全过。
+- registry：`dsh-drydock@1.2.4`（dist-tags：`latest=1.2.4`、`next=1.3.0-rc.1`、`desktop=1.2.3-desktop.1`）；发布件 **696,132 B / sha256 `FDDDC7A0…934F7`**（与本地候选 `pack-124-v3` 逐字节一致），integrity `sha512-H7+wcxlwRts8DTVdTt7yl1RnmsASMStYAtwMrFPQWG7F82QEKUQV0jeFNVjTyj7VXu5X4DXSzTEzi8SD4ijg4w==`，shasum `d3a5552f…3dd4`；attestation `GET /-/npm/v1/attestations/dsh-drydock@1.2.4` = **200（2 条：publish v0.1 + SLSA provenance v1）**。
+- GitHub Release：`v1.2.4`（非 prerelease、现为 Latest；标题「v1.2.4 — Windows 启动器令牌日志修复 + 市场页安装预演与刷新反馈 + 客户端减重」；资产 = registry 下载的同字节 `dsh-drydock-1.2.4.tgz`；正文已剔除待复核/测试证据等内部状态信息）。
+- 用户 2026-12-16 21:30 授权「可以开始推送了」。
 
 ### Fixed · 修复
 

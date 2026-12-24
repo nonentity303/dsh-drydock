@@ -51,6 +51,10 @@ const HOST_ALLOWED_LOCAL = new Set([
 	// 1.1.6：市场搜索的相关度打分 —— 纯函数（归一化 / 字段权重 / 同义词 / 排序），
 	// 无 I/O、无网络、无进程；网络取数留在 host 的 marketSearch 里，本模块只做字符串计算。
 	"./market-search.mjs",
+	// 1.3.0（B1）：bundle 可解析性判定的共享实现 —— 纯路径计算 + 只读 package.json / asar 条目
+	// （无网络、无进程、无写盘）；web 进程没有桌面 resources 候选时恒返回 false。host 的
+	// verifyProfileNow / fixProfile 与 preflight 必须用同一份实现，避免桌面官方 bundle 被误隔离。
+	"./bundle-scan.mjs",
 ]);
 
 /** 桌面专用（或进程专用）模块：绝不允许进入网页宿主运行时。 */

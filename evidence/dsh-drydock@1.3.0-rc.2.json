@@ -1,0 +1,53 @@
+{
+  "schema": "drydock-evidence/1",
+  "tool": {
+    "name": "dsh-drydock",
+    "version": "1.3.0-rc.2"
+  },
+  "host": {
+    "form": "web",
+    "version": "0.3.0-rc.2",
+    "kernel": "0.3.0-rc.2",
+    "shell": null
+  },
+  "profile": {
+    "name": "shallow-static"
+  },
+  "plugin": {
+    "name": "dsh-drydock",
+    "version": "1.3.0-rc.2",
+    "spec": "dsh-drydock-1.3.0-rc.2.tgz",
+    "tarballSha512": "ca3b492e475efe433f81a5a3cc9a4049a742873ad060c0efbe50b4339a5a964fddb64ef4231ff80e72147505ddd1091f8684895b7d0956625edcb5741c86e4ac"
+  },
+  "checks": [
+    {
+      "id": "spec-parse",
+      "ok": true,
+      "detail": "已解析本地 tarball：dsh-drydock-1.3.0-rc.2.tgz → 75 个文件，package/package.json 可解析。"
+    },
+    {
+      "id": "package-name",
+      "ok": true,
+      "detail": "包名 dsh-drydock@1.3.0-rc.2 合法（本地 tgz 没有外部请求名，本项按包内自述校验命名合法性）。"
+    },
+    {
+      "id": "loadable-declaration",
+      "ok": true,
+      "detail": "声明可解析：dsh.bundle.patch=\"./cordis.patch.yml\"（包内存在）；dsh.client（platform=web、inject 4 项）。"
+    },
+    {
+      "id": "host-requirements",
+      "ok": true,
+      "detail": "宿主门禁通过（规则 dsh-web-0.3.0-rc.2，宿主 web/0.3.0-rc.2）：宿主已复核：规则「dsh-web-0.3.0-rc.2」覆盖 web 形态、内核 >=0.3.0-rc.1 <0.4.0-0、桌面壳维度不适用，有效期至 2027-01-15T00:00:00.000Z。"
+    },
+    {
+      "id": "reproducible",
+      "ok": true,
+      "detail": "可复现记录：spec=dsh-drydock-1.3.0-rc.2.tgz；tarball sha512=ca3b492e475efe43…（sha512，完整值见 plugin.tarballSha512）；宿主 web/0.3.0-rc.2；工具 dsh-drydock@1.3.0-rc.2；实测时间见 testedAt；命令 node bin/drydock-verify.mjs dsh-drydock-1.3.0-rc.2.tgz。"
+    }
+  ],
+  "verdict": "pass",
+  "testedAt": "2026-12-16T14:23:46.259Z",
+  "expiresAt": "2027-01-15T14:23:46.259Z",
+  "evidenceHash": "105f1fcfc17073055f6fd553647bae163674c35532d0a287f0460b2f07c554e5"
+}

@@ -9,6 +9,7 @@
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractReleaseBody } from "../tools/dev/release-body.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -265,6 +266,14 @@ check(`${releasePath} 的测试证据表已由队长收口填写`, () => {
 		if (!text.includes(name)) throw new Error(`证据表缺少 ${name} 的结果行`);
 	}
 	return "无占位且覆盖 5 个关键套件";
+});
+
+check(`${releasePath} 符合公开发布正文格式（公开区不含内部状态信息）`, () => {
+	// 2026-12-16 起：公开区与内部状态区用 <!-- drydock:internal --> 分隔，GitHub Release 只取公开区；
+	// 公开区不得出现「待复核 / 测试证据 / 复核记录 / 发布记录 / 状态行 / 证据路径」等内部状态信息。
+	const text = readText(releasePath, "发布说明");
+	const body = extractReleaseBody(text, { version });
+	return `分隔标记在位，公开正文 ${body.length} 字符`;
 });
 
 // ── (i) CHANGELOG 必须有本版条目 ──────────────────────────────────────────────

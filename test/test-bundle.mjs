@@ -858,28 +858,30 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 // ---- M3（1.1.0 桌面版移植）：官方保护集 + 三分区（lib/bundles-official.mjs 与 lib/index.js 的集成）
 // 可证伪点：
 //  ① 1.0.x 的三分区是 client 里的硬编码白名单（CORE_PACKAGE_NAMES = dsh-base / dsh-web-app），
-//     官方 17 项 PROTECTED_PLUGINS / 8 项 HIDDEN_BUNDLES 一个都没用上；→ 本块断言 host 侧已走官方目录。
+//     官方 PROTECTED_PLUGINS / HIDDEN_BUNDLES 一个都没用上；→ 本块断言 host 侧已走官方目录。
 //  ② 官方包解析不到时必须用静态回落副本，且**集合仍完整**（不许静默返回空集）。
 //  ③ web 侧现有分区必须零回归：以**改前 client 的真实实现**（lib/client.js 导出的 sectionKeyOfEntry）
 //     为参照，逐条目对照 host 的新判定。
+// 静态回落副本自 1.3.0 起是 0.3.0-rc.2 的逐字副本（PROTECTED 16 / HIDDEN 11 / 模板 7）；0.2.2-rc.5
+// 宿主上真官方 import 成功时仍是 0.2.2 的四张表（新集合缺省为空集），二者只在“真官方”对照处按版本区分。
 {
 	const m3Checks = [];
 	const M = await import("../lib/bundles-official.mjs");
 	const H = await import("../lib/index.js");
 	const internals = H.__internals;
 
-	// 官方 0.2.2-rc.5 的逐字期望值（与 lib/bundles-official.mjs 的静态回落副本互相钉死：
+	// 0.3.0-rc.2 的逐字期望值（与 lib/bundles-official.mjs 的静态回落副本互相钉死：
 	// 写错一个字符，要么回落断言失败，要么真官方对照失败）
 	const EXPECTED_PROTECTED = M.FALLBACK_PROTECTED_PLUGINS;
 	const EXPECTED_HIDDEN = M.FALLBACK_HIDDEN_BUNDLES;
-	const EXPECTED_TEMPLATE_NAMES = ["acp", "web", "headless", "sdk", "sdk-minimal"];
+	const EXPECTED_TEMPLATE_NAMES = ["acp", "web", "headless", "sdk", "sdk-preset", "sdk-minimal", "cua-mcp"];
 	const sameSet = (actual, expected) =>
 		actual.length === expected.length && expected.every((name) => actual.includes(name));
 	const sorted = (list) => [...list].sort();
 
-	// ---- 3a. 静态回落副本本身必须是官方 0.2.2-rc.5 的逐字副本（17 / 8 / 5 / 1）
-	if (M.FALLBACK_PROTECTED_PLUGINS.length !== 17) m3Checks.push(`静态回落 PROTECTED 应为 17 项，实为 ${M.FALLBACK_PROTECTED_PLUGINS.length}`);
-	if (M.FALLBACK_HIDDEN_BUNDLES.length !== 8) m3Checks.push(`静态回落 HIDDEN 应为 8 项，实为 ${M.FALLBACK_HIDDEN_BUNDLES.length}`);
+	// ---- 3a. 静态回落副本本身必须是官方 0.3.0-rc.2 的逐字副本（16 / 11 / 7 / 1）
+	if (M.FALLBACK_PROTECTED_PLUGINS.length !== 16) m3Checks.push(`静态回落 PROTECTED 应为 16 项，实为 ${M.FALLBACK_PROTECTED_PLUGINS.length}`);
+	if (M.FALLBACK_HIDDEN_BUNDLES.length !== 11) m3Checks.push(`静态回落 HIDDEN 应为 11 项，实为 ${M.FALLBACK_HIDDEN_BUNDLES.length}`);
 	if (sorted(Object.keys(M.FALLBACK_PROFILE_TEMPLATES)).join(",") !== sorted(EXPECTED_TEMPLATE_NAMES).join(",")) {
 		m3Checks.push(`静态回落模板应为 ${EXPECTED_TEMPLATE_NAMES.join("/")}，实为 ${Object.keys(M.FALLBACK_PROFILE_TEMPLATES).join("/")}`);
 	}
@@ -897,10 +899,10 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	// ---- 3b. 坏 loader（抛异常）→ 必须回落，且三项集合完整
 	const badThrow = await M.officialCatalog({ loader: async () => { throw new Error("模拟：官方包没装"); } });
 	if (badThrow.source !== "fallback") m3Checks.push(`注入抛错 loader 应回落（source=${badThrow.source}）`);
-	if (badThrow.protected.size !== 17 || badThrow.hidden.size !== 8) {
+	if (badThrow.protected.size !== 16 || badThrow.hidden.size !== 11) {
 		m3Checks.push(`回落集合不完整（protected=${badThrow.protected.size} hidden=${badThrow.hidden.size}）`);
 	}
-	if (Object.keys(badThrow.templates).length !== 5) m3Checks.push(`回落模板不完整（${Object.keys(badThrow.templates).length} 个）`);
+	if (Object.keys(badThrow.templates).length !== 7) m3Checks.push(`回落模板不完整（${Object.keys(badThrow.templates).length} 个）`);
 	if (typeof badThrow.reason !== "string" || !badThrow.reason.includes("模拟：官方包没装")) {
 		m3Checks.push(`回落必须带可读原因（reason=${JSON.stringify(badThrow.reason)}）`);
 	}
@@ -915,7 +917,7 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 		})
 	});
 	if (badEmpty.source !== "fallback") m3Checks.push(`空集导出应回落（source=${badEmpty.source}）`);
-	if (badEmpty.protected.size !== 17 || badEmpty.hidden.size !== 8) {
+	if (badEmpty.protected.size !== 16 || badEmpty.hidden.size !== 11) {
 		m3Checks.push(`空集导出触发的回落集合不完整（protected=${badEmpty.protected.size} hidden=${badEmpty.hidden.size}）`);
 	}
 
@@ -942,17 +944,29 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 		m3Checks.push("wireOfficialCatalog 形状不对（source/protected/模板）");
 	}
 
-	// ---- 3f. 真·官方 import（本机已装 → official；解析不到时明确标注，不静默）
+	// ---- 3f. 真·官方 import（解析不到时明确标注，不静默）
+	// 静态副本已对齐 0.3.0-rc.2：真官方若来自 0.2.2-rc.5（无新集合导出），与副本不同是预期，不判失败；
+	// 真官方为 0.3+（带 RETIRED_BUNDLES 等新集合）时必须与静态副本逐字一致，防止漂移。
 	const realCatalog = await M.officialCatalog();
 	if (realCatalog.source === "official") {
-		if (!sameSet([...realCatalog.protected], EXPECTED_PROTECTED)) {
-			m3Checks.push(`真·官方 PROTECTED_PLUGINS 与静态副本不一致：${[...realCatalog.protected].join(",")}`);
-		}
-		if (!sameSet([...realCatalog.hidden], EXPECTED_HIDDEN)) {
-			m3Checks.push(`真·官方 HIDDEN_BUNDLES 与静态副本不一致：${[...realCatalog.hidden].join(",")}`);
-		}
 		if (realCatalog.reason !== null) m3Checks.push("official 分支的 reason 应为 null");
-		console.log(`M3 OK: 真·官方 import 成功 source=official（origin=${realCatalog.origin}；17 protected / 8 hidden / 5 模板，与静态副本逐字一致）`);
+		// 0.2.2-rc.5 官方也导出 RETIRED/OPTIONAL 等子集（2/16 项），用 0.3 独有的 DESKTOP_ONLY_BUNDLES
+		// 判定版本（0.2.2 无该导出 → 空集；0.3 = office-frame-forwarding-bundle 1 项）。
+		const isZero3Official = realCatalog.desktopOnly instanceof Set && realCatalog.desktopOnly.size > 0;
+		if (isZero3Official) {
+			if (!sameSet([...realCatalog.protected], EXPECTED_PROTECTED)) {
+				m3Checks.push(`真·官方 PROTECTED_PLUGINS 与静态副本不一致：${[...realCatalog.protected].join(",")}`);
+			}
+			if (!sameSet([...realCatalog.hidden], EXPECTED_HIDDEN)) {
+				m3Checks.push(`真·官方 HIDDEN_BUNDLES 与静态副本不一致：${[...realCatalog.hidden].join(",")}`);
+			}
+			if (sorted(Object.keys(realCatalog.templates)).join(",") !== sorted(EXPECTED_TEMPLATE_NAMES).join(",")) {
+				m3Checks.push(`真·官方 PROFILE_TEMPLATES 与静态副本不一致：${Object.keys(realCatalog.templates).join(",")}`);
+			}
+			console.log(`M3 OK: 真·官方 import 成功 source=official（origin=${realCatalog.origin}；0.3+ 清单：16 protected / 11 hidden / 7 模板，与静态副本逐字一致）`);
+		} else {
+			console.log(`M3 OK: 真·官方 import 成功 source=official（origin=${realCatalog.origin}；旧版清单：${realCatalog.protected.size} protected / ${realCatalog.hidden.size} hidden / ${Object.keys(realCatalog.templates).length} 模板，无 DESKTOP_ONLY 等 0.3 独有导出；静态副本为 0.3.0-rc.2，二者不一致属版本差异）`);
+		}
 	} else {
 		console.log(`M3 SKIP: 本机解析不到 ${M.OFFICIAL_BUNDLES_PACKAGE} → source=fallback（静态副本完整性已由 3a/3b 断言）。reason=${realCatalog.reason}`);
 	}
@@ -963,7 +977,7 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	const t3 = await M.officialProfileTemplates({ loader: async () => fakeOfficial });
 	if (p3.source !== "official" || !sameSet(p3.items, EXPECTED_PROTECTED)) m3Checks.push("officialProtectedPlugins() 结果不符");
 	if (h3.source !== "official" || !sameSet(h3.items, EXPECTED_HIDDEN)) m3Checks.push("officialHiddenBundles() 结果不符");
-	if (t3.source !== "official" || Object.keys(t3.templates).length !== 5 || t3.defaultProfileBundles.length !== 1) {
+	if (t3.source !== "official" || Object.keys(t3.templates).length !== 7 || t3.defaultProfileBundles.length !== 1) {
 		m3Checks.push("officialProfileTemplates() 结果不符");
 	}
 
@@ -986,8 +1000,8 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 	if (typeof exported?.sectionKeyOfEntry !== "function") {
 		m3Checks.push("client bundle 未导出 sectionKeyOfEntry，无法做分区回归对照");
 	} else {
-		// 真实 web profile 会出现的行：dsh-base / dsh-web-app 的成员包（含 17 项官方保护集）+ 两个 bundle 根
-		// + 用户装的第三方件（package.json dependencies 里的真实包名）
+		// 真实 web profile 会出现的行：dsh-base / dsh-web-app 的成员包（旧 17 项 + 0.3 的 16 项保护集并集）
+		// + 两个 bundle 根 + 用户装的第三方件（package.json dependencies 里的真实包名）
 		const webEntries = [
 			["@deepseek-ai/dsh-base", "builtin"],
 			["@deepseek-ai/dsh-web-app", "builtin"],
@@ -1080,9 +1094,19 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 			m3Checks.push("snapshot() 未暴露 official 目录（client 后续拿不到保护集/隐藏集）");
 		} else {
 			if (officialWire.source !== "official" && officialWire.source !== "fallback") m3Checks.push(`official.source 非法：${officialWire.source}`);
-			if (officialWire.protected.length !== 17) m3Checks.push(`snapshot().official.protected 应为 17 项（实为 ${officialWire.protected.length}）`);
-			if (officialWire.hidden.length !== 8) m3Checks.push(`snapshot().official.hidden 应为 8 项（实为 ${officialWire.hidden.length}）`);
-			if (Object.keys(officialWire.templates).length !== 5) m3Checks.push(`snapshot().official.templates 应为 5 个模板（实为 ${Object.keys(officialWire.templates).length}）`);
+			// 目录实源可能是 0.2.2 官方（旧四表）或 0.3 回落（新四表+新集合）：断言快照与实源一致，
+			// 回落时再钉死 0.3.0-rc.2 的数字。
+			const sourceCatalog = internals.officialCatalog;
+			if (officialWire.protected.length !== sourceCatalog.protected.size) m3Checks.push(`snapshot().official.protected 与实源不一致（${officialWire.protected.length} vs ${sourceCatalog.protected.size}）`);
+			if (officialWire.hidden.length !== sourceCatalog.hidden.size) m3Checks.push(`snapshot().official.hidden 与实源不一致（${officialWire.hidden.length} vs ${sourceCatalog.hidden.size}）`);
+			if (Object.keys(officialWire.templates).length !== Object.keys(sourceCatalog.templates).length) {
+				m3Checks.push(`snapshot().official.templates 与实源不一致（${Object.keys(officialWire.templates).length} vs ${Object.keys(sourceCatalog.templates).length}）`);
+			}
+			if (officialWire.source === "fallback") {
+				if (officialWire.protected.length !== 16) m3Checks.push(`快照回落 protected 应为 16 项（实为 ${officialWire.protected.length}）`);
+				if (officialWire.hidden.length !== 11) m3Checks.push(`快照回落 hidden 应为 11 项（实为 ${officialWire.hidden.length}）`);
+				if (Object.keys(officialWire.templates).length !== 7) m3Checks.push(`快照回落 templates 应为 7 个（实为 ${Object.keys(officialWire.templates).length}）`);
+			}
 			if (officialWire.source === "fallback" && (typeof officialWire.reason !== "string" || officialWire.reason === "")) {
 				m3Checks.push("official.source=fallback 时必须带 reason");
 			}
@@ -1103,7 +1127,7 @@ console.log("AGGREGATE OK: highest version + tie distribution across sources");
 		console.error("M3 FAIL:\n - " + m3Checks.join("\n - "));
 		process.exit(1);
 	}
-	console.log("M3 OK: 官方目录（17 protected / 8 hidden / 5 模板）动态 import + 静态回落 + 三分区纯函数全部通过");
+	console.log("M3 OK: 官方目录（静态副本 16 protected / 11 hidden / 7 模板）动态 import + 静态回落 + 三分区纯函数全部通过");
 }
 
 // ---- 1.1.4 安全加固：对外批处理入参必须有上界（Dependabot #1 / GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404）----

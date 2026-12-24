@@ -1,24 +1,24 @@
 # 安装 / 更新 / 卸载 / 回退（docs/INSTALL.md）
 
-> 适用版本：**dsh-drydock 1.2.6（已发布；线上 `latest` 为 1.2.6）**（桌面通道预览：**1.2.3-desktop.1**）。安装方式与命令在 1.2.x 线内保持一致；版本号以 `package.json` 与 npm 的 dist-tags 为准（`npm view dsh-drydock dist-tags`）。
+> 适用版本：**dsh-drydock 1.3.0**（web 正式版 / `latest` 通道，含 0.3 适配；桌面通道预览 **1.2.3-desktop.1**，不含 0.3）。安装方式与命令保持不变；版本号以 `package.json` 与 npm 的 dist-tags 为准（`npm view dsh-drydock dist-tags`）。
 > 环境要求与兼容矩阵见 [COMPATIBILITY.md](COMPATIBILITY.md)；权限与数据范围见 [SECURITY.md](SECURITY.md)。
 >
-> ⛔ **DSH 0.3.x 尚未支持（含即将发布的 0.3 稳定版）**：`engines.dsh` 上界仍是 `<0.3.0-0`，0.3 宿主会跳过整个 bundle（连它的 patch 一起）。升级 DSH 前先等适配版发布；当前验证宿主是 **0.2.2-rc.5**（DSH 0.3 另要求 Node `^24.22.3 || >=26.13.1`）。
+> ⚠️ **DSH 0.3.0-rc.1 ~ 0.3.0-rc.5 由 drydock 1.3.0（`latest`，`1.3.0-rc.3` 起引入）适配（web 形态实测 0.3.0-rc.2 与 0.3.0-rc.5，rc.1 未单独实测）**：先装 1.3.0，再升引擎；1.2.x（含 1.2.6）的 `engines.dsh` 上界仍是 `<0.3.0-0`，0.3 宿主会跳过整个 bundle（连它的 patch 一起）。DSH 0.3 另要求 Node `^24.22.3 || >=26.13.1`；0.3 桌面形态未测。升级清单见 [FAQ.md](FAQ.md)「0.3 升级前检查清单」。
 
 ## 一、推荐方式：用 `dsh plugin` 装进 profile
 
 ```sh
-# 1) 推荐：显式版本号，不会被 24 小时冷静期挡住（本安全加固版 1.2.6，已发布可用）
-dsh plugin --profile web add dsh-drydock@1.2.6
+# 1) 网页版（正式通道 = npm dist-tag latest；含 DSH 0.3 适配，0.3.0-rc.1 起）——显式版本号，不会被 24 小时冷静期挡住
+dsh plugin --profile web add dsh-drydock@1.3.0
 
-# 2) 发版满 24 小时后，也可以用 latest
+# 2) 网页正式通道（latest）当前 = 1.3.0（含 0.3）；发版满 24 小时后可以用 latest
 dsh plugin --profile web add dsh-drydock
 
-# 3) 离线 tgz（GitHub Release 页下载对应通道的 v1.2.6 资产，或在自己机器上 npm pack 生成）
-dsh plugin --profile web add ./dsh-drydock-1.2.6.tgz
+# 3) 离线 tgz（GitHub Release 页下载对应通道的 v1.3.0 资产，或在自己机器上 npm pack 生成）
+dsh plugin --profile web add ./dsh-drydock-1.3.0.tgz
 
-# 4) 回退上一个正式版（1.2.x 之间回退走同一包名，不需要旧包；1.2.6 的上一个是 1.2.5）
-dsh plugin --profile web add dsh-drydock@1.2.5
+# 4) 回退网页正式版（1.x 之间回退走同一包名，不需要旧包；1.3.0 回退到 1.2.6）
+dsh plugin --profile web add dsh-drydock@1.2.6
 
 # 重启 web 生效（客户端 bundle 在引擎启动时加载）
 dsh web
@@ -37,8 +37,10 @@ dsh web
 
 - 桌面通道 = npm dist-tag `desktop`（当前 `1.2.3-desktop.1`，预发布）；`@desktop` 解析被 24h 冷静期挡住时，显式写 `@1.2.3-desktop.1`。
 - **全局 `dsh` / 引擎 CLI 会拒绝 `--profile desktop`**（`profile "desktop" is managed exclusively by the Electron application`）；也可用桌面版自带插件页/市场安装。
-- **GitHub Release 离线包**：桌面通道资产是 `dsh-drydock-1.2.3-desktop.1.tgz`（Release `v1.2.3-desktop.1`，Pre-release），必须用桌面版自带 CLI 装进 `desktop` profile；网页版的 `dsh-drydock-1.2.6.tgz` 不要装进 `desktop` profile，反之亦然。
+- **GitHub Release 离线包**：桌面通道资产是 `dsh-drydock-1.2.3-desktop.1.tgz`（Release `v1.2.3-desktop.1`，Pre-release），必须用桌面版自带 CLI 装进 `desktop` profile；网页版的 `dsh-drydock-1.3.0.tgz`（或 `1.2.6`）不要装进 `desktop` profile，反之亦然。
 - 桌面形态**保留官方插件页**（`cordis.patch.yml` 按 `profileContext.name` 条件化停用官方 `ui-plugin-manager`，只对 web 生效）；drydock 不注册侧边栏/设置入口，仅保留救援球与诊断/救援后端。入口与命令见 [能力总览](能力总览.md) §七。
+- **1.3.0 桌面入口与控制面（1.3.0-rc.3 引入）**：点击救援球 🛟 打开官方右侧栏「快速检查与修复」卡片（复用 RescuePanel；右侧栏不可用时回退 3081 外部控制台），`/rescue` 不再是桌面主入口（仍可直达应急）；桌面 profile 下 3081/3082 控制面不启动/停止/重启引擎（409 `desktop-managed`），桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时修复/插件增删改/更新等写操作只读（409 `desktop-locked`），应用完全退出后可离线修复与改插件；只读诊断/verify/preview 保留；web 行为不变。
+- ⚠️ **1.3.0 桌面（0.2.2-rc.5 真机实测；0.3 桌面未测）**：rc.3 的两项桌面已知限制——① preflight 误报引擎内置 `@deepseek-ai/dsh-experimental-plugin-market-bundle` / `@deepseek-ai/dsh-experimental-forge-bundle` 不可解析；② 右侧栏 mod 体检入口依赖 3081 而连接失败——**已在 1.3.0 正式版修复**：preflight/index 补扫桌面宿主 `app.asar/dsh/node_modules` 等 resources 路径（不再误报、不隔离官方包）；桌面形态隐藏 mod 体检入口并提示改用面板内「启动前自检 / 运行诊断」。桌面 3081/3082 页面层不再指向 3080 主界面、重启/停止按钮禁用并提示从系统托盘退出重开。详见 [releases/1.3.0.md](releases/1.3.0.md)。
 - 桌面端不接管插件页、不自启、不写 `node_modules`；`1.2.3-desktop.1` 仍属桌面通道预发布（C6-③ 真机控制台无同名 slot 报错 / 侧边栏无第二入口待用户复核，复核表 desktop 行未写）。
 
 ## 二、为什么必须用 `dsh plugin … add`，不要在 profile 里 `npm install`
@@ -53,12 +55,12 @@ dsh web
 
 pnpm 11 起默认有 24 小时冷静期（`minimumReleaseAge` 默认 1440 分钟）：**当天刚发布**的版本，不带版本号会解析到旧版本。三种处理：
 
-1. **显式写版本号**（最可靠）：`dsh plugin --profile web add dsh-drydock@1.2.6`；
+1. **显式写版本号**（最可靠）：`dsh plugin --profile web add dsh-drydock@1.3.0`；
 2. 把版本加入 profile 的 `pnpm-workspace.yaml`：
 
    ```yaml
    minimumReleaseAgeExclude:
-     - dsh-drydock@1.2.6
+     - dsh-drydock@1.3.0
    ```
 
 3. 等满 24 小时后再装 `latest`。
@@ -81,9 +83,9 @@ pnpm 11 起默认有 24 小时冷静期（`minimumReleaseAge` 默认 1440 分钟
 | 救援页（3081） | `http://127.0.0.1:3081/rescue` | verify / fix / start / stop / status |
 | 救援球 🛟 | 3080 右下角浮动按钮 | 可拖动换位（位置记忆），设置页损坏时的入口 |
 
-> 引擎内也注册了 `http://127.0.0.1:3080/rescue`，但它经宿主准入：**从应用内**进入正常，地址栏直开会被 403 拒绝。引擎起不来请用 3081。
+> 引擎内也注册了 `http://127.0.0.1:3080/rescue`，但它经宿主准入（0.2.x：从应用内进入正常、地址栏直开 403；DSH 0.3 改为登录鉴权：未登录 401，登录引擎后带 `dsh-auth-*` cookie 200）。引擎起不来请用 3081。
 >
-> 桌面版（官方 DSH Desktop）**不注册以上引擎内入口**：官方插件页保留，drydock 以插件行显示；桌面入口与命令见 [能力总览](能力总览.md) §七。
+> 桌面版（官方 DSH Desktop）**不注册以上引擎内入口**：官方插件页保留，drydock 以插件行显示；1.3.0 起（1.3.0-rc.3 引入）点击救援球打开官方右侧栏「快速检查与修复」卡片（不可用回退 3081 外部控制台），3081/3082 控制面只读（不启停引擎；应用运行期写操作 409）。桌面入口与命令见 [能力总览](能力总览.md) §七。
 
 ## 六、更新
 
@@ -91,8 +93,8 @@ pnpm 11 起默认有 24 小时冷静期（`minimumReleaseAge` 默认 1440 分钟
 # 方式一：3081 兜底页 → 「检查更新」→「更新」
 # 方式二：
 pnpm update dsh-drydock --latest --dir <profile>
-# 方式三（与安装相同，推荐显式版本号）：
-dsh plugin --profile web add dsh-drydock@1.2.6
+# 方式三（与安装相同，推荐显式版本号；网页正式 latest = 1.3.0，预发布 next = 1.3.0-rc.3）：
+dsh plugin --profile web add dsh-drydock@1.3.0
 
 # 桌面版：用桌面自带插件页/市场更新，或用桌面版自带 CLI（全局 dsh 会拒绝 --profile desktop）
 "%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add dsh-drydock@desktop
@@ -150,11 +152,11 @@ npx dsh-drydock --uninstall
 
 ```sh
 dsh plugin --profile web remove dsh-plugin-manager-pro
-dsh plugin --profile web add dsh-drydock@1.2.6
+dsh plugin --profile web add dsh-drydock@1.3.0
 dsh web
 ```
 
-- 新包名 `dsh-drydock` 是唯一推荐入口；1.2.x 之间回退同一包名。
+- 新包名 `dsh-drydock` 是唯一推荐入口；1.x 之间回退同一包名。
 - 0.9.1（旧包 latest）上已有的弃用提示保留，指向 `^1.0.4`。
 
 ## 十一、核对版本

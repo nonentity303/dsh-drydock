@@ -102,7 +102,8 @@ ok("loginLinkStatus 返回 logFile（不含路径）", src.includes("logFile: ba
 ok("/preview/api 转发前安装 installPathMasking(res, pathMasks)",
 	/if \(pathname === "\/preview\/api"[\s\S]{0,500}installPathMasking\(res, pathMasks\);[\s\S]{0,300}handleRescueApi\(sub/.test(src));
 ok("/rescue/api 转发前安装 installPathMasking(res, pathMasks)",
-	/if \(pathname === "\/rescue\/api"[\s\S]{0,500}installPathMasking\(res, pathMasks\);[\s\S]{0,300}handleRescueApi\(sub/.test(src));
+	// 1.3.0 合并后 /rescue/api 分支在 installPathMasking 前多了桌面 profile 的 engineManagementBlock 拦截（409 desktop-managed），放宽扫描窗口
+	/if \(pathname === "\/rescue\/api"[\s\S]{0,1200}installPathMasking\(res, pathMasks\);[\s\S]{0,300}handleRescueApi\(sub/.test(src));
 
 // ---------------------------------------------------------------- 4. 真实 open-boot HTTP（隔离进程）
 console.log("== 4. 真实 open-boot /api/status 与转发 API（临时 profile + 随机端口） ==");

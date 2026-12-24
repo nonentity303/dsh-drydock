@@ -260,22 +260,26 @@ function staticChecks(runtime, repo) {
     let drydockChildren = [];
     const ddClient = readText(join(repo, "src", "client.jsx"));
     if (ddClient !== null) {
-      const seg = ddClient.match(/children:\s*\{([\s\S]*?)\}\s*\n\s*\}\)/);
-      drydockChildren = seg === null ? [] : [...new Set([...seg[1].matchAll(/"((?:plugins|settings)\.[a-zA-Z.]+)"/g)].map((x) => x[1]))];
+      // W4（1.3.0）：children 改为 LEGACY/MODERN 常量表，旧正则（children: { ... }）不再命中；
+      // 改为扫描全文件出现的槽位名字符串，并识别 settings.section 注册 / 旧 settings.plugins.tab 注册。
+      drydockChildren = [...new Set([...ddClient.matchAll(/"((?:plugins|settings)\.[a-zA-Z.]+)"/g)].map((x) => x[1]))];
     }
     const missingChildren = pluginManagerChildren.filter((c) => !drydockChildren.includes(c));
     const tabGone = counts["settings.plugins.tab"] === 0;
     const sectionExists = counts["settings.section"] > 0;
+    const ddRegistersSection = /\bsafeSlotInject\([^)]*"settings\.section"/.test(ddClient ?? "");
+    const ddRegistersLegacyTab = /\bsafeSlotInject\([^)]*"settings\.plugins\.tab"/.test(ddClient ?? "") || /\bregisterSettingsEntry\(\s*["']settings\.plugins\.tab["']/.test(ddClient ?? "");
+    const officialSlotsPass = tabGone && sectionExists && missingChildren.length === 0 && ddRegistersSection && !ddRegistersLegacyTab;
     add(
       "official-page-slots",
-      "官方插件页槽位：settings.plugins.tab 消失、settings.section 存在；10 children vs drydock 7",
-      tabGone && sectionExists ? "fail" : "unknown",
-      `0.3 运行时所有 @deepseek-ai/*/lib 中：settings.plugins.tab=${counts["settings.plugins.tab"]}（0=消失），settings.section=${counts["settings.section"]}（>0=存在）；0.3 官方插件页 children=${pluginManagerChildren.length} 个（${pluginManagerChildren.join(", ")}）；drydock src/client.jsx 声明=${drydockChildren.length} 个（${drydockChildren.join(", ") || "未解析"}）；0.3 有而 drydock 未声明的=${missingChildren.join(", ") || "无"}。结论：drydock 在 0.3 上仍注册已消失的 settings.plugins.tab，缺 ${missingChildren.length} 个新槽位 → W4 必改（settings.section 为 list 槽位，id/order/label/inject）。`,
+      "官方插件页槽位：settings.plugins.tab 消失、settings.section 存在；0.3 的 10 个 children 均被 drydock 声明且不再注册旧 tab",
+      officialSlotsPass ? "pass" : "fail",
+      `0.3 运行时所有 @deepseek-ai/*/lib 中：settings.plugins.tab=${counts["settings.plugins.tab"]}（0=消失），settings.section=${counts["settings.section"]}（>0=存在）；0.3 官方插件页 children=${pluginManagerChildren.length} 个（${pluginManagerChildren.join(", ")}）；drydock src/client.jsx 声明=${drydockChildren.length} 个槽位名（含 MODERN/LEGACY 表）；0.3 有而 drydock 未声明的=${missingChildren.join(", ") || "无"}；drydock 注册 settings.section=${ddRegistersSection}、仍注册旧 settings.plugins.tab=${ddRegistersLegacyTab} → ${officialSlotsPass ? "W4 已适配" : "W4 需改（settings.section 为 list 槽位，id/order/label/inject）"}。`,
       [
         { file: "@deepseek-ai/*/lib/*（0.3 运行时全部 lib js）", line: null, field: "settings.plugins.tab", count: counts["settings.plugins.tab"] },
         { file: "@deepseek-ai/*/lib/*（0.3 运行时全部 lib js）", line: null, field: "settings.section", count: counts["settings.section"] },
         { file: "@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js", line: 2, field: "children", values: pluginManagerChildren },
-        { file: "src/client.jsx", line: 4870, field: "children", values: drydockChildren }
+        { file: "src/client.jsx", line: 102, field: "children", values: drydockChildren }
       ]
     );
   }
@@ -294,15 +298,16 @@ function staticChecks(runtime, repo) {
     let ddNavKeys = [];
     if (dd !== null && ddNavLine !== null) {
       const lines = dd.split(/\r?\n/);
-      const seg = lines.slice(ddNavLine.line - 1, ddNavLine.line + 8).join("\n");
-      ddNavKeys = [...new Set([...seg.matchAll(/\b(openList|openItem|openBundle)\s*:/g)].map((x) => x[1]))];
+      // W4 起 provide("pluginNavigation", { openList, openItem: (id) => { ... }, openBundle: () => ... }) 跨十余行，窗口放宽到 60 行。
+      const seg = lines.slice(ddNavLine.line - 1, ddNavLine.line + 60).join("\n");
+      ddNavKeys = [...new Set([...seg.matchAll(/\b(openList|openItem|openBundle)\s*(?=[:,}])/g)].map((x) => x[1]))];
     }
     const missing = ["openList", "openItem", "openBundle"].filter((k) => !ddNavKeys.includes(k));
     add(
       "plugin-navigation-port",
-      "pluginNavigation 服务形状：0.3 提供 {openList, openItem, openBundle}，drydock 只 provide openBundle",
+      "pluginNavigation 服务形状：0.3 提供 {openList, openItem, openBundle}，drydock 提供三方法（W4 已适配）",
       missing.length === 0 ? "pass" : "fail",
-      `0.3 plugin-manager 提供 pluginNavigation：openList=${hasOpenList} openItem=${hasOpenItem} openBundle=${hasOpenBundle}；drydock src/client.jsx 的 provide("pluginNavigation") 键=${ddNavKeys.join(",") || "未解析"}；缺=${missing.join(",") || "无"}。0.3 另有消费者直接调用 openItem（dsh-cua/dsh-app-cast 的 openDetails），若 pluginNavigation 来自 drydock 会 TypeError → W4 必改。`,
+      `0.3 plugin-manager 提供 pluginNavigation：openList=${hasOpenList} openItem=${hasOpenItem} openBundle=${hasOpenBundle}；drydock src/client.jsx 的 provide("pluginNavigation") 键=${ddNavKeys.join(",") || "未解析"}；缺=${missing.join(",") || "无"}。0.3 另有消费者直接调用 openItem（dsh-cua/dsh-app-cast 的 openDetails）；W4 已提供 openItem → ${missing.length === 0 ? "已适配" : "W4 需改"}。`,
       [
         { file: "@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js", line: navLine?.line ?? null, keys: { openList: hasOpenList, openItem: hasOpenItem, openBundle: hasOpenBundle } },
         { file: "src/client.jsx", line: ddNavLine?.line ?? null, keys: ddNavKeys }
@@ -418,24 +423,26 @@ function staticChecks(runtime, repo) {
     );
   }
 
-  // 9) 官方清单导出与 drydock fallback 的差异（W5 依据）
+  // 9) 官方清单导出与 drydock fallback 的对齐（W5 起：静态副本 = 0.3.0-rc.2）
   {
     const off = readText(join(nm, "dsh-official-bundles", "lib", "index.js"));
     const dd = readText(join(repo, "lib", "bundles-official.mjs"));
     const namesFromExports = ["PROTECTED_PLUGINS", "HIDDEN_BUNDLES", "PROFILE_TEMPLATES", "RETIRED_BUNDLES", "DESKTOP_ONLY_BUNDLES", "CONNECTOR_BUNDLES", "ON_DEMAND_BUNDLES", "OPTIONAL_BUNDLES", "EXTENSION_BUNDLES", "EXPERIMENTAL_BUNDLES", "MORE_BUNDLES", "INSTALLATION_OWNED_PROFILE_TUPLES", "DEFAULT_PROFILE_BUNDLES"];
+    const setNames = ["RETIRED_BUNDLES", "DESKTOP_ONLY_BUNDLES", "CONNECTOR_BUNDLES", "ON_DEMAND_BUNDLES", "OPTIONAL_BUNDLES", "EXTENSION_BUNDLES", "EXPERIMENTAL_BUNDLES", "MORE_BUNDLES"];
     const expM = off === null ? null : off.match(/export\s*\{([\s\S]*?)\}\s*;?\s*$/m);
     const officialExports = expM === null ? [] : expM[1].split(",").map((s) => s.trim().split(/\s+as\s+/).pop()).filter(Boolean);
     const zero3 = {
       protected: parseStringArrayLiteral(off, "PROTECTED_PLUGINS"),
       hidden: parseStringArrayLiteral(off, "HIDDEN_BUNDLES"),
-      retired: parseStringArrayLiteral(off, "RETIRED_BUNDLES"),
-      templateKeys: parseTemplateKeys(off)
+      templateKeys: parseTemplateKeys(off),
+      sets: Object.fromEntries(setNames.map((n) => [n, parseStringArrayLiteral(off, n)]))
     };
     const fb = {
       protected: parseStringArrayLiteral(dd, "FALLBACK_PROTECTED_PLUGINS"),
       hidden: parseStringArrayLiteral(dd, "FALLBACK_HIDDEN_BUNDLES"),
       snapshot: (dd ?? "").match(/FALLBACK_SNAPSHOT_VERSION\s*=\s*"([^"]+)"/)?.[1] ?? null,
-      templateKeys: parseTemplateKeys(dd)
+      templateKeys: parseTemplateKeys(dd),
+      sets: Object.fromEntries(setNames.map((n) => [n, parseStringArrayLiteral(dd, "FALLBACK_" + n)]))
     };
     const norm = (xs) => (xs ?? []).map(stripPluginScope);
     const inList = (xs, x) => norm(xs).includes(stripPluginScope(x));
@@ -447,24 +454,27 @@ function staticChecks(runtime, repo) {
       hiddenOnlyFallback: onlyFb(fb.hidden, zero3.hidden),
       hiddenOnly03: only03(fb.hidden, zero3.hidden),
       templatesOnlyFallback: onlyFb(fb.templateKeys, zero3.templateKeys),
-      templatesOnly03: only03(fb.templateKeys, zero3.templateKeys),
-      retiredInFallback: onlyFb(zero3.retired, [...(fb.protected ?? []), ...(fb.hidden ?? []), ...(fb.templateKeys ?? [])])
+      templatesOnly03: only03(fb.templateKeys, zero3.templateKeys)
     };
+    const setDiffs = setNames
+      .map((n) => ({ name: n, onlyFallback: onlyFb(fb.sets[n], zero3.sets[n]), only03: only03(fb.sets[n], zero3.sets[n]) }))
+      .filter((d) => d.onlyFallback.length > 0 || d.only03.length > 0);
     const allExportsPresent = namesFromExports.every((n) => officialExports.includes(n));
     const isAligned =
       diff.protectedOnlyFallback.length === 0 && diff.protectedOnly03.length === 0 &&
       diff.hiddenOnlyFallback.length === 0 && diff.hiddenOnly03.length === 0 &&
-      diff.templatesOnlyFallback.length === 0 && diff.templatesOnly03.length === 0;
+      diff.templatesOnlyFallback.length === 0 && diff.templatesOnly03.length === 0 &&
+      setDiffs.length === 0;
     add(
       "official-bundles-exports",
-      "PROTECTED_PLUGINS/HIDDEN_BUNDLES/PROFILE_TEMPLATES/RETIRED_BUNDLES 等导出与 drydock fallback 的差异",
+      "PROTECTED_PLUGINS/HIDDEN_BUNDLES/PROFILE_TEMPLATES/RETIRED_BUNDLES 等导出与 drydock fallback 的对齐",
       allExportsPresent && isAligned ? "pass" : "fail",
-      `0.3 dsh-official-bundles 导出 ${officialExports.length} 个常量（${namesFromExports.filter((n) => officialExports.includes(n)).length}/${namesFromExports.length} 关注名命中）；drydock lib/bundles-official.mjs fallback 快照版本=${fb.snapshot ?? "?"}；0.3 PROTECTED=${zero3.protected?.length ?? "?"} vs fallback=${fb.protected?.length ?? "?"}（onlyFallback=${diff.protectedOnlyFallback.join(",") || "无"}，only03=${diff.protectedOnly03.join(",") || "无"}）；0.3 HIDDEN=${zero3.hidden?.length ?? "?"} vs fallback=${fb.hidden?.length ?? "?"}（onlyFallback=${diff.hiddenOnlyFallback.join(",") || "无"}，only03=${diff.hiddenOnly03.join(",") || "无"}）；0.3 模板键=${zero3.templateKeys.join(",")} vs fallback=${fb.templateKeys.join(",")}（only03=${diff.templatesOnly03.join(",") || "无"}）；0.3 RETIRED=${zero3.retired?.length ?? "?"} 个，fallback 中无退役集合。→ W5 必改（对齐 0.3 fallback 与分区逻辑）；隔离 runtime 下 drydock 动态 import 官方包失败时回落 0.2.2 快照，风险更直接。`,
+      `0.3 dsh-official-bundles 导出 ${officialExports.length} 个常量（${namesFromExports.filter((n) => officialExports.includes(n)).length}/${namesFromExports.length} 关注名命中）；drydock lib/bundles-official.mjs fallback 快照版本=${fb.snapshot ?? "?"}；0.3 PROTECTED=${zero3.protected?.length ?? "?"} vs fallback=${fb.protected?.length ?? "?"}（onlyFallback=${diff.protectedOnlyFallback.join(",") || "无"}，only03=${diff.protectedOnly03.join(",") || "无"}）；0.3 HIDDEN=${zero3.hidden?.length ?? "?"} vs fallback=${fb.hidden?.length ?? "?"}（onlyFallback=${diff.hiddenOnlyFallback.join(",") || "无"}，only03=${diff.hiddenOnly03.join(",") || "无"}）；0.3 模板键=${zero3.templateKeys.join(",")} vs fallback=${fb.templateKeys.join(",")}（only03=${diff.templatesOnly03.join(",") || "无"}）；新集合（${setNames.join("/")}，按官方 vs fallback 顺序）差异：${setDiffs.length === 0 ? "无" : setDiffs.map((d) => `${d.name}:onlyFallback=${d.onlyFallback.join(",") || "无"},only03=${d.only03.join(",") || "无"}`).join("；")}；0.3 RETIRED=${zero3.sets.RETIRED_BUNDLES?.length ?? "?"} vs fallback=${fb.sets.RETIRED_BUNDLES?.length ?? "?"}。W5 对齐结论：${allExportsPresent && isAligned ? "静态副本已跟随 0.3.0-rc.2" : "仍有差异（W5 需修）"}；INSTALLATION_OWNED_PROFILE_TUPLES 对象值由 test/test-bundles-03.mjs 断言。`,
       [
         { file: "@deepseek-ai/dsh-official-bundles/lib/index.js", line: null, exports: officialExports },
         { file: "lib/bundles-official.mjs", line: null, fallbackSnapshot: fb.snapshot },
-        { file: "@deepseek-ai/dsh-official-bundles/lib/index.js", line: null, counts: { protected: zero3.protected?.length ?? null, hidden: zero3.hidden?.length ?? null, templateKeys: zero3.templateKeys, retired: zero3.retired ?? null } },
-        { file: "lib/bundles-official.mjs", line: null, counts: { protected: fb.protected?.length ?? null, hidden: fb.hidden?.length ?? null, templateKeys: fb.templateKeys } }
+        { file: "@deepseek-ai/dsh-official-bundles/lib/index.js", line: null, counts: { protected: zero3.protected?.length ?? null, hidden: zero3.hidden?.length ?? null, templateKeys: zero3.templateKeys, sets: Object.fromEntries(setNames.map((n) => [n, zero3.sets[n]?.length ?? null])) } },
+        { file: "lib/bundles-official.mjs", line: null, counts: { protected: fb.protected?.length ?? null, hidden: fb.hidden?.length ?? null, templateKeys: fb.templateKeys, sets: Object.fromEntries(setNames.map((n) => [n, fb.sets[n]?.length ?? null])) } }
       ]
     );
   }
@@ -699,7 +709,7 @@ async function main() {
   const evidence = {
     schema: "drydock-dsh03-contact/1",
     tool: { name: "dsh-drydock", version: repoPkg?.version ?? "unknown" },
-    runtime: { dsh: runtimeVersion, node: process.version, platform: "win32" },
+    runtime: { dsh: runtimeVersion, node: process.version, platform: process.platform },
     testedAt: now.toISOString(),
     expiresAt: expires.toISOString(),
     scenario: dynamic.enabled ? dynamic.scenario : null,

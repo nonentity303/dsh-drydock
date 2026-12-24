@@ -1045,8 +1045,8 @@ try {
 	if (!disabledBtn || disabledBtn.disabled !== true) throw new Error("拿不到 layout 时按钮应禁用");
 	// 关键回归：设置页那条注册不得再把整个管理器页面塞进去（静态断言，防止回退）
 	const src = readFileSync(new URL("../src/client.jsx", import.meta.url), "utf8");
-	const settingsBlock = src.slice(src.indexOf('"settings.plugins.tab"'), src.indexOf('"sidebar.panellist"'));
-	if (/PluginManagerProPage/.test(settingsBlock)) throw new Error("settings.plugins.tab 又渲染了 PluginManagerProPage（会变成超 mini 嵌套）");
+	const settingsBlock = src.slice(src.lastIndexOf('"settings.section"'), src.indexOf('"sidebar.panellist"'));
+	if (/PluginManagerProPage/.test(settingsBlock)) throw new Error("settings.section 入口又渲染了 PluginManagerProPage（会变成超 mini 嵌套）");
 	console.log("RESULT: PASS - settings entry card（跳转/禁用两态；不嵌套整个管理器）");
 } catch (error) {
 	settingsEntryError = error;

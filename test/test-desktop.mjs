@@ -2,7 +2,7 @@
 /**
  * test-desktop.mjs — 桌面适配（1.2.3-desktop.1）的离线验收：
  *   1) cordis.patch.yml 的 ui-plugin-manager disabled 用 !!js 在 desktop/web 下取值正确；
- *   2) engines.dsh 保持 0.2.2 支持、0.3 仍在上界外（用户要求等 0.3 稳定）；
+ *   2) engines.dsh 覆盖 0.2.2 与 0.3.0-rc.2（0.3 稳定版仍在上界外）；
  *   3) snapshot 契约 hostForm 可选（旧宿主兼容；非法值拒绝）；
  *   4) hostFormForSnapshot 按引擎 profile 事实判定（desktop/web/克隆 profile/覆盖/画像回退）；
  *   5) client 门控纯函数 + 三处槽位注册受 takeoverOfficialPage 控制。
@@ -44,10 +44,10 @@ ok(evaluate(null) === true, "profileContext 缺失时 fail-closed（disabled=tru
 ok(!/- id: ui-plugin-manager\s*\n\s*disabled: true\b/.test(patch), "ui-plugin-manager 不能再用静态 disabled: true");
 ok(/- insert:\s*\n\s*- id: drydock\s*\n\s*name: 'dsh-drydock'/.test(patch), "insert drydock 行丢失");
 
-// ---- 2) engines 范围承诺（0.2.2 在范围内、0.3 不承诺）----
+// ---- 2) engines 范围承诺（0.2.2、0.3.0-rc.1 与 0.3.0-rc.2 在范围内、0.3 稳定版未承诺）----
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-ok(pkg.engines?.dsh === ">=0.1.7-rc.2 <0.3.0-0", `engines.dsh 应为 >=0.1.7-rc.2 <0.3.0-0（0.2.2 在范围内、0.3 未承诺），实际 ${pkg.engines?.dsh}`);
-ok(/^\d+\.\d+\.\d+$/.test(pkg.version) || pkg.version.includes("-desktop."), `工作副本版本应是网页正式版 X.Y.Z 或桌面通道预发布 X.Y.Z-desktop.N，实际 ${pkg.version}`);
+ok(pkg.engines?.dsh === ">=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0", `engines.dsh 应为 >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0（0.2.2、0.3.0-rc.1、0.3.0-rc.2 在范围内、0.3 稳定版未承诺），实际 ${pkg.engines?.dsh}`);
+ok(/^\d+\.\d+\.\d+$/.test(pkg.version) || /-(?:desktop|rc\.)/.test(pkg.version), `工作副本版本应是网页正式版 X.Y.Z、网页预发布 X.Y.Z-rc.N 或桌面通道预发布 X.Y.Z-desktop.N，实际 ${pkg.version}`);
 
 // ---- 2bis) 官方插件页图标：包根 manifest.icon 必须在包内且是可解码的 SVG ----
 // 官方插件页（含桌面形态）由 @deepseek-ai/dsh-app-boot 的 readPluginMeta 读取 icon 字段并转 data URL；
@@ -259,9 +259,10 @@ const runApply = async (protocol, hostForm, { failList = false } = {}) => {
 	await dispose();
 	return { slots: injected.sort(), layout: injectCalls.includes("layout") };
 };
-const webSlots = ["settings.plugins.tab", "sidebar.panellist", "main"].sort();
+const webSlots = ["settings.section", "sidebar.panellist", "main", "sidebar.right.pane.tab"].sort();
+const desktopSlots = ["sidebar.right.pane.tab"];
 const expectApply = (result, takeover, label) => {
-	ok(JSON.stringify(result.slots) === JSON.stringify(takeover ? webSlots : []), `${label}（槽位）`);
+	ok(JSON.stringify(result.slots) === JSON.stringify(takeover ? webSlots : desktopSlots), `${label}（槽位）`);
 	ok(result.layout === takeover, `${label}（layout 互操作）`);
 };
 expectApply(await runApply("http:", "web"), true, "apply：web 形态应注册三处插件页槽位");

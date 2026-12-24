@@ -68,6 +68,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadChannels, resolveVersion } from "./channels.mjs";
+import { extractReleaseBody } from "./release-body.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = resolve(HERE, "..", "..");
@@ -754,6 +755,19 @@ async function stepGh(ctx) {
 
   const notesFile = join(ctx.root, "docs", "releases", `${version}.md`);
   const hasNotes = existsSync(notesFile);
+  // Release 正文只取公开区：内部状态区（测试证据 / 复核记录 / 发布记录等）留在仓库，不进 GitHub Release。
+  let notesBody = null;
+  if (hasNotes) {
+    try {
+      notesBody = extractReleaseBody(readFileSync(notesFile, "utf8"), { version });
+    } catch (error) {
+      return {
+        outcome: "FAIL",
+        detail: `docs/releases/${version}.md 不符合公开发布正文格式（不建 Release）→ 修文档后重跑`,
+        errorText: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
   const prerelease = isPrerelease(version);
   // Release 标题：网页主线保持「就是版本号」（历史一致）；其它通道加前缀，让人一眼看出这是给哪个端的。
   const releaseTitle = ctx.channelInfo && ctx.channelInfo.channel !== "web" ? `[${ctx.channelInfo.releaseLabel}] ${version}` : version;
@@ -763,7 +777,7 @@ async function stepGh(ctx) {
   const createArgs = ["release", "create", tagName, `${tgzPath}#${tgzName} (SHA256 ${String(localHash || "").toUpperCase()})`];
   if (!tagState.exists) createArgs.push("--target", ctx.branch);
   createArgs.push("--title", releaseTitle, "-R", slug);
-  if (hasNotes) createArgs.push("--notes-file", notesFile);
+  if (hasNotes) createArgs.push("--notes", notesBody);
   else createArgs.push("--notes", buildReleaseNotes(ctx, tgzName, localHash));
   if (prerelease) createArgs.push("--prerelease", "--latest=false");
 
@@ -772,7 +786,7 @@ async function stepGh(ctx) {
     plan.push(`git tag -a ${tagName} -m "release ${tagName}"`);
     plan.push(`git push origin ${tagName}`);
   }
-  plan.push(`gh release create ${tagName} ${tgzName}${tagState.exists ? "" : ` --target ${ctx.branch}`}${hasNotes ? " --notes-file docs/releases/" + version + ".md" : " --notes <生成>"}${prerelease ? " --prerelease --latest=false" : ""}`);
+  plan.push(`gh release create ${tagName} ${tgzName}${tagState.exists ? "" : ` --target ${ctx.branch}`}${hasNotes ? " --notes <docs/releases/" + version + ".md 公开区，经 tools/dev/release-body.mjs 提取>" : " --notes <生成>"}${prerelease ? " --prerelease --latest=false" : ""}`);
 
   if (ctx.dry) {
     return { outcome: "DRY", detail: `将执行：${plan.join("；然后 ")}` };
