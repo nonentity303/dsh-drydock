@@ -24,6 +24,7 @@ import {
 	decideWatchdogAction,
 	emptyWatchdogState,
 	isAdoptableEngineTarget,
+	isDshWebCommandLine,
 	isOwnLauncherOwner,
 	normalizeWatchdogState,
 	watchdogStatus
@@ -217,6 +218,17 @@ check("isAdoptableEngineTarget：端口不符 / 不是 web / 旧 pid 还活着 /
 	eq(isAdoptableEngineTarget({ ...base, recordedPidAlive: true }), false, "旧 pid 还活着");
 	eq(isAdoptableEngineTarget({ ...base, image: "powershell.exe" }), false, "非 node");
 	eq(isAdoptableEngineTarget({ ...base, commandLine: "" }), false, "读不到命令行");
+});
+
+check("isDshWebCommandLine（1.3.0 0.3 无 PID 文件认领）：0.2/0.3 两种 node 形状 + 端口严格 → 认，其余拒", () => {
+	// 0.3.0-rc.5 真机：cmd.exe → node …\\dsh\\lib\\bin.js web --port 3080 --no-open（端口主人是 node 子进程）
+	const real03 = `"node" "C:\\Users\\Nonentity303\\AppData\\Roaming\\npm\\\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js" web --port 3080 --no-open`;
+	eq(isDshWebCommandLine(real03, 3080), true, "0.3 真机命令行形状");
+	eq(isDshWebCommandLine(real03, 3081), false, "端口不符拒绝");
+	eq(isDshWebCommandLine(`node.exe dsh web --port 3080`, 3080), true, "dsh web 简写");
+	eq(isDshWebCommandLine(`node.exe dsh web`, 3080), false, "无 --port 拒绝（不会把没标端口的 dsh 当本端口引擎）");
+	eq(isDshWebCommandLine(`node.exe something web --port 3080`, 3080), false, "非 dsh 命令拒绝");
+	eq(isDshWebCommandLine("", 3080), false, "空命令行拒绝");
 });
 
 // ── ⑥ 状态摘要 ───────────────────────────────────────────────────────────────
