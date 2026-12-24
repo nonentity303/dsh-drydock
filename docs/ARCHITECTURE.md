@@ -134,7 +134,7 @@
 
 **裸 TCP 监听器一律判不健康**——这是刻意的：避免把"端口上有别的程序"误报成"引擎已就绪"。同理，`stopEngine()` 结束进程前做三重校验（pid 存活 / 进程镜像是 node·dsh / 端口占用者与记录的 pid 一致），不过就拒绝（需要时页面可"强制停止"）。
 
-> ⚠️ **已知限制（1.1.0 待修，2026-11-25 实录）**：引擎进程被**不写 PID 文件的路径**替换（引擎自重启 / 外部 restart helper 孤儿化新进程）后，`.rescue-daemon.pid` 陈旧 → 三重校验必然拒绝 → `/plugins` 重启引擎死锁，只能 rescue 页人工「强制停止」。校验逻辑本身正确（PID 复用误杀保护），缺的是：① 记录 pid 已死 + 端口有主时的**收养分支**（对端口主人跑镜像/命令行/身份指纹同强度校验，全过则改写 PID 文件再结束）；② 旁路重启路径与 open-boot 心跳的 **PID 补写**（端口主人 ≠ 记录 pid 且记录已死 → 刷新 `pidSource=portOwner`）。完整时间线与取证见工作区内部会话总结（不随仓库分发）。
+> ✅ **已修复（2026-11-28，1.1.0 起）**：引擎进程被**不写 PID 文件的路径**替换（引擎自重启 / 外部 restart helper 孤儿化新进程）后 `.rescue-daemon.pid` 陈旧 → 三重校验拒绝 → `/plugins` 重启引擎死锁的问题。`lib/enginectl.mjs` 已补两处：① 记录 pid 已死 + 端口有主时的**收养分支**（对端口主人跑镜像/命令行/身份指纹同强度校验，全过则改写 PID 文件，`pidSource=adopted`）；② 端口主人 ≠ 记录 pid 且记录已死时的 **PID 补写**（`refreshEnginePid`，`pidSource=portOwner`）。校验逻辑本身仍保留（PID 复用误杀保护）；极端环境探测不可用时仍可 rescue 页人工「强制停止」兜底。完整时间线与取证见工作区内部会话总结（不随仓库分发）。
 
 ## 6. 卸载事务（数据流）
 
@@ -161,7 +161,7 @@
 | 隔离启动期失败的条目 | `isolateFailedEntries()`：从引擎启动日志解析 `failed to apply loader entry …` → 往 patch 写带归属标记的隔离行（可逆） | 启动失败后自动重试一次（`startEngineWithQuarantine`） |
 | 独立救援页 | 3081 `/rescue`（open-boot 内建，复用 3082 的 `handleApi`）、3082 `/`（rescue-daemon 自带页） | 引擎起不来时用 |
 | 浮动救援球 | 页内自建 DOM（不受槽位体系影响），设置页坏了也能点 | 3080 页面右下角 🛟 |
-| 写接口防护 | `guardWriteRequest`（同源 `Origin` = 同机同端口的 `127.0.0.1` / `localhost` / `[::1]` 白名单，**不按 `Host` 头派生**；缺 `Origin` 仍须令牌 + 一次性令牌 `X-DSH-PM-Token`）+ `createSingleFlight`（boot/start 并发第二个 → 409） | 见 [LAUNCHER.md](LAUNCHER.md) §4 |
+| 写接口防护 | `guardWriteRequest`（同源 `Origin` = 同机同端口的 `127.0.0.1` / `localhost` / `[::1]` 白名单，**不按 `Host` 头派生**；缺 `Origin` 仍须令牌 + 每进程令牌 `X-DSH-PM-Token`）+ `createSingleFlight`（boot/start 并发第二个 → 409） | 见 [LAUNCHER.md](LAUNCHER.md) §4 |
 
 自动隔离**默认关**（`rescue.autoQuarantine = false`），且只隔离连续失败达阈值的插件，界面骨架/基础设施条目在保护集内。
 

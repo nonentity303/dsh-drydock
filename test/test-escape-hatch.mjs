@@ -366,7 +366,7 @@ await check("3081 open-boot：0.3 拒载现场仍起，/api/status、/plugins、
 			const uninstall = await postJson(`${base}/plugins/api/uninstall`, port, token, { name: "dsh-drydock" });
 			const uninstallJson = parseJson(uninstall.text);
 			assert(uninstall.status === 200 && uninstallJson?.ok === true,
-				`uninstall 期望 200/ok:true，实际 ${uninstall.status} ${uninstall.text.slice(0, 400)}`);
+				`uninstall 期望 200/ok:true，实际 ${uninstall.status} ${uninstall.text.slice(0, 4000)}`);
 			assert(uninstallJson?.self === true, `uninstall 期望 self:true，实际 ${JSON.stringify(uninstallJson?.self)}`);
 			const steps = Array.isArray(uninstallJson?.steps) ? uninstallJson.steps : [];
 			for (const action of ["pnpm-remove", "bundle-cleanup", "patch-cleanup", "verify"]) {

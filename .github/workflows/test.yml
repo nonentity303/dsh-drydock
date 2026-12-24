@@ -66,6 +66,45 @@ jobs:
       - name: 安装依赖（以 package-lock.json 为准）
         run: npm ci
 
+      # C-07：运行时依赖漏洞门禁（--omit=dev 只审会进入用户环境的 prod 依赖；jsdom 等 devDependencies
+      # 告警不随包发布，不在本门禁口径内）。避免网络波动误杀：最多重试 3 次；仍拿不到有效审计报告时
+      # 告警后放行（exit 0）。只有解析到报告且 high/critical > 0 才失败（exit 1）。
+      - name: 门禁 · 运行时依赖漏洞审计（C-07：npm audit --omit=dev）
+        shell: bash
+        run: |
+          set -uo pipefail
+          audit_file="$(mktemp)"
+          for attempt in 1 2 3; do
+            npm audit --omit=dev --json --audit-level=high >"$audit_file" 2>&1
+            code=$?
+            AUDIT_FILE="$audit_file" AUDIT_EXIT="$code" node - <<'NODE'
+          const fs = require("node:fs");
+          const text = fs.readFileSync(process.env.AUDIT_FILE, "utf8");
+          let data = null;
+          try { data = JSON.parse(text); } catch {}
+          if (data && !data.error && data.metadata && data.metadata.vulnerabilities) {
+            const counts = data.metadata.vulnerabilities;
+            const high = Number(counts.high ?? 0) + Number(counts.critical ?? 0);
+            if (high > 0) {
+              console.error(`[audit-gate] FAIL：运行时依赖有 ${high} 个 high/critical 漏洞（npm audit --omit=dev）`);
+              process.exit(1);
+            }
+            console.log(`[audit-gate] PASS：运行时依赖 high/critical = 0（moderate=${counts.moderate ?? 0}, low=${counts.low ?? 0}）`);
+            process.exit(0);
+          }
+          const errCode = data && data.error ? String(data.error.code || data.error.summary || "unknown") : "no-json";
+          console.log(`[audit-gate] UNAVAILABLE：npm audit 未返回有效报告（${errCode}，exit=${process.env.AUDIT_EXIT ?? "?"}）`);
+          process.exit(2);
+          NODE
+            verdict=$?
+            if [ "$verdict" -eq 0 ]; then exit 0; fi
+            if [ "$verdict" -eq 1 ]; then exit 1; fi
+            echo "[audit-gate] 第 ${attempt}/3 次未拿到审计报告（网络/registry 波动），重试中…"
+            sleep $((attempt * 5))
+          done
+          echo "[audit-gate] WARN：连续 3 次未拿到有效审计报告；为避免网络波动误杀，本次放行（prod 依赖未发现 high/critical 的证据）"
+          exit 0
+
       # workflow 结构自检（纯静态、不联网）：顶层键 / TAB 缩进 / permissions 非 write-all / 空 run /
       # release 的 id-token+provenance / test 的 node 24 腿与 gate-check 步骤。
       - name: 门禁 · 工作流结构自检（tools/dev/workflow-check.mjs）

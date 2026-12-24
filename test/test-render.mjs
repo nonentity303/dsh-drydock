@@ -2199,12 +2199,12 @@ try {
 		{ phase: "stop", ok: true, ms: 200 }, { phase: "cleanup", ok: true, ms: 60 }
 	];
 	const passResult = (key) => ({ state: "pass", packageName: key, ms: 3800, port: 33091, reason: null, logTail: "", steps: policyPassSteps, phase: "cleanup" });
-	const makePolicyApi = (rehearsal, overrides = {}) => {
+	const makePolicyApi = (rehearsal, overrides = {}, policyEntries = entriesPolicy) => {
 		const policyCalls = { set: [], test: [], status: [], update: [], browser: [] };
 		const apiPolicy = {
 			...api,
-			list: async () => makeSnapshot(entriesPolicy),
-			refresh: async () => makeSnapshot(entriesPolicy),
+			list: async () => makeSnapshot(policyEntries),
+			refresh: async () => makeSnapshot(policyEntries),
 			getUpdateConfig: async () => ({ rehearsal }),
 			setUpdateConfig: async (config) => { policyCalls.set.push(config); return config; },
 			updateProgress: async () => ({ state: "idle" }),
@@ -2222,11 +2222,11 @@ try {
 			},
 			updateBrowser: async (names) => {
 				policyCalls.browser.push(names);
-				return { items: names.map((n) => ({ packageName: n, status: "up-to-date", message: null, installedVersion: "2.1.0", latestVersion: "2.1.0" })), snapshot: makeSnapshot(entriesPolicy) };
+				return { items: names.map((n) => ({ packageName: n, status: "up-to-date", message: null, installedVersion: "2.1.0", latestVersion: "2.1.0" })), snapshot: makeSnapshot(policyEntries) };
 			},
 			update: async (names) => {
 				policyCalls.update.push(names);
-				return { items: names.map((n) => ({ packageName: n, status: "updated", message: "ok", installedVersion: "2.1.0", latestVersion: "2.1.0" })), snapshot: makeSnapshot(entriesPolicy) };
+				return { items: names.map((n) => ({ packageName: n, status: "updated", message: "ok", installedVersion: "2.1.0", latestVersion: "2.1.0" })), snapshot: makeSnapshot(policyEntries) };
 			}
 		};
 		return { apiPolicy, policyCalls };
@@ -2348,6 +2348,86 @@ try {
 	if (callsPartial.update.length !== 0) throw new Error("policy: partial single-target update must not go through batch update, got " + JSON.stringify(callsPartial.update));
 	if (!rootP4.textContent.includes("shadowUpdateDone")) throw new Error("policy: partial update should finish");
 	await act(async () => { instanceP4.unmount(); });
+
+	// E. 1.2.5（P1-9 / C10）：组合预演混入 link:/workspace: 包 —— 宿主跳过本地依赖并判 pass，
+	// 状态 targets 仍含全部请求名、spec 末尾带「（已跳过本地依赖：local-mod）」。客户端不得再判过期。
+	const localEntry = {
+		entryId: "e8", configId: "local-mod", moduleName: "local-mod", packageName: "local-mod",
+		description: "本地依赖", necessity: "optional", enabled: true, phase: "active", error: null,
+		protected: false, protectionReason: null, archived: false, origin: "user",
+		installedVersion: "1.0.0", latestVersion: "1.1.0", updateSource: "本地路径", needsUpdate: true, managed: true
+	};
+	const entriesC10 = [...entriesPolicy, localEntry];
+	const skippedSpec = "community-mod@2.1.0 + second-mod@2.1.0（已跳过本地依赖：local-mod）";
+	const allC10 = ["community-mod", "second-mod", "local-mod"];
+	const openC10 = async (statusResult) => {
+		const made = makePolicyApi("combined", { status: (key) => ({ ...passResult(key), ...statusResult }) }, entriesC10);
+		const opened = await openPolicyRoot(made.apiPolicy);
+		await act(async () => { opened.root.querySelector("[data-batch-rehearse]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+		await settle(1700);
+		const dialog = opened.root.querySelector("[data-shadow-update-dialog]");
+		if (!dialog) throw new Error("C10: dialog missing");
+		return { ...opened, dialog, calls: made.policyCalls };
+	};
+	// E1：旧宿主 targets 仍列全部请求名（含被跳过的本地包），spec 带跳过后缀
+	const c10Targets = await openC10({ spec: skippedSpec, targets: allC10 });
+	if (!c10Targets.dialog.querySelector("[data-shadow-update-now]")) throw new Error("C10: old-host targets + skipped suffix should be accepted (now button missing)");
+	if (c10Targets.dialog.textContent.includes("shadowUpdateStaleSpec")) throw new Error("C10: stale spec label should not appear for skipped local dep");
+	await act(async () => { c10Targets.instance.unmount(); });
+	// E2：1.2.5 宿主给出 covered（实际覆盖集，被跳过的本地包不在其中）—— 跳过后缀仍应兜底通过
+	const c10Covered = await openC10({ covered: ["community-mod", "second-mod"], spec: skippedSpec });
+	if (!c10Covered.dialog.querySelector("[data-shadow-update-now]")) throw new Error("C10: covered field + skipped suffix should be accepted");
+	await act(async () => { c10Covered.instance.unmount(); });
+	// E3：1.2.5 宿主 targets 改为实际覆盖集（不含本地包），spec 带跳过后缀
+	const c10NewTargets = await openC10({ targets: ["community-mod", "second-mod"], spec: skippedSpec });
+	if (!c10NewTargets.dialog.querySelector("[data-shadow-update-now]")) throw new Error("C10: new-host covered targets + skipped suffix should be accepted");
+	await act(async () => { c10NewTargets.instance.unmount(); });
+
+	// F. 1.2.5（P2-2 C12 / P1-8）：single 中途失败早停 + 剩余包标注跳过 + 仅更新已通过项
+	{
+		const { apiPolicy: apiStop, policyCalls: callsStop } = makePolicyApi("single", {
+			status: (key) => key === "second-mod"
+				? { state: "fail", packageName: key, ms: 900, reason: "peer mismatch", logTail: "", steps: [], phase: "install" }
+				: passResult(key)
+		}, entriesC10);
+		const { root: rootP6, instance: instanceP6 } = await openPolicyRoot(apiStop);
+		await act(async () => { rootP6.querySelector("[data-batch-rehearse]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+		await settle(3300);
+		const dlgP6 = rootP6.querySelector("[data-shadow-update-dialog]");
+		if (!dlgP6) throw new Error("C12: dialog missing");
+		if (callsStop.test.length !== 2) throw new Error("C12: single should stop early after community-mod pass + second-mod fail, got test calls " + JSON.stringify(callsStop.test));
+		if (callsStop.test.some((item) => item.targets === "local-mod")) throw new Error("C12: remaining packages must not be rehearsed after a failure");
+		if (!dlgP6.textContent.includes("shadowUpdateSkippedAfterFailure")) throw new Error("C12: skipped remaining packages should be labelled");
+		const partialP6 = dlgP6.querySelector("[data-shadow-update-partial]");
+		if (!partialP6) throw new Error("C12: partial button missing");
+		await act(async () => { partialP6.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+		await settle(120);
+		if (callsStop.browser.length !== 1 || JSON.stringify(callsStop.browser[0]) !== JSON.stringify(["community-mod"])) {
+			throw new Error("C12: only the passed package should be updated, got " + JSON.stringify(callsStop.browser));
+		}
+		await act(async () => { instanceP6.unmount(); });
+	}
+
+	// G. 1.2.5（P2-2 C12）：single 策略下批量 >20 个包 → 自动改走 full 并提示
+	{
+		const manyEntries = Array.from({ length: 21 }, (_, i) => ({
+			entryId: "mx" + i, configId: "mod-" + i, moduleName: "mod-" + i, packageName: "mod-" + i,
+			description: "批量包 " + i, necessity: "optional", enabled: true, phase: "active", error: null,
+			protected: false, protectionReason: null, archived: false, origin: "user",
+			installedVersion: "1.0.0", latestVersion: "1.1.0", updateSource: "官方源 (npm)", needsUpdate: true, managed: true
+		}));
+		const { apiPolicy: apiMany, policyCalls: callsMany } = makePolicyApi("single", {}, manyEntries);
+		const { root: rootP7, instance: instanceP7 } = await openPolicyRoot(apiMany);
+		await act(async () => { rootP7.querySelector("[data-batch-rehearse]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+		await settle(80);
+		const dlgP7 = rootP7.querySelector("[data-shadow-update-dialog]");
+		if (!dlgP7) throw new Error("C12: dialog missing for 21 packages");
+		if (dlgP7.getAttribute("data-shadow-update-mode") !== "full") throw new Error("C12: >20 packages in single mode should switch to full, got " + dlgP7.getAttribute("data-shadow-update-mode"));
+		if (!rootP7.textContent.includes("batchShadowSingleTooMany")) throw new Error("C12: switching to full should explain why");
+		const lastMany = callsMany.test[callsMany.test.length - 1];
+		if (!lastMany || lastMany.options === null || lastMany.options.mode !== "full") throw new Error("C12: switched full rehearsal should pass {mode:'full'}, got " + JSON.stringify(lastMany));
+		await act(async () => { instanceP7.unmount(); });
+	}
 	console.log("RESULT: PASS - 1.1.7 rehearsal policy: batch rehearse-first (no direct update), combined/full/single modes + partial pass updates only passed packages");
 } catch (error) {
 	policyError = error;

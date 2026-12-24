@@ -289,21 +289,29 @@ try {
 		// 本地 http 再 302 回 https —— 旧实现 redirect:"follow" 会一路跟到最终 https 而放行，
 		// 新实现必须在第 2 跳（降级为 http 的那一跳）就拦下。
 		const realFetch = globalThis.fetch;
-		const httpsOrigin = "https://origin.invalid/start";
+		const httpsOrigin = "https://github.com/start";
 		const before = hits.length;
+		let submittedHttpHop = 0;
 		globalThis.fetch = async (input, init) => {
 			const href = typeof input === "string" ? input : String(input?.url ?? input);
-			if (href.startsWith("https://origin.invalid/")) {
-				return new Response(null, { status: 302, headers: { location: `${base}/redir-to-https` } });
+			if (href === httpsOrigin) {
+				return new Response(null, { status: 302, headers: { location: "http://github.com/redir-to-https" } });
+			}
+			if (href.startsWith("http://github.com/")) {
+				submittedHttpHop += 1;
+				return new Response(null, { status: 302, headers: { location: `${base}/small` } });
 			}
 			return realFetch(input, init);
 		};
 		try {
-			const { result } = await run(httpsOrigin, { expect: { integrity: sri("sha512", SMALL) } });
+			const { result } = await run(httpsOrigin, {
+				expect: { integrity: sri("sha512", SMALL) },
+				resolver: async () => [{ address: "140.82.112.3", family: 4 }],
+			});
 			record("https→http→https 链：中间跳降级 → blocked/insecure-url", result.status === "blocked" && result.code === "insecure-url", JSON.stringify(result));
 			record("…文案说明是第 2 跳降级", /第 2 跳/.test(result.message ?? ""), result.message ?? "");
 			record("…被降级的那一跳根本没被请求 / 没有落盘",
-				!hits.slice(before).includes("/redir-to-https") && result.file === null, `hits=${hits.slice(before).join(",")}`);
+				submittedHttpHop === 0 && hits.length === before && result.file === null, `httpHops=${submittedHttpHop} hits=${hits.slice(before).join(",")}`);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -311,16 +319,20 @@ try {
 	{
 		// 同一套夹具在 allowInsecure:true 下允许走明文跳并成功（门禁可放行，不是一刀切拒绝重定向）
 		const realFetch = globalThis.fetch;
-		const httpsOrigin = "https://origin.invalid/start-ok";
+		const httpsOrigin = "https://github.com/start-ok";
 		globalThis.fetch = async (input, init) => {
 			const href = typeof input === "string" ? input : String(input?.url ?? input);
-			if (href.startsWith("https://origin.invalid/")) {
+			if (href === httpsOrigin) {
 				return new Response(null, { status: 302, headers: { location: `${base}/redir-relative` } });
 			}
 			return realFetch(input, init);
 		};
 		try {
-			const { result } = await run(httpsOrigin, { allowInsecure: true, expect: { integrity: sri("sha512", SMALL) } });
+			const { result } = await run(httpsOrigin, {
+				allowInsecure: true,
+				expect: { integrity: sri("sha512", SMALL) },
+				resolver: async () => [{ address: "140.82.112.3", family: 4 }],
+			});
 			record("allowInsecure:true 时 https→http 跳可放行并下载成功", result.status === "downloaded" && result.code === "ok", JSON.stringify(result));
 			if (result.file !== null) cleanupDownload(result.file);
 		} finally {

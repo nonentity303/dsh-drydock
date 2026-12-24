@@ -5,8 +5,19 @@ name: Release to npm
 #        npm run preflight && npm test
 #        git add -A && git commit -m "v<version>: <一句话>"
 #        git tag v<version> && git push origin master && git push origin v<version>
-#   2) 本工作流被 tag 触发 → 回归测试 → npm publish（带 provenance 签名）
+#   2) 本工作流被 tag 触发 → 回归测试 → 打包 → npm publish（带 provenance 签名）→ 发布后核对
 #   也可以到 Actions 页面手动 Run workflow（workflow_dispatch）发当前 master 上的版本。
+#
+# 权限设计（C-05 供应链加固，2026-12-22）：
+#   · 顶层 permissions 只有 contents: read。
+#   · verify job（npm ci / npm test / 打包）只有 contents: read，**不持有 id-token**：
+#     测试期若拉到被投毒的第三方包，其代码也换不到 npm 发布凭据。
+#   · publish job 才给 job 级 id-token: write（OIDC → npm Trusted Publishing）；它不跑 npm ci / npm test，
+#     只发布 verify job 传上来的同一份 tgz，并做发布后核对。
+#   · npm publish --provenance 把 attestation 写进 npm registry（不是 GitHub attestation store），
+#     因此不需要 attestations: write。
+#   · 所有 GitHub Actions 钉 40 位 commit SHA（右侧注释是钉住时的 tag 版本）；升级时同时改 SHA 与注释。
+#   · npm Trusted Publisher 的 Environment 仍是「留空」，所以这里不设 environment:（加了会 mismatch）。
 #
 # 预发布版（版本号形如 0.9.1-rc2 / 1.1.0-desktop.2，含 `-`）：
 #   · tag 与 package.json 的 version 必须逐字一致（含 `-rc2` / `-desktop.2` 这类后缀）
@@ -26,11 +37,17 @@ name: Release to npm
 #     Environment           : （留空）
 #   三者必须逐字匹配，否则 npm 会以 404/401 拒绝 OIDC 交换。
 #
-# 发布后硬核对（2026-12-03 起）：packument / dist-tag / integrity / 双渠道同字节 / **provenance attestation**。
+# 发布后硬核对（2026-12-03 起，2026-12-22 加固）：
+#   packument / dist-tag / integrity / 同字节 / **provenance attestation 真实验签**。
 #   背景（2026-12-02 事故）：那时 npm 网站没配 Trusted Publisher，CI OIDC 发布返回 404，只能退回本机
 #   Windows Hello 手工 `publish:webauth`（**无 attestation**），包发出去了却没有 provenance。
-#   现在：OIDC 配置是前置，且发布后**校验 attestation 真实存在**（`npm view … --json` 的
-#   `dist.attestations` + registry 的 attestations 端点）—— 拿不到就 red，不让"手工发布顶替 CI"悄悄混过去。
+#   现在：OIDC 配置是前置，且发布后做三层校验：
+#     1) packument 的 `dist.attestations` 存在 + registry attestations 端点有记录（防止"手工发布顶替 CI"）；
+#     2) 从端点取 SLSA provenance v1，解 DSSE payload：subject 的 sha512 必须等于本次发布 tgz 的 sha512，
+#        叶证书 SAN 必须等于本仓库 release.yml@<本次 ref>、issuer 含 sigstore（身份绑定）；
+#     3) 临时目录 `npm install <name>@<version>` 后跑 `npm audit signatures --json --include-attestations`
+#        （npm 内置 Sigstore 真实验签），要求 invalid 为空且 verified 含本包（带 SLSA provenance）。
+#   任一层失败 → red；手工应急发布请改用 docs/RELEASING.md §12.5 的显式流程，不要在这里放松。
 
 on:
   push:
@@ -40,7 +57,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write # OIDC 换取一次性发布凭据（Trusted Publishing 的核心）
 
 # 防重复发布：同一 ref 重复触发（重跑 / 双击 workflow_dispatch / 推送又补 tag）时排队而不是并行。
 # 两个 `npm publish` 撞在一起会一个成功一个 E409，且发布后核对会互相污染。
@@ -50,27 +66,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  verify:
     # 四套测试里有 Windows 专属断言（注册表自启只读校验、.cmd 冒烟、shim 编码），
     # 所以这里固定用 windows-latest；测试全绿过再考虑加 ubuntu 矩阵。
     runs-on: windows-latest
+    # 只读；**不持有 id-token**（测试期拉到第三方代码也换不到发布凭据）。
+    permissions:
+      contents: read
+    outputs:
+      dist_tag: ${{ steps.disttag.outputs.dist_tag }}
+      channel: ${{ steps.disttag.outputs.channel }}
+      release_label: ${{ steps.disttag.outputs.release_label }}
+      tgz_name: ${{ steps.pack.outputs.tgz_name }}
+      tgz_sha256: ${{ steps.pack.outputs.tgz_sha256 }}
+      tgz_sha512: ${{ steps.pack.outputs.tgz_sha512 }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # 集成测试的「事务化卸载 / 撤销」断言依赖 pnpm 的真实解析行为（见 test-integration.mjs 顶部说明），
       # 而 Windows runner 不自带 pnpm —— 必须显式安装，否则套件会以环境错误退出（exit 2）
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 11
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           cache: npm
 
-      # OIDC 发布需要 npm ≥ 11.5.1；package.json 里的 packageManager 也钉了 11.19.0
+      # OIDC 发布需要 npm ≥ 11.5.1；package.json 里的 packageManager 也钉了 11.19.0。
+      # verify job 不发布，但保持与 publish job 相同的 npm 版本，避免准备阶段行为漂移。
       - name: 升级 npm（OIDC 需要 ≥ 11.5.1）
         run: npm install -g npm@11.19.0
 
@@ -126,26 +153,98 @@ jobs:
           "release_label=$label" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "版本 $v → 通道 $channel → dist-tag $dt；GitHub Release 标题请用「[$label] $v — …」"
 
+      # 打包一次，publish job 发布**同一份字节**：不再在 publish 后再 `npm pack` 一次（避免两次构建产物不同）。
+      # `npm pack` 会触发 package.json 的 prepack（node build.mjs），因此产物包含最新构建结果。
+      - name: 打包待发布 tgz（verify 与 publish 共用同一份字节）
+        id: pack
+        shell: pwsh
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP "dist"
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+          npm pack --pack-destination $dist | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "npm pack 失败（exit=$LASTEXITCODE）" }
+          $files = @(Get-ChildItem $dist -Filter *.tgz)
+          if ($files.Count -ne 1) { throw "npm pack 预期产出 1 个 tgz，实际 $($files.Count) 个：$dist" }
+          $tgz = $files[0].FullName
+          $bytes = [System.IO.File]::ReadAllBytes($tgz)
+          $sha256 = (Get-FileHash $tgz -Algorithm SHA256).Hash.ToLower()
+          $sha512 = "sha512-" + [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::Create().ComputeHash($bytes))
+          "tgz_name=$($files[0].Name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tgz_sha256=$sha256" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tgz_sha512=$sha512" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "tgz: $tgz（$($files[0].Length) B）sha256=$sha256"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dsh-drydock-tgz
+          path: ${{ runner.temp }}/dist/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: verify
+    runs-on: windows-latest
+    # OIDC 只给这个 job：它不跑 npm ci / npm test，只发布 verify 已测试过的 tgz。
+    permissions:
+      contents: read
+      id-token: write # OIDC 换取 npm Trusted Publishing 临时凭据（核心权限，仅 publish job 持有）
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # OIDC 发布需要 npm ≥ 11.5.1；package.json 里的 packageManager 也钉了 11.19.0
+      - name: 升级 npm（OIDC 需要 ≥ 11.5.1）
+        run: npm install -g npm@11.19.0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dsh-drydock-tgz
+          path: ${{ runner.temp }}/dist
+
+      - name: 核对下载的产物与 verify job 打包产物一致
+        shell: pwsh
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP "dist"
+          $files = @(Get-ChildItem $dist -Filter *.tgz)
+          if ($files.Count -ne 1) { throw "publish job 期望恰好 1 个 tgz，实际 $($files.Count) 个：$dist" }
+          $tgz = $files[0].FullName
+          if ($files[0].Name -ne "${{ needs.verify.outputs.tgz_name }}") {
+            throw "产物文件名与 verify job 不一致：$($files[0].Name) != ${{ needs.verify.outputs.tgz_name }}"
+          }
+          $sha256 = (Get-FileHash $tgz -Algorithm SHA256).Hash.ToLower()
+          if ($sha256 -ne "${{ needs.verify.outputs.tgz_sha256 }}") {
+            throw "产物 sha256 与 verify job 不一致：$sha256 != ${{ needs.verify.outputs.tgz_sha256 }}"
+          }
+          Write-Host "✅ artifact 与 verify job 产物一致：$tgz（$($files[0].Length) B）sha256=$sha256"
+
       - name: 发布到 npm（OIDC，无需 token）
-        run: npm publish --provenance --access public --tag ${{ steps.disttag.outputs.dist_tag }}
+        shell: pwsh
+        run: |
+          $tgz = (Get-ChildItem (Join-Path $env:RUNNER_TEMP "dist") -Filter *.tgz | Select-Object -First 1).FullName
+          npm publish $tgz --provenance --access public --tag ${{ needs.verify.outputs.dist_tag }}
 
       # G2/G3 加固（0.9.1 首次真实运行暴露）：
       #   · packument 立刻可见，但 tarball 在 CDN 上可能滞后数分钟 → 旧版 10×15s 轮询会误报失败
       #   · 现在分两段判定：packument（发布是否成功）+ tarball 可达（传播）；只有 packument 缺失才算失败
-      #   · 并补上双渠道同字节核对（本地 npm pack vs registry 下载件）—— D1 纪律自动化
+      #   · 并补上双渠道同字节核对（verify 打包的 tgz vs registry 下载件）—— D1 纪律自动化
       #
       # 2026-12-03 补齐三条硬断言（原来只打印、不判）：
       #   · dist-tag：`npm view <pkg> dist-tags --json` 里预期 tag 必须**正好**指向本次版本
       #     （红线：预发布绝不能顶掉 latest；发错通道也从这里暴露）
-      #   · integrity：本地 `npm pack` 算出的 `sha512-<base64>` 必须等于 packument 的 `dist.integrity`
+      #   · integrity：verify 打包产物算出的 `sha512-<base64>` 必须等于 packument 的 `dist.integrity`
       #     （比"只比 sha256 文件"更直接：registry 的完整性元数据与实际产物对不上时立刻红）
       #   · provenance/attestation：另起一步核对（见下一步），缺了直接 throw
-      - name: 发布后核对 registry（packument + dist-tag + integrity + tarball + 双渠道同字节）
+      - name: 发布后核对 registry（packument + dist-tag + integrity + tarball + 同字节）
         shell: pwsh
         run: |
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $name = $pkg.name; $want = $pkg.version
-          $expectedTag = "${{ steps.disttag.outputs.dist_tag }}"
+          $expectedTag = "${{ needs.verify.outputs.dist_tag }}"
           $seen = $false
           for ($i = 1; $i -le 30; $i++) {
             $got = (npm view "$name@$want" version 2>$null | Out-String).Trim()
@@ -171,16 +270,13 @@ jobs:
           }
           Write-Host "✅ dist-tag 正确：$expectedTag -> $want"
 
-          # ── 本地 npm pack：integrity 与"双渠道同字节"共用同一份产物 ──
-          $tmp = Join-Path $env:RUNNER_TEMP "packcheck"
-          New-Item -ItemType Directory -Path $tmp -Force | Out-Null
-          npm pack --pack-destination $tmp | Out-Null
-          $local = (Get-ChildItem $tmp -Filter *.tgz | Select-Object -First 1).FullName
+          # ── 本地基准 = verify job 打包、publish job 发布的那份 tgz ──
+          $local = (Get-ChildItem (Join-Path $env:RUNNER_TEMP "dist") -Filter *.tgz | Select-Object -First 1).FullName
           $localBytes = [System.IO.File]::ReadAllBytes($local)
           $sha512 = [System.Security.Cryptography.SHA512]::Create()
           $localIntegrity = "sha512-" + [Convert]::ToBase64String($sha512.ComputeHash($localBytes))
 
-          # ── integrity 硬断言：registry 元数据 vs 本地产物 ──
+          # ── integrity 硬断言：registry 元数据 vs 本次发布产物 ──
           $infoRaw = (npm view "$name@$want" --json 2>$null | Out-String)
           if ([string]::IsNullOrWhiteSpace($infoRaw)) { throw "拿不到 $name@$want 的 packument JSON，无法核对 integrity" }
           $info = $infoRaw | ConvertFrom-Json
@@ -190,7 +286,7 @@ jobs:
             throw "packument 里没有 dist.integrity，无法核对"
           }
           if ($wantIntegrity -ne $localIntegrity) {
-            throw "integrity 不一致：registry=$wantIntegrity / 本地 npm pack=$localIntegrity（D1 红线：两个渠道的字节不同）"
+            throw "integrity 不一致：registry=$wantIntegrity / 发布产物=$localIntegrity（D1 红线：两个渠道的字节不同）"
           }
           Write-Host "✅ integrity 一致：$localIntegrity"
 
@@ -210,26 +306,27 @@ jobs:
           }
           Write-Host "✅ tarball 已就绪：$url"
 
-          $remote = Join-Path $tmp "registry.tgz"
+          $remote = Join-Path $env:RUNNER_TEMP "registry-$want.tgz"
           Invoke-WebRequest -Uri $url -OutFile $remote -TimeoutSec 180
           $h1 = (Get-FileHash $local -Algorithm SHA256).Hash
           $h2 = (Get-FileHash $remote -Algorithm SHA256).Hash
-          Write-Host "本地 npm pack : $((Get-Item $local).Length) B  sha256=$h1"
+          Write-Host "发布产物      : $((Get-Item $local).Length) B  sha256=$h1"
           Write-Host "registry 下载 : $((Get-Item $remote).Length) B  sha256=$h2"
-          if ($h1 -ne $h2) { throw "双渠道不同字节：本地 pack=$h1 / registry=$h2（D1 红线）" }
+          if ($h1 -ne $h2) { throw "双渠道不同字节：发布产物=$h1 / registry=$h2（D1 红线）" }
           Write-Host "✅ 双渠道同字节（Release 附件请用 registry 下载的同一份）"
           npm view $name dist-tags
 
-      # ── provenance / attestation 硬断言（2026-12-02 事故的教训）──
-      # 为什么现在必须校验：attestation 是 registry 上**唯一**能证明"这个 tarball 由本仓库 release.yml 的
-      # OIDC 构建"的凭证。2026-12-02 那次 npm 网站没配 Trusted Publisher → CI 发布 404 → 退回本机
-      # Windows Hello 手工 `publish:webauth`（无 attestation），发布日志看起来完全正常，但 registry 上
-      # 没有任何 provenance。所以不能只看"发布成功"，必须回读 `dist.attestations`：
+      # ── provenance / attestation 硬断言（2026-12-02 事故的教训；2026-12-22 改为真实验签 + digest/身份比对）──
+      # attestation 是 registry 上**唯一**能证明"这个 tarball 由本仓库 release.yml 的 OIDC 构建"的凭证。
+      # 这里做三层：
       #   1) `npm view <name>@<ver> --json` 的 `dist.attestations` 必须存在（url + provenance.predicateType）；
-      #   2) 再打一次 registry 的 `/-/npm/v1/attestations/<name>@<ver>` 端点，确认索引不是空气
-      #      （packument 字段可能被缓存，端点才是真记录）。
-      # 任一缺失 → throw。手工应急发布请改用 docs/RELEASING.md §12.5 的显式流程，不要在这里放松。
-      - name: 发布后核对 provenance / attestation（缺了就是 red）
+      #   2) 读 registry 的 `/-/npm/v1/attestations/<name>@<ver>` 端点：SLSA provenance v1 的 DSSE payload
+      #      subject sha512（十六进制）必须等于本次发布产物 sha512；叶证书 SAN 必须等于本仓库 release.yml@<ref>、
+      #      issuer 含 sigstore（防止把别的仓库/别的 workflow 的 provenance 挪过来）；
+      #   3) 临时目录安装该版本后 `npm audit signatures --json --include-attestations`（npm 内置 Sigstore
+      #      真实验签），invalid 必须为空且 verified 含本包（带 SLSA provenance）。
+      # 任一层失败 → throw。手工应急发布请改用 docs/RELEASING.md §12.5 的显式流程，不要在这里放松。
+      - name: 发布后核对 provenance / attestation（真实 Sigstore 验签 + digest/身份比对；缺了就是 red）
         shell: pwsh
         run: |
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
@@ -249,13 +346,19 @@ jobs:
           Write-Host "✅ attestation 存在：$($att.url)"
           $predicate = $att.provenance.predicateType
           if ([string]::IsNullOrWhiteSpace($predicate)) {
-            Write-Warning "⚠ dist.attestations.provenance.predicateType 为空（可能是 npm 版本差异）——attestations.url 已存在，继续核对端点"
+            Write-Warning "⚠ dist.attestations.provenance.predicateType 为空（可能是 npm 版本差异）——attestations.url 已存在，继续逐层核对"
           } else {
             Write-Host "✅ provenance predicateType：$predicate"
           }
 
+          $local = (Get-ChildItem (Join-Path $env:RUNNER_TEMP "dist") -Filter *.tgz | Select-Object -First 1).FullName
+          # in-toto / SLSA 的 subject.digest 是**十六进制**小写（不是 npm dist.integrity 的 sha512-<base64>）；
+          # 之前用 base64 去比对会永远不一致（1.2.5 复核时按 registry 真实 attestation 回放发现并修正）。
+          $localSha512Hex = (Get-FileHash $local -Algorithm SHA512).Hash.ToLower()
+          $localSha256 = (Get-FileHash $local -Algorithm SHA256).Hash.ToLower()
+
           $endpoint = "https://registry.npmjs.org/-/npm/v1/attestations/$name@$want"
-          $endpointOk = $false
+          $body = $null
           $endpointDetail = ""
           # 12×10s ≈ 2 分钟：attestation 与 packument 是同一次发布写入的，正常情况下立刻可读；
           # 留重试只是为了不吃 registry 侧短时的 5xx/传播抖动。
@@ -263,11 +366,10 @@ jobs:
             try {
               $resp = Invoke-WebRequest -Uri $endpoint -TimeoutSec 60 -SkipHttpErrorCheck
               if ($resp.StatusCode -eq 200) {
-                $body = $resp.Content | ConvertFrom-Json
-                $count = @($body.attestations).Count
-                if ($count -ge 1) {
-                  $endpointOk = $true
-                  $endpointDetail = "$count 条 attestation 记录"
+                $candidate = $resp.Content | ConvertFrom-Json
+                if (@($candidate.attestations).Count -ge 1) {
+                  $body = $candidate
+                  $endpointDetail = "$(@($body.attestations).Count) 条 attestation 记录"
                   break
                 }
                 $endpointDetail = "端点返回 0 条记录"
@@ -280,5 +382,78 @@ jobs:
             Write-Host "第 $i 次 attestations 端点未就绪（$endpointDetail），等 10s 重试…"
             Start-Sleep -Seconds 10
           }
-          if (-not $endpointOk) { throw "无法从 registry 读回 attestations（$endpoint）：$endpointDetail" }
-          Write-Host "✅ registry attestations 端点确认：$endpointDetail（$endpoint）"
+          if ($null -eq $body) { throw "无法从 registry 读回 attestations（$endpoint）：$endpointDetail" }
+          Write-Host "✅ registry attestations 端点确认：$endpointDetail"
+
+          # ── 第 2 层：SLSA provenance subject digest 与证书身份 ──
+          $slsa = @($body.attestations) | Where-Object { $_.predicateType -eq "https://slsa.dev/provenance/v1" } | Select-Object -First 1
+          if ($null -eq $slsa) {
+            throw "attestations 里没有 SLSA provenance v1 记录：$((@($body.attestations) | ForEach-Object { $_.predicateType }) -join ', ')"
+          }
+          $payloadText = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($slsa.bundle.dsseEnvelope.payload))
+          $prov = $payloadText | ConvertFrom-Json
+          $subject = @($prov.subject) | Where-Object { $_ -and $_.digest -and $_.digest.sha512 -eq $localSha512Hex } | Select-Object -First 1
+          if ($null -eq $subject) {
+            throw "SLSA provenance 的 subject sha512 与发布产物不一致（期望本地 $localSha512Hex）：$((@($prov.subject) | ForEach-Object { "$($_.name)=$($_.digest.sha512)" }) -join '; ')"
+          }
+          $expectedSubjectName = "pkg:npm/$name@$want"
+          if ($subject.name -ne $expectedSubjectName) {
+            throw "SLSA provenance 的 subject 名称不符：期望 $expectedSubjectName，实际 $($subject.name)"
+          }
+          if ($subject.digest.sha256 -and $subject.digest.sha256.ToLower() -ne $localSha256) {
+            throw "SLSA provenance 的 subject sha256 与发布产物不一致：$($subject.digest.sha256) != $localSha256"
+          }
+          Write-Host "✅ provenance subject digest 与发布产物一致：sha512=$localSha512Hex"
+
+          $cert = $slsa.bundle.verificationMaterial.certificate
+          if ($null -eq $cert -or [string]::IsNullOrWhiteSpace($cert.rawBytes)) {
+            throw "SLSA provenance bundle 缺少叶证书 rawBytes，无法核对签发身份"
+          }
+          $env:G4_CERT_B64 = $cert.rawBytes
+          $certRaw = (node -e "const {X509Certificate}=require('node:crypto');const c=new X509Certificate(Buffer.from(process.env.G4_CERT_B64,'base64'));process.stdout.write(JSON.stringify({san:c.subjectAltName||'',issuer:c.issuer||''}));" | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($certRaw)) { throw "解析 attestation 叶证书失败（node X509Certificate）" }
+          $certInfo = $certRaw | ConvertFrom-Json
+          $expectedSan = "https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}"
+          if ($certInfo.san -notmatch [regex]::Escape($expectedSan)) {
+            throw "attestation 叶证书 SAN 与本次发布身份不一致：期望 URI:$expectedSan，实际 $($certInfo.san)"
+          }
+          if ($certInfo.issuer -notmatch "sigstore") {
+            throw "attestation 叶证书签发者不是 sigstore：$($certInfo.issuer)"
+          }
+          Write-Host "✅ attestation 签发身份：$($certInfo.san)（$($certInfo.issuer)）"
+
+          # ── 第 3 层：npm audit signatures 真实验签（Sigstore 链 + 签名 + attestation bundle）──
+          # npm audit signatures 只审计 package.json 依赖树里的包；用 `npm install <pkg> --no-save`
+          # 装的包是 extraneous，不会出现在 verified 列表里（1.2.6 首次真实发布暴露）。
+          # 必须先把目标版本写进临时 package.json 的 dependencies，再执行 npm install。
+          $verifyDir = Join-Path $env:RUNNER_TEMP "audit-sig"
+          New-Item -ItemType Directory -Path $verifyDir -Force | Out-Null
+          $auditPkg = @{
+            name = "dsh-drydock-release-audit"
+            private = $true
+            dependencies = @{ $name = $want }
+          } | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText((Join-Path $verifyDir "package.json"), $auditPkg, (New-Object System.Text.UTF8Encoding($false)))
+          $env:npm_config_cache = Join-Path $env:RUNNER_TEMP "npm-cache-audit"
+          Push-Location $verifyDir
+          try {
+            npm install --ignore-scripts --no-audit --no-fund 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "npm install $name@$want 失败（exit=$LASTEXITCODE），无法执行 npm audit signatures 验签" }
+            $sigRaw = (npm audit signatures --json --include-attestations 2>$null | Out-String)
+            $sigExit = $LASTEXITCODE
+            if ($sigExit -ne 0) {
+              Write-Host $sigRaw
+              throw "npm audit signatures 验签失败（exit=$sigExit）：registry 签名 / attestation 无效"
+            }
+            $sig = $sigRaw | ConvertFrom-Json
+            if (@($sig.invalid).Count -gt 0) {
+              throw "npm audit signatures 报告 invalid：$(($sig.invalid | ConvertTo-Json -Compress))"
+            }
+            $hit = @($sig.verified) | Where-Object { $_.name -eq $name -and $_.version -eq $want -and $_.attestations.provenance.predicateType -eq "https://slsa.dev/provenance/v1" } | Select-Object -First 1
+            if ($null -eq $hit) {
+              throw "npm audit signatures 的 verified 列表里没有带 SLSA provenance 的 $name@$want"
+            }
+            Write-Host "✅ npm audit signatures 真实验签通过：$name@$want（location=$($hit.location)）"
+          } finally {
+            Pop-Location
+          }

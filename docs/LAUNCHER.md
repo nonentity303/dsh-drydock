@@ -101,7 +101,10 @@ node "<包目录>/bin/open-boot.mjs" --supervise --profile "$env:USERPROFILE\.ds
 | 命令 | 语义 | 退出码 |
 |---|---|---|
 | `[--profile <dir>] [--port <n>] [--dsh <cmd>] [--cwd <dir>]` | 独立救援服务（默认 **3082**） | 常驻；端口被占 → **1**（不漂移） |
-| `--help` | 用法（含写接口防护说明） | **0** |
+| `--trust-backup <dir> [--profile <dir>]` | 本机 CLI：确认并 pin 该备份目录的 `rescue.mjs`（SHA-256 写入 `<profile>/.drydock/backup-trust.json`）后退出，不启动服务 | **0** = 已 pin；**1** = 失败 |
+| `--untrust-backup <dir> [--profile <dir>]` | 本机 CLI：移除该备份目录的 pin 后退出 | **0** = 已移除；**1** = 无匹配/失败 |
+| `--list-backup-trust [--profile <dir>]` | 本机 CLI：只读列出已 pin 的 `rescue.mjs` 与目录 | **0** = 成功；**1** = 失败 |
+| `--help` | 用法（含写接口防护与备份恢复脚本信任说明） | **0** |
 
 ### `bin/dsh-boot.mjs`（`dsh-drydock-boot`）
 
@@ -116,7 +119,7 @@ Windows 双击等价物是**包内** `bin\dsh-boot.cmd`（只显示进度，引�
 
 ## 4. 写接口防护（L11）
 
-本地 HTTP 写接口加了三道闸：**同源 `Origin`**（同机同端口白名单）、**一次性令牌**、**单飞**。
+本地 HTTP 写接口加了三道闸：**同源 `Origin`**（同机同端口白名单）、**每进程令牌**、**单飞**。
 
 | 接口 | 方法 | 第三方 `Origin` | 缺/错 `X-DSH-PM-Token` | 并发第二个 |
 |---|---|---|---|---|
@@ -128,10 +131,11 @@ Windows 双击等价物是**包内** `bin\dsh-boot.cmd`（只显示进度，引�
 | `/rescue/api/fix\|stop`、`/api/fix\|stop` | POST | **403** | **401** | — |
 | `/api/status`、`/api/verify`、`/rescue/api/status\|verify`、`GET /plugins/api/{bundles,updates,health}` | GET | 不校验 | 不校验 | — |
 
+- **读接口不需要令牌，但不返回本机绝对路径（A-04）**：3081 `/api/status` 与经它转发的 `/rescue|/preview/api/*` 把 profile / home / 备份目录 / 启动脚本 / `web.log` 路径替换成 `<profile>`、`<home>`、`<backup>`、`<launcherCmd>`、`<webLog>` 占位符，字段名与诊断语义保留，并新增 `profileName` / `backup.dirName` / `dshLauncherCmdName` / `loginLink.logFile` 等不含路径的名字字段；HTML 救援页与恢复确认弹窗仍显示真实路径（C-03 需要）。
 - **同源白名单 = 同机同端口的三种等价写法**（`allowedOriginsOf`）：`http://127.0.0.1:<端口>`、`http://localhost:<端口>`、`http://[::1]:<端口>`。三者都指向本机回环，所以从 `http://localhost:3081/` 打开的启动页与 `127.0.0.1` **完全等价**（页内 `POST /api/boot` 带的是 `Origin: http://localhost:3081`）——以前只认 `127.0.0.1` 时，用户在自己机器上用 `localhost` 打开反而被判"跨站"→ 403（已修）。
 - **端口必须一致**：`http://localhost:<别的端口>` 或任何第三方域名一律 **403**。
 - **不按 `Host` 头派生白名单、也不因"没有 `Origin`"就放行**：跨站页面能伪造 `Host`/`Referer`，也能发不带 `Origin` 的简单请求；按它们放开等于把"只允许本机自身页面"降级成"任意网页都能触发启动/隔离/杀引擎"（DNS rebinding 面）。缺 `Origin`（非浏览器 / 本地工具）**仍然必须带令牌**，否则 401。
-- 令牌：服务启动时 `randomBytes(24)` → 48 位 hex，只注入页面 `<meta name="dsh-pm-token">` 与请求头 `X-DSH-PM-Token`（常量时间比较）；**不写日志、不落盘**，每次启动都不同。
+- 令牌：服务启动时 `randomBytes(24)` → 48 位 hex，只注入页面 `<meta name="dsh-pm-token">` 与请求头 `X-DSH-PM-Token`（常量时间比较）；**每进程随机令牌，进程内不轮换、不写日志、不落盘**，每次启动重新生成。
 - 判据顺序：先看 `Origin`（不合就 403），再看令牌（不对就 401），最后才是单飞（`409`）。
 - 所以第三方网页 `fetch('http://127.0.0.1:3081/api/boot', { method: 'POST' })` 会被拒；本地工具（无 `Origin`）带正确令牌可以调用；从 `localhost` 打开的启动页带令牌也能调用。
 

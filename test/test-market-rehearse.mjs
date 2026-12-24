@@ -183,5 +183,57 @@ const busy = await busySvc.marketRehearse({ name: "pkg-s", npm: "pkg-s", url: ""
 ok(busy.state === "fail" && busy.ok === false, "second rehearsal refused while running");
 ok(busy.code === "rehearsal-busy" && busy.key === null, "busy response has key:null + rehearsal-busy");
 
+// —— 9. 1.2.5（P1-3/HS-15）：全环境上限 200（组合仍 20）；P1-4：跨入口单飞 + 释放 ——
+const flightSvc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+flightSvc.shadowPreflightRefusals = async () => ({ refusals: [], warnings: [] });
+flightSvc.buildFullEnvDeps = (names) => ({ deps: Object.fromEntries(names.map((n) => [n, "1.0.0"])), skipped: [] });
+flightSvc.runShadowBootTest = () => new Promise(() => {});
+
+const combo21 = await flightSvc.modShadowTest(Array.from({ length: 21 }, (_, i) => `combo-pkg-${i}`));
+ok(combo21.state === "fail" && /最多 20 个包/.test(combo21.reason ?? ""), "combined 21 targets still refused (limit 20)");
+
+const fullNames = Array.from({ length: 21 }, (_, i) => `full-pkg-${i}`);
+const full21 = await flightSvc.modShadowTest(fullNames, { mode: "full" });
+ok(full21.state === "running" && full21.ok === null, "full mode accepts 21 targets (running)");
+ok(flightSvc.shadowFlightTaken() === true, "full rehearsal claimed the global flight slot");
+
+const full201 = await flightSvc.modShadowTest(Array.from({ length: 201 }, (_, i) => `big-pkg-${i}`), { mode: "full" });
+ok(full201.state === "fail" && /最多 200 个待更新包/.test(full201.reason ?? ""), "full mode 201 targets refused (limit 200)");
+
+const modBusy = await flightSvc.modShadowTest("other-pkg");
+ok(modBusy.state === "fail" && /另一场预演正在进行/.test(modBusy.reason ?? ""), "modShadowTest refused while another rehearsal runs");
+const selfBusy = await flightSvc.selfUpdateTest();
+ok(selfBusy.state === "fail" && /另一场预演正在进行/.test(selfBusy.reason ?? ""), "selfUpdateTest refused while another rehearsal runs");
+flightSvc.prepareMarketTarget = async (target) => ({ ok: true, prepared: fakePrepared(target) });
+flightSvc.cleanupPreparedMarketTarget = async () => {};
+const marketBusy = await flightSvc.marketRehearse({ name: "pkg-m", npm: "pkg-m", url: "" });
+ok(marketBusy.state === "fail" && marketBusy.code === "rehearsal-busy" && marketBusy.key === null, "marketRehearse refused while another rehearsal runs");
+
+// 释放：预演结束后单飞槽归还，别的入口可再开
+const releaseSvc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+releaseSvc.shadowPreflightRefusals = async () => ({ refusals: [], warnings: [] });
+releaseSvc.prepareMarketTarget = async (target) => ({ ok: true, prepared: fakePrepared(target) });
+releaseSvc.cleanupPreparedMarketTarget = async () => {};
+releaseSvc.installPreparedMarketTarget = async () => ({ status: "installed", packageName: "pkg-n", method: "npm", url: "https://example.invalid/x" });
+let finishBoot;
+const bootGate = new Promise((resolve) => { finishBoot = resolve; });
+releaseSvc.runShadowBootTest = async (state) => {
+	await bootGate;
+	state.state = "pass";
+	state.ok = true;
+	state.ms = 1;
+};
+const modRun = await releaseSvc.modShadowTest("pkg-x");
+ok(modRun.state === "running", "modShadowTest running with flight held");
+const blockedMarket = await releaseSvc.marketRehearse({ name: "pkg-n", npm: "pkg-n", url: "" });
+ok(blockedMarket.code === "rehearsal-busy", "market blocked by mod flight");
+finishBoot();
+await new Promise((resolve) => setTimeout(resolve, 20));
+ok(releaseSvc.shadowFlightTaken() === false, "flight slot released after rehearsal settles");
+const marketAfter = await releaseSvc.marketRehearse({ name: "pkg-n", npm: "pkg-n", url: "" });
+ok(marketAfter.state === "running", "marketRehearse proceeds after mod rehearsal finished");
+const statusAfter = await releaseSvc.marketRehearseStatus(marketAfter.key);
+ok(statusAfter.state === "pass" && statusAfter.ok === true, "market rehearsal passes after release");
+
 rmSync(profileDir, { recursive: true, force: true });
 console.log(`W14 MARKET REHEARSE OK: ${checks} checks`);

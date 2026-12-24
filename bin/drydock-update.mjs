@@ -27,21 +27,25 @@
  *
  * 退出码：0 = 正常；1 = 有错误 / 更新失败；2 = 用法错误。
  */
-import { existsSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	DEFAULT_SHADOW_TIMEOUT_MS,
 	NPM_REGISTRY,
+	acquireSelfUpdateLock,
 	canSelfApply,
 	checkForUpdate,
 	decide,
 	distTagForForm,
+	handoffSelfUpdateLock,
 	isStaleState,
 	localCandidate,
 	nowPreflight,
 	promptText,
 	readSelfUpdateStatus,
 	readState,
+	releaseSelfUpdateLock,
 	resolveDshHome,
 	spawnDetachedWorker,
 	stageCandidate,
@@ -71,6 +75,7 @@ const HELP = `用法: dsh-drydock-update [选项]
   --status [--json]       查看状态（只读；含最近一次升级回执）
   --rollback              按状态里记录的 currentVersion 手动回滚
   --worker                内部 worker 本体（由 --now 拉起）
+  --already-tested        内部：宿主刚做过同一 spec 的预演并通过，worker 可复用结果（默认仍重跑）
 
   --test                  自更新预演：在隔离 DSH_HOME + 临时端口把目标版本装一次、起一次，跑完立即清理
                           （不碰 3080/3081、不碰正在运行的引擎、不写真实 ~/.dsh；不用 --home/--profile）
@@ -115,6 +120,7 @@ function parseArgs(argv) {
 		status: has("--status"),
 		rollback: has("--rollback"),
 		worker: has("--worker"),
+		alreadyTested: has("--already-tested"),
 		log: opt("--log", null),
 		test: has("--test"),
 		spec: opt("--spec", null),
@@ -131,7 +137,7 @@ function parseArgs(argv) {
 		unknown: argv.filter((a, i) => a.startsWith("-") && !HELP_FLAGS.has(a) && !(i > 0 && HELP_FLAGS_WITH_VALUE.has(argv[i - 1])))
 	};
 }
-const HELP_FLAGS = new Set(["--help", "-h", "--check", "--fetch", "--prompt", "--now", "--skip-shadow", "--force-restart", "--later", "--status", "--rollback", "--worker", "--log", "--test", "--spec", "--timeout", "--keep", "--json", "--no-restart", "--force", "--accept-local", "--home", "--profile", "--form", "--dsh", "--registry"]);
+const HELP_FLAGS = new Set(["--help", "-h", "--check", "--fetch", "--prompt", "--now", "--skip-shadow", "--force-restart", "--later", "--status", "--rollback", "--worker", "--already-tested", "--log", "--test", "--spec", "--timeout", "--keep", "--json", "--no-restart", "--force", "--accept-local", "--home", "--profile", "--form", "--dsh", "--registry"]);
 const HELP_FLAGS_WITH_VALUE = new Set(["--accept-local", "--home", "--profile", "--form", "--dsh", "--registry", "--spec", "--timeout", "--log"]);
 
 /** 目标 profile 目录：名字 → `<DSH_HOME>/profiles/<名字>`；给绝对路径则原样用。 */
@@ -314,6 +320,12 @@ async function main(argv = process.argv.slice(2)) {
 			console.error(d.message);
 			return 1;
 		}
+		// 1.2.5（P1-7/W-3）：连点 `--now` / 双入口并发时只允许一个升级跑起来（状态文件不动，直接拒绝）。
+		const lock = acquireSelfUpdateLock({ dshHome, role: "cli", pid: process.pid, target: state.targetVersion });
+		if (!lock.ok) {
+			console.error(lock.message);
+			return 1;
+		}
 		// B2 phase 0：活跃 turn 探测放在**写状态之前** —— 拒绝时状态文件一个字节都不动（B2-03/B2-04）。
 		// 探测结果只用于「现在能不能停引擎」：active/unknown 默认拒绝，--force-restart 才继续并记 bypass。
 		const turn = await detectActiveTurns({ dshHome });
@@ -322,19 +334,31 @@ async function main(argv = process.argv.slice(2)) {
 			const advice = formatTurnState(turn, { forceRestart: args.forceRestart === true });
 			if (args.json) console.log(JSON.stringify({ ok: false, code: pre.code, message: advice.message, activeTurn: turn }, null, 2));
 			else console.error(advice.message);
+			releaseSelfUpdateLock({ dshHome, pid: process.pid });
 			return 1;
 		}
 		const bypassNote = pre.bypass === null ? "" : `；已按 --force-restart 继续（bypass=${pre.bypass}，本次会打断正在进行的回答）`;
 		const running = { ...d.state, phase: "running", startedAt: new Date().toISOString(), dshHome, profileDir, form, dshCmd: args.dsh, noRestart: args.noRestart === true, skipShadow: args.skipShadow === true, forceRestart: args.forceRestart === true, bypass: pre.bypass };
 		writeState(running, { dshHome });
-		const spawned = spawnDetachedWorker({ selfPath: SELF, dshHome, logFile: join(dshHome, ".drydock", "self-update-worker.log") });
+		const workerLog = join(dshHome, ".drydock", "self-update-worker.log");
+		const spawned = spawnDetachedWorker({
+			selfPath: SELF,
+			dshHome,
+			logFile: workerLog,
+			alreadyTested: args.alreadyTested === true,
+			// B-02：跳过预演只把本次显式 CLI 标志传给 worker（persist 的 state.skipShadow 不再作为授权来源）
+			skipShadow: args.skipShadow === true,
+			log: (line) => console.error(line)
+		});
 		if (!spawned.ok) {
 			writeState({ ...running, phase: "failed", lastError: `worker 启动失败：${spawned.error}` }, { dshHome });
+			releaseSelfUpdateLock({ dshHome, pid: process.pid });
 			console.error(`worker 启动失败：${spawned.error}`);
 			return 1;
 		}
 		writeState({ ...running, workerPid: spawned.pid }, { dshHome });
-		const workerLog = join(dshHome, ".drydock", "self-update-worker.log");
+		handoffSelfUpdateLock({ dshHome, fromPid: process.pid, toPid: spawned.pid, target: state.targetVersion, fromNonce: lock.lock?.nonce ?? null });
+
 		const what = args.skipShadow === true
 			? "已显式跳过隔离预演（--skip-shadow）"
 			: "先在隔离环境预演新版本（正式引擎此时不停，预演失败/超时就不会停引擎）";
@@ -371,6 +395,17 @@ async function main(argv = process.argv.slice(2)) {
 		if (typeof args.log === "string" && args.log !== "") {
 			try {
 				mkdirSync(dirname(args.log), { recursive: true });
+				// 1.2.5（P2-6/W-10）：日志只追加不轮转，每次升级都往同一个文件里叠；
+				// 超过 256KiB 就先滚成 `.1`（只留一份）再开新文件。
+				try {
+					if (existsSync(args.log) && statSync(args.log).size > 256 * 1024) {
+						const rotated = `${args.log}.1`;
+						if (existsSync(rotated)) rmSync(rotated, { force: true });
+						renameSync(args.log, rotated);
+					}
+				} catch {
+					/* 轮转失败不阻塞升级 */
+				}
 				workerLogFd = openSync(args.log, "a");
 			} catch {
 				workerLogFd = null;
@@ -388,35 +423,51 @@ async function main(argv = process.argv.slice(2)) {
 			console.log(line);
 		};
 		const state = loadState();
-		if (state?.stale === true) {
-			emit(`状态已过期（目标 ≤ 已装 ${currentVersion}），worker 跳过`);
-			return 0;
-		}
-		if (state === null) {
-			emit("worker：没有待处理更新，退出");
+		// 1.2.5（P1-7/W-3）：worker 也持同一把更新锁（接管 `--now` 进程留下的锁）；
+		// 另一个活 worker / 活跃 CLI 存在时，第二个 worker 直接退出，不并发停引擎装包。
+		const lock = acquireSelfUpdateLock({ dshHome, role: "worker", pid: process.pid, target: state?.targetVersion ?? null });
+		if (!lock.ok) {
+			emit(lock.message);
 			return 1;
 		}
-		const workerProfileDir = state.profileDir ?? profileDir;
-		const r = await runWorker({
-			state,
-			dshHome,
-			profileDir: workerProfileDir,
-			dshCmd: state.dshCmd ?? args.dsh,
-			deps: {
-				...engineDeps({ startEngine, stopEngine, waitForEngine, engineHealth, noRestart: args.noRestart || state.noRestart === true, port: resolveEnginePort(workerProfileDir) }),
-				// B2：--now 把决策写进状态，detached worker 只能从这里读（进程边界）
-				skipShadow: args.skipShadow || state.skipShadow === true,
-				forceRestart: args.forceRestart || state.forceRestart === true
-			},
-			log: emit
-		});
-		const summary = r.ok ? `✓ ${r.message}` : `✘ ${r.message}`;
-		emit(summary);
-		if (r.receipt) {
-			const receiptLine = `回执：${r.receipt.from} → ${r.receipt.to}，停机 ${(Number(r.receipt.downtimeMs ?? 0) / 1000).toFixed(1)}s，回滚点 ${r.receipt.rollback?.applied ? r.receipt.rollback.to : r.receipt.from}（${r.receipt.id}）`;
-			emit(receiptLine);
+		try {
+			if (state?.stale === true) {
+				emit(`状态已过期（目标 ≤ 已装 ${currentVersion}），worker 跳过`);
+				return 0;
+			}
+			if (state === null) {
+				emit("worker：没有待处理更新，退出");
+				return 1;
+			}
+			const workerProfileDir = state.profileDir ?? profileDir;
+			const r = await runWorker({
+				state,
+				dshHome,
+				profileDir: workerProfileDir,
+				dshCmd: state.dshCmd ?? args.dsh,
+				deps: {
+					...engineDeps({ startEngine, stopEngine, waitForEngine, engineHealth, noRestart: args.noRestart || state.noRestart === true, port: resolveEnginePort(workerProfileDir) }),
+					// B2：--now 把决策写进状态，detached worker 只能从这里读（进程边界）
+					// 1.2.5 安全修复 B-02：跳过预演只认 worker 本次的显式 `--skip-shadow`，
+					// 不再读持久化 state.skipShadow（同用户可改的 JSON 不能授权跳门禁）。
+					skipShadow: args.skipShadow === true,
+					forceRestart: args.forceRestart || state.forceRestart === true,
+					shadowTimeoutMs: DEFAULT_SHADOW_TIMEOUT_MS,
+					// 1.2.5（P1-1/W-1）：--already-tested 保留兼容；worker 侧已不再据此跳过 Phase 1（B-02）。
+					alreadyTested: args.alreadyTested === true
+				},
+				log: emit
+			});
+			const summary = r.ok ? `✓ ${r.message}` : `✘ ${r.message}`;
+			emit(summary);
+			if (r.receipt) {
+				const receiptLine = `回执：${r.receipt.from} → ${r.receipt.to}，停机 ${(Number(r.receipt.downtimeMs ?? 0) / 1000).toFixed(1)}s，回滚点 ${r.receipt.rollback?.applied ? r.receipt.rollback.to : r.receipt.from}（${r.receipt.id}）`;
+				emit(receiptLine);
+			}
+			return r.ok ? 0 : 1;
+		} finally {
+			releaseSelfUpdateLock({ dshHome, pid: process.pid });
 		}
-		return r.ok ? 0 : 1;
 	}
 
 	// ── --accept-local ──────────────────────────────────────
@@ -441,7 +492,11 @@ async function main(argv = process.argv.slice(2)) {
 			dshHome,
 			profileDir
 		};
-		writeState(state, { dshHome });
+		const wrote = writeState(state, { dshHome });
+		if (!wrote.ok) {
+			console.error(`无法写入更新状态：${wrote.error}`);
+			return 1;
+		}
 		out(
 			args.json,
 			{ dshHome, profileDir, form, currentVersion, channel: state.channel, canApply: canSelfApply(form), state, prompt: promptText(state, { canApply: canSelfApply(form) }) },
@@ -487,7 +542,11 @@ async function main(argv = process.argv.slice(2)) {
 		dshHome,
 		profileDir
 	};
-	writeState(state, { dshHome });
+	const wrote = writeState(state, { dshHome });
+	if (!wrote.ok) {
+		console.error(`无法写入更新状态：${wrote.error}`);
+		return 1;
+	}
 	out(
 		args.json,
 		{ dshHome, profileDir, form, currentVersion, channel: state.channel, canApply: canSelfApply(form), state, prompt: promptText(state, { canApply: canSelfApply(form) }) },

@@ -462,7 +462,7 @@ try {
 		assert.equal(r.json.desktop?.managed, true);
 		assert.equal(r.json.desktop?.locked, true);
 		assert.equal(r.json.desktop?.readOnly, true);
-		assert.equal(r.json.desktop?.lockPath, join(desktopDir, "lock"));
+		assert.equal(r.json.desktop?.lockPath, join("<profile>", "lock")); // 合并 1.2.6 后 /api/status 路径打码（G1 status-paths）
 		assert.equal(r.json.engineUp, false);
 		return `desktop=${JSON.stringify({ managed: r.json.desktop.managed, locked: r.json.desktop.locked })}`;
 	});
@@ -751,7 +751,8 @@ try {
 		const r = await api(rescueBase, "/api/status");
 		assert.equal(r.status, 200);
 		assert.equal(r.json.port, rescuePort);
-		assert.equal(resolve(r.json.profile), resolve(rescueDir));
+		assert.equal(r.json.profile, "<profile>"); // 合并 1.2.6 后 3082 /api/status 路径打码（G1 status-paths）
+		assert.equal(r.json.profileName, "desktop");
 		return `app=${r.json.app}`;
 	});
 
@@ -825,7 +826,7 @@ try {
 		assert.equal(r.json.desktop?.probeSource, "test-env");
 		assert.equal(r.json.desktop?.probeError, null);
 		assert.equal(r.json.desktop?.failClosed, false);
-		assert.equal(r.json.desktop?.lockPath, join(runDir, "lock"));
+		assert.equal(r.json.desktop?.lockPath, join("<profile>", "lock")); // 合并 1.2.6 后 /api/status 路径打码（G1 status-paths）
 		assert.equal(existsSync(join(runDir, "lock")), false, "运行的桌面不会常驻 lock");
 		assert.equal(r.json.engineUp, false);
 		return "running/no-lock=locked";

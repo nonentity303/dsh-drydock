@@ -1,12 +1,12 @@
 # 独立救援工具链（docs/RESCUE.md）
 
-> 适用版本：**dsh-drydock 1.3.0-rc.3**（web 预发布 / `next`；网页正式版 `latest` 仍为 1.2.4，桌面通道预览 1.2.3-desktop.1）。核心卖点一句话：**引擎不可用时，宿主编排的恢复界面（含插件市场内建的恢复面板）能力受限；本工具的差异是进程级的**——救援链跑在独立进程、独立端口，不依赖主引擎是否活着。
+> 适用版本：**dsh-drydock 1.3.0**（web 正式版 / `latest` 通道；桌面通道预览 1.2.3-desktop.1）。核心卖点一句话：**引擎不可用时，宿主编排的恢复界面（含插件市场内建的恢复面板）能力受限；本工具的差异是进程级的**——救援链跑在独立进程、独立端口，不依赖主引擎是否活着。
 
 ## 一、三个工具
 
 | 工具 | 用途 | 用法 |
 | --- | --- | --- |
-| `bin/open-boot.mjs` | **唯一网页入口 + 常驻守护**（3081）：`/` 是「打开即启动」页；**`/plugins` 是兜底管理页**；`/rescue` 是救援页。设为浏览器主页即「打开即启动」。平时完全隐藏，只有引擎需要拉起时才弹一个可见启动窗口（`--no-window` 可关）。健康判定 = HTTP 握手 + 身份指纹；写接口带 Origin + 一次性令牌防护；`--uninstall` 一键清理（退出码 0/1/2，2 = 归属未确认时不动任何进程） | `npx dsh-drydock` |
+| `bin/open-boot.mjs` | **唯一网页入口 + 常驻守护**（3081）：`/` 是「打开即启动」页；**`/plugins` 是兜底管理页**；`/rescue` 是救援页。设为浏览器主页即「打开即启动」。平时完全隐藏，只有引擎需要拉起时才弹一个可见启动窗口（`--no-window` 可关）。健康判定 = HTTP 握手 + 身份指纹；写接口带 Origin + 每进程令牌防护；`--uninstall` 一键清理（退出码 0/1/2，2 = 归属未确认时不动任何进程） | `npx dsh-drydock` |
 | `bin/rescue-daemon.mjs` | **独立备份救援守护**（默认端口 **3082**）：自包含中文救援页 + `verify/fix/start/stop/status` API，不依赖主引擎。**不与 3081 抢端口**（被占时明确报错退出，不静默漂移） | `npx dsh-drydock-rescue`（默认 3082） |
 | `bin/dsh-boot.mjs` / `.cmd` | **Steam 式启动序列**：verify → 自动隔离坏插件 → 启动 → 健康等待。`--repair-only` 只自检 + 修复不启动；退出码 0=就绪 / 1=启动失败 / 2=修复未完成；启动即失败会**立即返回**并打印日志绝对路径 | `npx dsh-drydock-boot`（Windows 双击：**包内** `bin\dsh-boot.cmd`） |
 
@@ -119,7 +119,7 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 - **A2 演习模式**：`/preview` 与 `/rescue` 共用 UI，顶部常驻「演习模式 · 不会写入任何配置」；`fix` 只返回计划（`preview:true / applied:false / plan`），`start`/`stop` 409。服务端 `previewOnly` 是事实，不靠前端隐藏按钮。
 - **E3 备份能力探测（只读）**：候选目录 `DSH_BACKUP_DIR` → 常见默认（`~/Desktop/DSH Backups`、`E:\DSH-Backups` 等）；marker = `rescue.mjs` + `auto.json`（或 `*.tar.gz.sha256`）；`/api/status`、doctor JSON、救援页都会显示「最近 X 小时前 / 每 N 小时」。**只探测、不读归档内容、不 spawn**。
 - **E5 profile 最小快照**：启停 / 重置开关 / 卸载写盘前，自动把 4 个配置面文件（`package.json` / `cordis.patch.yml` / `pnpm-lock.yaml` / `plugin-manager.json`）留一份到 `<profile>/.plugin-manager/snapshots/<ts>/`；同内容不重复、保留 20 份、写失败不阻断。与 B1（卸载救援包）、A1（last-good）分工不同，互不替代。
-- **E4 数据恢复入口**：仅当 E3 命中时在救援页渲染「数据恢复（外部备份）」区块；按钮只**拉起**外部程序（Windows 优先 `点我恢复.bat`，否则 `node rescue.mjs`），**不代理、不解析**；请求体不能指定目录。
+- **E4 数据恢复入口**：仅当 E3 命中时在救援页渲染「数据恢复（外部备份）」区块；请求体不能指定目录，目录只来自服务端探测。自动拉起前必须已在 `<profile>/.drydock/backup-trust.json` 中按 SHA-256 pin 该目录的 `rescue.mjs` 且哈希校验一致，随后用 `node` 直接执行（**不代理、不解析**）；未 pin/哈希不符/相对路径/UNC/盘符根/符号链接一律拒绝。`点我恢复.bat` **不会被自动拉起**，只显示绝对路径供用户手动确认运行。**1.2.6 新增本机 CLI**（`bin/rescue-daemon.mjs`，不启动服务、不暴露 HTTP 一键授权）：`node bin/rescue-daemon.mjs --trust-backup <dir> [--profile <profileDir>]` 确认并 pin 该目录的 `rescue.mjs`、`--untrust-backup <dir>` 移除 pin、`--list-backup-trust` 只读列出；脚本内容变化后哈希失效，需重新确认并 pin。探测目录内的脚本如被执行都以当前用户权限运行，恢复前界面会显示将执行的脚本路径。
 
 ## 九、已知限制
 
@@ -128,8 +128,8 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 3. **端口不漂移是有意设计**：被占用即报错，需要你手工处理占用者或改端口。
 4. 3080 / 3081 / 3082 只绑回环地址，跨机器访问不在支持范围。
 5. **桌面 profile 下 3081/3082 控制面只读（1.3.0-rc.3 起）**：不启动/停止/重启引擎（409 `desktop-managed`）；桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时写操作只读（409 `desktop-locked`），应用完全退出后可离线修复与改插件；只读诊断/verify/preview 保留。这是设计行为而非故障，引擎启停请用官方桌面应用。
-6. **桌面启动前自检误报引擎内置 experimental bundle（1.3.0-rc.3 真机实测，待修）**：官方桌面 0.2.2-rc.5 的 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 与 `@deepseek-ai/dsh-experimental-forge-bundle` 内置在 `app.asar/dsh/node_modules`，而 preflight 未扫描该路径，会报「bundle 不可解析（包未安装或未声明 dsh.bundle），引擎将无法启动」。引擎实际可启动；**不要隔离/禁用**这两个官方 bundle。
-7. **桌面 mod 体检入口依赖 3081（待修）**：右侧栏「快速检查与修复」的 mod 体检入口仍指向 3081 控制台；桌面形态不自启 3081/3082，当前点击会被浏览器拒绝访问。可手动启动 3081 控制台，或等待后续按桌面能力隐藏/内置化。
+6. **桌面启动前自检误报引擎内置 experimental bundle（1.3.0-rc.3 真机实测；1.3.0 已修复）**：官方桌面 0.2.2-rc.5 的 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 与 `@deepseek-ai/dsh-experimental-forge-bundle` 内置在 `app.asar/dsh/node_modules`，rc.3 及更早的 preflight 未扫描该路径而误报。1.3.0 起 preflight 与 index 统一补扫桌面宿主 resources（loose 与 asar 归档），官方 bundle 正常解析、不会被隔离；旧版仍**不要隔离/禁用**这两个官方 bundle。
+7. **桌面 mod 体检入口依赖 3081（1.3.0-rc.3 真机实测；1.3.0 已修复）**：右侧栏「快速检查与修复」的 mod 体检入口曾经指向 3081 控制台，桌面形态不自启 3081/3082 会连接失败。1.3.0 起桌面形态隐藏该入口，提示改用面板内「启动前自检 / 运行诊断」；web 形态保留 3081 入口。桌面 3081/3082 的 `/plugins` 与启动页也不再渲染指向 3080 主界面的链接/按钮，重启/停止按钮禁用并提示从系统托盘退出重开。
 
 ## 十、逃生舱契约（W6）
 

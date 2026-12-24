@@ -14,8 +14,15 @@
  *   4. permissions 存在，且不是 `write-all`（过度授权的发布工作流必须显式列权限）
  *   5. jobs 非空；每个 job 有 runs-on（或用 `uses:` 复用工作流）；步骤非空；
  *      每个 step 至少有一个非空的 run 或 uses（空 `run:` 会让 GitHub 静默跳过，是最阴的假门禁）
- *   6. release 工作流（release.yml）：必须同时具备 `id-token: write` 与 `npm publish … --provenance`
- *   7. test 工作流（test.yml）：必须包含 node 24 腿 与 `tools/dev/gate-check.mjs` 门禁步骤
+ *   6. release 工作流（release.yml）：
+ *      · `npm publish … --provenance`；顶层 permissions 不得含 `id-token: write`；
+ *        发布 job 必须持有 job 级 `id-token: write`；跑 `npm ci` / `npm test` 的 job 不得持有 id-token，
+ *        发布 job 也不得跑 `npm ci` / `npm test`（C-05：测试腿与 OIDC 权限隔离）；
+ *      · 所有 `uses:` 必须钉到 40 位 commit SHA（不能是浮动 tag / 分支）；
+ *      · 发布 job 必须 `npm audit signatures` 真实验签，并解码 provenance 的 DSSE payload 比对
+ *        subject digest 与证书身份（不能只查字段存在）
+ *   7. test 工作流（test.yml）：必须包含 node 24 腿 与 `tools/dev/gate-check.mjs` 门禁步骤；
+ *      必须含 C-07 运行时依赖门禁（`npm audit --omit=dev --json`，解析 high/critical，网络不可用重试后放行）
  *
  * 用法：
  *   node tools/dev/workflow-check.mjs                    # 检查 .github/workflows/ 下全部 *.yml
@@ -47,8 +54,11 @@ const USAGE = `drydock workflow 结构自检（tools/dev/workflow-check.mjs）
 检查项：
   · YAML 可解析 / 顶层 name·on·jobs 齐全 / 无 TAB 缩进 / permissions 存在且非 write-all
   · 每个 job 有 runs-on 或 uses；每个 step 有非空的 run 或 uses
-  · release.yml 必须同时有 id-token: write 与 npm publish --provenance
-  · test.yml 必须包含 node 24 腿与 tools/dev/gate-check.mjs 步骤
+  · release.yml：npm publish --provenance；顶层无 id-token: write；仅发布 job 有 job 级 id-token: write；
+    测试 job 不持有 id-token、发布 job 不跑 npm ci/npm test；所有 uses 钉 40 位 commit SHA；
+    发布 job 用 npm audit signatures 真实验签并比对 provenance subject digest / 证书身份
+  · test.yml 必须包含 node 24 腿、tools/dev/gate-check.mjs 步骤，以及 C-07 运行时依赖门禁
+    （npm audit --omit=dev --json，解析 high/critical，网络不可用重试后放行）
 
 退出码：0 = 全过；1 = 有 FAIL；2 = 用法错误
 `;
@@ -240,10 +250,71 @@ function checkWorkflow(absPath, label) {
 
 	// 6) release 专项
 	if (role === "release") {
-		const permissionsObject = js.permissions;
-		const idToken = permissionsObject !== null && typeof permissionsObject === "object" && !Array.isArray(permissionsObject) ? permissionsObject["id-token"] : undefined;
-		add("release-id-token", "release 工作流：permissions 含 id-token: write（OIDC）", idToken === "write", `id-token: ${idToken ?? "(缺失)"}`);
+		const permissionsOf = (job) =>
+			job !== null && typeof job === "object" && job.permissions !== null && typeof job.permissions === "object" && !Array.isArray(job.permissions)
+				? job.permissions
+				: {};
+		const topPermissions =
+			js.permissions !== null && typeof js.permissions === "object" && !Array.isArray(js.permissions) ? js.permissions : {};
+		const topIdToken = topPermissions["id-token"];
+		const stepRunsOf = (job) =>
+			Array.isArray(job?.steps) ? job.steps.map((step) => (typeof step?.run === "string" ? step.run : "")) : [];
+		const runsNpmPublish = (job) => stepRunsOf(job).some((text) => /\bnpm\s+publish\b/.test(text));
+		const runsNpmInstallOrTest = (job) => stepRunsOf(job).some((text) => /\bnpm\s+(ci|test)\b/.test(text));
 
+		// 6a) OIDC 权限只给发布 job：顶层不得有 id-token: write；所有跑 npm publish 的 job 必须有 job 级 id-token: write
+		const publishingJobs = jobEntries.filter(([, job]) => runsNpmPublish(job));
+		const publishingJobIds = publishingJobs.map(([jobId]) => jobId);
+		const publishingWithIdToken = publishingJobs.filter(([, job]) => permissionsOf(job)["id-token"] === "write").map(([jobId]) => jobId);
+		const topLeak = topIdToken === "write";
+		const idTokenOk = !topLeak && publishingJobs.length > 0 && publishingWithIdToken.length === publishingJobs.length;
+		add(
+			"release-id-token",
+			"release 工作流：仅 npm publish 的 job 持有 job 级 id-token: write（顶层不给）",
+			idTokenOk,
+			`顶层 id-token: ${topIdToken ?? "(无)"}；发布 job：${publishingJobIds.join(", ") || "(无)"}；其中 job 级 id-token: write：${publishingWithIdToken.join(", ") || "(无)"}`
+		);
+
+		// 6b) 测试腿与发布腿隔离：跑 npm ci / npm test 的 job 不得有 id-token，发布 job 不得跑 npm ci / npm test
+		const testJobsWithIdToken = jobEntries
+			.filter(([, job]) => runsNpmInstallOrTest(job) && permissionsOf(job)["id-token"] === "write")
+			.map(([jobId]) => jobId);
+		const publishJobsRunningTests = publishingJobs.filter(([, job]) => runsNpmInstallOrTest(job)).map(([jobId]) => jobId);
+		const isolationProblems = [];
+		if (testJobsWithIdToken.length > 0) isolationProblems.push(`跑 npm ci/npm test 的 job 也有 id-token: write：${testJobsWithIdToken.join(", ")}`);
+		if (publishJobsRunningTests.length > 0) isolationProblems.push(`发布 job 还在跑 npm ci/npm test：${publishJobsRunningTests.join(", ")}`);
+		add(
+			"release-id-token-isolation",
+			"release 工作流：测试 job 不持有 id-token，发布 job 不跑 npm ci/npm test",
+			isolationProblems.length === 0,
+			isolationProblems.join("；") || "verify / publish 已隔离"
+		);
+
+		// 6c) actions 钉 commit SHA：step 级与 job 级 uses 都要检查；本地 `./` 复用动作除外
+		const usesList = [];
+		for (const [jobId, job] of jobEntries) {
+			if (typeof job?.uses === "string") usesList.push({ where: `job ${jobId}`, value: job.uses });
+			if (!Array.isArray(job?.steps)) continue;
+			job.steps.forEach((step, index) => {
+				if (typeof step?.uses === "string") usesList.push({ where: `job ${jobId} step ${index + 1}`, value: step.uses });
+			});
+		}
+		const isPinnedUse = (value) => {
+			const ref = value.trim();
+			if (ref.startsWith("./")) return true;
+			return /^[^@\s]+@[0-9a-f]{40}$/.test(ref);
+		};
+		const unpinnedUses = usesList.filter((item) => !isPinnedUse(item.value));
+		add(
+			"release-actions-pinned",
+			"release 工作流：所有 actions 钉到 40 位 commit SHA",
+			unpinnedUses.length === 0,
+			unpinnedUses.length === 0
+				? `${usesList.length} 个 uses 均已钉 SHA`
+				: `未钉 SHA：${unpinnedUses.map((item) => `${item.where}=${item.value}`).join("；")}`
+		);
+
+		// 6d) npm publish 必须带 --provenance
 		const runTexts = stepRecords.map(({ step }) => (typeof step.run === "string" ? step.run : ""));
 		const publishes = runTexts.filter((text) => /\bnpm\s+publish\b/.test(text));
 		const provenance = publishes.some((text) => /--provenance\b/.test(text));
@@ -252,6 +323,37 @@ function checkWorkflow(absPath, label) {
 			"release 工作流：npm publish 带 --provenance",
 			provenance,
 			provenance ? "在" : publishes.length === 0 ? "整个工作流没有 npm publish" : "有 npm publish 但没有 --provenance（会发出无 attestation 的包）"
+		);
+
+		// 6e) 发布后必须真实验签 + 比对 provenance subject digest 与证书身份（只看字段存在不算）
+		const publishingRuns = stepRecords
+			.filter(({ jobId }) => publishingJobIds.includes(jobId))
+			.map(({ step }) => (typeof step.run === "string" ? step.run : ""));
+		const auditSignatureHits = publishingRuns.filter((text) => /\bnpm\s+audit\s+signatures\b/.test(text));
+		add(
+			"release-attestation-signature",
+			"release 工作流：发布 job 用 npm audit signatures 对 registry 签名/attestation 做真实验签",
+			auditSignatureHits.length > 0,
+			auditSignatureHits.length > 0
+				? `${auditSignatureHits.length} 个 step`
+				: "发布 job 没有跑 npm audit signatures（只查 dist.attestations 字段存在不算验签）"
+		);
+		// in-toto / SLSA 的 subject.digest 是十六进制；npm 的 dist.integrity 才是 sha512-<base64>。
+		// 必须真的对本地 tgz 算 SHA512 十六进制（Get-FileHash -Algorithm SHA512），否则会拿 base64 去比、永远失败。
+		const digestHits = publishingRuns.filter(
+			(text) =>
+				/dsseEnvelope/.test(text) &&
+				/sha512/.test(text) &&
+				/subjectAltName/.test(text) &&
+				/Get-FileHash[^\n]*-Algorithm\s+SHA512/.test(text)
+		);
+		add(
+			"release-attestation-subject",
+			"release 工作流：解码 provenance DSSE payload 比对 subject digest（sha512 十六进制）与证书 subjectAltName 身份",
+			digestHits.length > 0,
+			digestHits.length > 0
+				? `${digestHits.length} 个 step`
+				: "没有 step 解码 dsseEnvelope 用十六进制 sha512（Get-FileHash -Algorithm SHA512）比对 subject digest，并核对证书 subjectAltName（digest 与身份必须先绑定）"
 		);
 	}
 
@@ -262,6 +364,29 @@ function checkWorkflow(absPath, label) {
 
 		const gateHits = stepRecords.filter(({ step }) => typeof step.run === "string" && /tools\/dev\/gate-check\.mjs/.test(step.run));
 		add("test-gate-check", "test 工作流：包含 gate-check 门禁步骤", gateHits.length > 0, gateHits.length > 0 ? gateHits.map(({ jobId }) => jobId).join(", ") : "没有任何 step 跑 tools/dev/gate-check.mjs");
+
+		// C-07 运行时依赖门禁：--omit=dev 只审 prod；解析 high/critical；网络不可用时重试后放行（避免误杀）；
+		// 且必须位于会阻塞的实验性 job 之外（continue-on-error 的 job 里的门禁等于没有门禁）。
+		const auditSteps = stepRecords.filter(
+			({ step }) => typeof step.run === "string" && /\bnpm\s+audit\s+--omit=dev\b/.test(step.run)
+		);
+		const auditProblems = [];
+		if (auditSteps.length === 0) auditProblems.push("没有任何 step 跑 npm audit --omit=dev（C-07 运行时依赖门禁缺失）");
+		for (const { jobId, step } of auditSteps) {
+			const run = step.run;
+			if (!/\bnpm\s+audit\s+--omit=dev\b[^\n]*--json\b/.test(run)) auditProblems.push(`job ${jobId} 的 audit 未用 --json 解析报告`);
+			if (!/metadata\.vulnerabilities/.test(run)) auditProblems.push(`job ${jobId} 的 audit 未解析 metadata.vulnerabilities`);
+			if (!/for\s+attempt\s+in\b/.test(run)) auditProblems.push(`job ${jobId} 的 audit 缺网络重试（for attempt in）`);
+			if (!/UNAVAILABLE/.test(run) || !/exit\s+0\b/.test(run)) auditProblems.push(`job ${jobId} 的 audit 缺网络不可用时放行（避免误杀）`);
+			const job = jobEntries.find(([id]) => id === jobId)?.[1];
+			if (job && job["continue-on-error"] === true) auditProblems.push(`job ${jobId} 的 audit 门禁位于 continue-on-error 的实验性 job（不阻塞）`);
+		}
+		add(
+			"test-prod-audit",
+			"test 工作流：C-07 运行时依赖门禁（npm audit --omit=dev，仅 prod，网络波动不误杀）",
+			auditProblems.length === 0,
+			auditProblems.join("；") || `job ${auditSteps.map(({ jobId }) => jobId).join(", ")} 已配置`
+		);
 	}
 
 	return { file: label, role, checks };

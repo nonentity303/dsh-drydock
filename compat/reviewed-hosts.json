@@ -1,6 +1,6 @@
 {
 	"schema": "drydock-reviewed-hosts/1",
-	"updatedAt": "2026-12-16T12:00:00.000Z",
+	"updatedAt": "2026-12-24T04:30:00.000Z",
 	"defaultTtlDays": 30,
 	"hosts": [
 		{
@@ -19,7 +19,7 @@
 			"shellRange": null,
 			"reviewedAt": "2026-12-16T12:00:00.000Z",
 			"expiresAt": "2027-01-15T00:00:00.000Z",
-			"notes": "2026-12-16 实测范围：0.3.0-rc.2 隔离引擎（E:\\harness\\.dsh-tmp\\dsh03-w5-canary，127.0.0.1:49921，精确版本豁免 compatibility.json）+ Node v26.15.0，候选 tgz dsh-drydock@1.2.4（sha512 2S2Kz9zPsqVuR…）。node tools/dev/verify-dsh03-canary.mjs verdict=pass：drydock 条目加载、官方插件页条目停用、client.inject 4/4、/?token 登录后 200、/rescue 未登录 401（unauthorized）、带 dsh-auth cookie 200（RESCUE_HTML 15923 B）、client.js 200（199866 B）；接触面静态 pass=7/fail=3/unknown=1（official-page-slots 与 plugin-navigation-port 为 W2 静态检查对 W4 后源码的旧启发式，webserver-rescue 为 0.3 无 connection.requestRejection 的语义变化，均非运行期失败）。未覆盖：snapshot/RPC 实调、0.3 桌面形态、0.3.0-rc.2 之后的 0.3 版本与 0.3 稳定版。补充（1.3.0-rc.2）：区间下界按 1.3 next 通道用户反馈调整到 0.3.0-rc.1，rc.1 未单独实测（实测仍为 rc.2）。"
+			"notes": "2026-12-16 实测范围：0.3.0-rc.2 隔离引擎（E:\\harness\\.dsh-tmp\\dsh03-w5-canary，127.0.0.1:49921，精确版本豁免 compatibility.json）+ Node v26.15.0，候选 tgz dsh-drydock@1.2.4（sha512 2S2Kz9zPsqVuR…）。node tools/dev/verify-dsh03-canary.mjs verdict=pass：drydock 条目加载、官方插件页条目停用、client.inject 4/4、/?token 登录后 200、/rescue 未登录 401（unauthorized）、带 dsh-auth cookie 200（RESCUE_HTML 15923 B）、client.js 200（199866 B）；接触面静态 pass=7/fail=3/unknown=1（official-page-slots 与 plugin-navigation-port 为 W2 静态检查对 W4 后源码的旧启发式，webserver-rescue 为 0.3 无 connection.requestRejection 的语义变化，均非运行期失败）。未覆盖：snapshot/RPC 实调、0.3 桌面形态、0.3.0-rc.2 之后的 0.3 版本与 0.3 稳定版。补充（1.3.0-rc.2）：区间下界按 1.3 next 通道用户反馈调整到 0.3.0-rc.1，rc.1 未单独实测（实测仍为 rc.2）。补充（1.3.0，2026-12-23/24）：追加 0.3.0-rc.5 隔离 web 实测（E:\\harness\\.dsh-tmp\\dsh03-rc5-home + 127.0.0.1:33125，drydock 1.3.0-rc.3 候选）：未豁免 add 成功且无 skipping/disabling、verify-dsh03-canary 动态断言 pass、接触面 pass=9/fail=1（webserver-rescue 为 0.3 语义差异，非回归）/unknown=1；snapshot 与 16 条只读 RPC（POST /api/pluginManagerPro/<method>）全部 200 ok:true；0.3.0-rc.5 与 0.3.0-rc.2 官方 bundle 清单逐项一致（仅 rc.2=[]、仅 rc.5=[]）。1.3.0 正式版新增桌面两项修复（preflight 补扫桌面宿主 resources/asar、桌面隐藏 mod 体检入口）与 3081/3082 页面桌面化，证据见 docs/releases/1.3.0.md；0.3 桌面形态、0.3.0-rc.1、0.3 稳定版未测。"
 		}
 	]
 }

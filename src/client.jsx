@@ -47,6 +47,215 @@ const NECESSITY_ORDER = ["core", "builtin", "user"];
 const VISIBLE_ROWS_INITIAL = 80;
 const VISIBLE_ROWS_STEP = 80;
 
+/**
+ * 1.2.5（P1-8 / P2-10）：轮询托管与渲染打散的小工具。
+ * 客户端 bundle 可能跑在只保证 `setTimeout` 的受限沙箱（jsdom/vm，1.1.5 实测），
+ * 所以这里一律用递归 `setTimeout`，不新增 `setInterval` 依赖。
+ */
+const EMPTY_ENTRIES = Object.freeze([]);
+/** 单拍轮询 RPC 失败后的指数退避（重试 3 次；总等待 2.1s 封顶）。 */
+const POLL_RETRY_DELAYS_MS = [300, 600, 1200];
+
+/** 页面是否不可见（后台标签页/最小化）。非浏览器环境一律视为可见。 */
+function isPageHidden() {
+	return typeof document !== "undefined" && (document.visibilityState === "hidden" || document.hidden === true);
+}
+
+/**
+ * 等待 ms —— 页面隐藏时暂停计时，回前台继续；aliveRef 变 false 时尽快返回，
+ * 让卸载后的轮询循环能自行退出（不把在途请求拖成 20s 尾巴）。
+ */
+function sleepVisible(ms, aliveRef) {
+	return new Promise((resolve) => {
+		const total = Math.max(0, Number(ms) || 0);
+		let remaining = total;
+		let last = Date.now();
+		let timer = null;
+		let done = false;
+		const finish = () => {
+			if (done) return;
+			done = true;
+			if (timer !== null) clearTimeout(timer);
+			timer = null;
+			resolve();
+		};
+		const step = () => {
+			timer = null;
+			if (done) return;
+			if (aliveRef && aliveRef.current === false) { finish(); return; }
+			const now = Date.now();
+			if (!isPageHidden()) remaining -= Math.max(0, now - last);
+			last = now;
+			if (remaining <= 0) { finish(); return; }
+			timer = setTimeout(step, Math.min(250, Math.max(20, remaining)));
+		};
+		if (total <= 0) { finish(); return; }
+		if (aliveRef && aliveRef.current === false) { finish(); return; }
+		timer = setTimeout(step, Math.min(250, total));
+	});
+}
+
+/**
+ * 单拍状态 RPC 失败重试：最多重试 3 次，退避 300/600/1200ms（总等待有上限），
+ * 全部失败才把最后一次错误抛出（调用方据此进入可重试终态）。
+ */
+async function pollRpcWithRetry(fn, aliveRef) {
+	let lastError = null;
+	for (let attempt = 0; attempt <= POLL_RETRY_DELAYS_MS.length; attempt += 1) {
+		if (aliveRef && aliveRef.current === false) {
+			const cancelled = new Error("cancelled");
+			cancelled.cancelled = true;
+			throw cancelled;
+		}
+		try {
+			return await fn();
+		} catch (error) {
+			lastError = error;
+			if (attempt >= POLL_RETRY_DELAYS_MS.length) break;
+			await sleepVisible(POLL_RETRY_DELAYS_MS[attempt], aliveRef);
+		}
+	}
+	throw lastError;
+}
+
+/**
+ * 托管轮询（递归 setTimeout + inFlight 守卫 + 卸载/可见性清理）：
+ *  - 只有上一拍 await 结束才排下一拍，慢 RPC 不会叠加并发；
+ *  - `run()` 返回 `false` 表示终止（完成/失败/宿主已有结论）；
+ *  - `document.hidden` 时停表，`visibilitychange` 回前台立即补一拍；
+ *  - `stop()` 清 timer 并摘掉可见性监听；`maxMs` 到点调用 `onTimeout` 后停止。
+ * 只依赖 setTimeout（保留现有 jsdom/vm 沙箱约束）。
+ */
+function createManagedPoll({ run, intervalMs, initialDelayMs = intervalMs, maxMs = 0, onTimeout = null, aliveRef = null }) {
+	let stopped = false;
+	let timer = null;
+	let inFlight = false;
+	const startedAt = Date.now();
+	const clear = () => {
+		if (timer !== null) clearTimeout(timer);
+		timer = null;
+	};
+	const stop = () => {
+		if (stopped) return;
+		stopped = true;
+		clear();
+		if (onVisibility !== null && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+			document.removeEventListener("visibilitychange", onVisibility);
+		}
+	};
+	const schedule = (delay) => {
+		clear();
+		if (stopped) return;
+		if (aliveRef && aliveRef.current === false) { stop(); return; }
+		if (isPageHidden()) return; // 等 visibilitychange 回前台补拍
+		timer = setTimeout(fire, Math.max(0, delay));
+	};
+	const fire = async () => {
+		timer = null;
+		if (stopped || inFlight) return;
+		if (aliveRef && aliveRef.current === false) { stop(); return; }
+		if (isPageHidden()) return;
+		inFlight = true;
+		let keep = true;
+		try {
+			const result = await run();
+			if (result === false) keep = false;
+		} catch {
+			// 单拍失败不打断；下一拍再试（不叠加请求）
+		} finally {
+			inFlight = false;
+		}
+		if (stopped) return;
+		if (!keep) { stop(); return; }
+		if (maxMs > 0 && Date.now() - startedAt >= maxMs) {
+			stop();
+			if (typeof onTimeout === "function") onTimeout();
+			return;
+		}
+		schedule(intervalMs);
+	};
+	const onVisibility = () => {
+		if (stopped) return;
+		if (isPageHidden()) { clear(); return; }
+		if (timer === null && !inFlight) schedule(0);
+	};
+	if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+		document.addEventListener("visibilitychange", onVisibility);
+	}
+	schedule(initialDelayMs);
+	return {
+		stop,
+		get stopped() { return stopped; },
+		get inFlight() { return inFlight; }
+	};
+}
+
+/**
+ * 进度快照浅比较（结构共享）：状态/计数/当前包/逐包状态都没变就复用旧对象，
+ * 避免每次 1.5s 轮询都换引用触发整页重渲染（C5）。
+ */
+function progressSnapshotsEqual(a, b) {
+	if (a === b) return true;
+	if (a === null || a === undefined || b === null || b === undefined) return false;
+	if (a.state !== b.state || a.total !== b.total || a.done !== b.done || a.current !== b.current
+		|| a.summary !== b.summary || a.reason !== b.reason) return false;
+	const aItems = Array.isArray(a.items) ? a.items : [];
+	const bItems = Array.isArray(b.items) ? b.items : [];
+	if (aItems.length !== bItems.length) return false;
+	for (let i = 0; i < aItems.length; i += 1) {
+		const x = aItems[i];
+		const y = bItems[i];
+		if (x === y) continue;
+		if (x?.packageName !== y?.packageName || x?.status !== y?.status || x?.message !== y?.message) return false;
+	}
+	return true;
+}
+
+/**
+ * 1.2.5（P2-10 C5/C6/C11）：秒数独立成子组件 —— 只有它自己每秒重渲染，
+ * 弹窗主体不再被 500ms 跳秒带动整窗重渲染；页面隐藏时暂停（回前台补上）。
+ */
+function Elapsed({ startedAt, active, label }) {
+	const [seconds, setSeconds] = useState(0);
+	useEffect(() => {
+		if (!active) return undefined;
+		let stopped = false;
+		let timer = null;
+		const update = () => setSeconds(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+		const schedule = (delay) => {
+			if (timer !== null) clearTimeout(timer);
+			timer = setTimeout(() => {
+				timer = null;
+				if (stopped || isPageHidden()) return; // 隐藏时停下，回前台由 visibilitychange 补拍
+				update();
+				schedule(1000);
+			}, delay);
+		};
+		const onVisibility = () => {
+			if (stopped) return;
+			if (isPageHidden()) {
+				if (timer !== null) { clearTimeout(timer); timer = null; }
+				return;
+			}
+			update();
+			schedule(1000);
+		};
+		update();
+		schedule(1000);
+		if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+			document.addEventListener("visibilitychange", onVisibility);
+		}
+		return () => {
+			stopped = true;
+			if (timer !== null) clearTimeout(timer);
+			if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+				document.removeEventListener("visibilitychange", onVisibility);
+			}
+		};
+	}, [active, startedAt]);
+	return <>{label} {seconds}s</>;
+}
+
 // 分区重构 v5（用户验收返工）：**引擎侧 necessity 字段不能直接当分区**——它把 46 个架构 bundle 全标了 core。
 // 改为按「包名 + 来源」分三区：
 //   核心组件 = 引擎网页 UI 的必需组件（与 open-boot 的 CORE_BUNDLES 对齐，禁用开关受 protected 保护）；
@@ -362,7 +571,7 @@ const NARROW_ROW_LAYOUT = {
 	status: { display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 64, fontSize: 12 }
 };
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, modernSlots = false, onOpenMarket }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, hostForm, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, modernSlots = false, onOpenMarket }) {
 	// 面板宽度自适应：半屏 / 小窗 / 缩放时切窄布局（见 NARROW_ROW_LAYOUT 的注释）。
 	// 用回调 ref 而非 useRef：section 要等 list() 回来才挂载，节点变化必须能重新触发观察。
 	const [panelNode, setPanelNode] = useState(null);
@@ -401,6 +610,18 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	// 1.1.6：更新提示改成「用户手动收起」（参考手机后台通知）——原来结果 8s 后自动清空，
 	// 用户正读到一半就消失；现在只有点 ✕ 才收掉，且 ref 记住「已收起」不让轮询把它弹回来。
 	const progressDismissed = useRef(false);
+	// 1.2.5（P1-8）：轮询托管 —— 全部改「递归 setTimeout + inFlight 守卫 + 卸载清理」。
+	// 用 ref 持有 timer/在途标志/被取消的 Promise，组件卸载后立刻停表，不再把 1.5s/3s/5s 的旧循环留在页面里。
+	const mountedRef = useRef(true);
+	const progressInFlight = useRef(false);
+	const progressPollRef = useRef(null);
+	const backgroundWatchRef = useRef(null);
+	const downloadWatchRef = useRef(null);
+	const downloadPollRef = useRef(null);
+	const downloadPollResolveRef = useRef(null);
+	const extraTimersRef = useRef(new Set());
+	const rafIdsRef = useRef(new Set());
+	const wasUpdatingRef = useRef(false);
 	// 1.1.6（item 1）：隔离预演状态（key = 包名；"__combined__" = 组合预演），行内小字实时显示。
 	const [shadowUpdateTarget, setShadowUpdateTarget] = useState(null); // 1.1.6 预演并更新向导：{ targets: [entry, ...] }，null=关闭
 	// 1.1.6（新需求 7）：360 式批量勾选 —— 勾选可更新行 → 工具条一键更新 / 组合预演。
@@ -418,6 +639,23 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		(configSurfaces ?? EMPTY_CONFIG_SOURCE).getSnapshot
 	);
 	const canRenderSurfaces = typeof renderSlot === "function";
+
+	// 1.2.5（P1-8）：卸载统一清场 —— 停掉所有托管轮询/后台监视、清零散定时器与 rAF，
+	// 并解除「等待下载落盘」的 Promise（否则 updateOne 会永远挂起）。
+	useEffect(() => () => {
+		mountedRef.current = false;
+		if (progressPollRef.current) { progressPollRef.current.stop(); progressPollRef.current = null; }
+		if (backgroundWatchRef.current) { backgroundWatchRef.current.stop(); backgroundWatchRef.current = null; }
+		if (downloadWatchRef.current) { downloadWatchRef.current.stop(); downloadWatchRef.current = null; }
+		if (downloadPollRef.current) { downloadPollRef.current.stop(); downloadPollRef.current = null; }
+		if (downloadPollResolveRef.current) { downloadPollResolveRef.current(null); downloadPollResolveRef.current = null; }
+		for (const timer of extraTimersRef.current) clearTimeout(timer);
+		extraTimersRef.current.clear();
+		if (typeof cancelAnimationFrame === "function") {
+			for (const id of rafIdsRef.current) cancelAnimationFrame(id);
+		}
+		rafIdsRef.current.clear();
+	}, []);
 
 	useEffect(() => {
 		let current = true;
@@ -532,7 +770,12 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 
 	const restoreScroll = (scrollY) => {
 		if (typeof requestAnimationFrame === "undefined" || typeof window === "undefined" || typeof window.scrollTo !== "function") return;
-		requestAnimationFrame(() => window.scrollTo(0, scrollY));
+		// 1.2.5（P3 C9）：rAF 句柄记账，卸载时取消，避免对已卸载组件滚动。
+		const id = requestAnimationFrame(() => {
+			rafIdsRef.current.delete(id);
+			if (mountedRef.current) window.scrollTo(0, scrollY);
+		});
+		rafIdsRef.current.add(id);
 	};
 
 	const run = async (key, operation) => {
@@ -570,32 +813,51 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		}
 	};
 
-	// 1.1.6（item 2）：更新跑批期间每 1.5s 轮询进度快照（busy 是 update:* 时才轮）。
+	// 1.2.5（P1-8 / C1 / C5）：更新跑批期间每 1.5s 轮询进度快照（busy 是 update:* 时才轮）。
+	// 递归 setTimeout + inFlight 守卫 + 卸载/可见性清理；快照浅比较，内容没变就复用旧引用避免整页重渲染。
+	const applyProgressSnapshot = (snapshot) => {
+		if (!snapshot || progressDismissed.current) return;
+		setProgress((previous) => (progressSnapshotsEqual(previous, snapshot) ? previous : snapshot));
+	};
 	useEffect(() => {
 		const updating = busy !== null && (busy === "update:all" || busy.startsWith("update:"));
 		if (!updating || typeof updateProgress !== "function") return undefined;
-		let alive = true;
-		const tick = async () => {
-			try {
-				const snapshot = await updateProgress();
-				if (alive && snapshot && !progressDismissed.current) setProgress(snapshot);
-			} catch { /* 单次轮询失败不打断 */ }
+		if (progressPollRef.current) progressPollRef.current.stop();
+		const poll = createManagedPoll({
+			intervalMs: 1500,
+			initialDelayMs: 0,
+			aliveRef: mountedRef,
+			run: async () => {
+				if (progressInFlight.current) return;
+				progressInFlight.current = true;
+				try {
+					const snapshot = await updateProgress();
+					if (mountedRef.current) applyProgressSnapshot(snapshot);
+				} catch { /* 单次轮询失败不打断 */ } finally {
+					progressInFlight.current = false;
+				}
+			}
+		});
+		progressPollRef.current = poll;
+		return () => {
+			poll.stop();
+			if (progressPollRef.current === poll) progressPollRef.current = null;
 		};
-		tick();
-		const timer = setInterval(tick, 1500);
-		return () => { alive = false; clearInterval(timer); };
 	}, [busy, updateProgress]);
 	// busy 结束后再拉一拍收尾快照并**留在页面上**（不再 8s 自动清空）；用户点 ✕ 才收掉。
+	// 1.2.5（C9）：只在「跑批中 → 空闲」的那一次转换补拍，挂载/其它 busy 变化不再多发 RPC。
 	useEffect(() => {
-		if (busy !== null || typeof updateProgress !== "function") return undefined;
+		const updating = busy !== null && (busy === "update:all" || busy.startsWith("update:"));
+		const wasUpdating = wasUpdatingRef.current;
+		wasUpdatingRef.current = updating;
+		if (updating || !wasUpdating || typeof updateProgress !== "function") return undefined;
 		let alive = true;
-		const tick = async () => {
+		(async () => {
 			try {
 				const snapshot = await updateProgress();
-				if (alive && snapshot && snapshot.state !== "idle" && !progressDismissed.current) setProgress(snapshot);
+				if (alive && mountedRef.current && snapshot && snapshot.state !== "idle") applyProgressSnapshot(snapshot);
 			} catch { /* 忽略 */ }
-		};
-		tick();
+		})();
 		return () => { alive = false; };
 	}, [busy, updateProgress]);
 
@@ -667,34 +929,53 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			iframe.style.display = "none";
 			iframe.src = url;
 			document.body.appendChild(iframe);
-			setTimeout(() => {
+			// 1.2.5（P3 C9）：60s 清理 iframe 的定时器纳入托管，卸载时一并清掉。
+			const timer = setTimeout(() => {
+				extraTimersRef.current.delete(timer);
 				if (iframe.parentNode !== null) iframe.parentNode.removeChild(iframe);
 			}, 60000);
+			extraTimersRef.current.add(timer);
 			return true;
 		} catch {
 			return false;
 		}
 	};
 
-	/** 轮询下载目录（浏览器/NDM 落盘后自动安装）。 */
+	/**
+	 * 轮询下载目录（浏览器/NDM 落盘后自动安装）。
+	 * 1.2.5（P1-8 / C3）：递归 setTimeout + inFlight 守卫 + 可见性暂停 + 卸载/超时收尾（到点 resolve null）。
+	 */
 	const pollDownloads = (durationMs = 120000) => new Promise((resolve) => {
-		const started = Date.now();
-		const timer = setInterval(async () => {
-			try {
-				const result = await checkDownloads();
-				if ((result.installed ?? []).length > 0) {
-					clearInterval(timer);
-					resolve(result);
-					return;
+		let settled = false;
+		let poll = null;
+		const finish = (value) => {
+			if (settled) return;
+			settled = true;
+			if (poll) poll.stop();
+			if (downloadPollRef.current === poll) downloadPollRef.current = null;
+			if (downloadPollResolveRef.current === finish) downloadPollResolveRef.current = null;
+			resolve(value);
+		};
+		downloadPollResolveRef.current = finish;
+		poll = createManagedPoll({
+			intervalMs: 5000,
+			aliveRef: mountedRef,
+			maxMs: durationMs,
+			onTimeout: () => finish(null),
+			run: async () => {
+				try {
+					const result = await checkDownloads();
+					if ((result.installed ?? []).length > 0) {
+						finish(result);
+						return false;
+					}
+				} catch {
+					// 继续轮询
 				}
-			} catch {
-				// 继续轮询
 			}
-			if (Date.now() - started > durationMs) {
-				clearInterval(timer);
-				resolve(null);
-			}
-		}, 5000);
+		});
+		downloadPollRef.current = poll;
+		if (!mountedRef.current) finish(null);
 	});
 
 	/**
@@ -768,47 +1049,77 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		});
 	};
 
-	/** 1.1.6（item 4）：更新 RPC 超时后的后台监视 —— 每 3s 轮进度，done/failed 即补报 + 刷新（上限 10 分钟）。 */
+	/**
+	 * 1.1.6（item 4）：更新 RPC 超时后的后台监视 —— 每 3s 轮进度，done/failed 即补报 + 刷新（上限 10 分钟）。
+	 * 1.2.5（P1-8 / C2）：托管轮询（递归 setTimeout + inFlight + 卸载/可见性清理）；10 分钟到点给明确终态，
+	 * 不再静默停表；重复调用复用同一监视，不叠加多个 interval。
+	 */
 	const watchProgressInBackground = () => {
 		if (typeof updateProgress !== "function") return;
-		const started = Date.now();
-		const timer = setInterval(async () => {
-			try {
-				const snapshot = await updateProgress();
-				if (snapshot) setProgress(snapshot);
+		if (backgroundWatchRef.current && !backgroundWatchRef.current.stopped) return;
+		const poll = createManagedPoll({
+			intervalMs: 3000,
+			aliveRef: mountedRef,
+			maxMs: 600000,
+			onTimeout: () => {
+				if (mountedRef.current) setFeedback({ severity: "warning", message: t("backgroundUpdateWatchTimeout") });
+			},
+			run: async () => {
+				let snapshot = null;
+				try {
+					snapshot = await updateProgress();
+				} catch {
+					return; // 网络抖动继续轮
+				}
+				if (!mountedRef.current) return false;
+				applyProgressSnapshot(snapshot);
 				if (snapshot?.state === "done") {
-					clearInterval(timer);
-					setFeedback({ severity: "success", message: snapshot.summary ?? "后台更新已完成。" });
+					setFeedback({ severity: "success", message: snapshot.summary ?? t("backgroundUpdateDone") });
 					setRequest((value) => value + 1);
-					return;
+					return false;
 				}
 				if (snapshot?.state === "failed") {
-					clearInterval(timer);
-					setFeedback({ severity: "error", message: snapshot.reason ?? "后台更新失败，详见日志。" });
+					setFeedback({ severity: "error", message: snapshot.reason ?? t("backgroundUpdateFailed") });
 					setRequest((value) => value + 1);
-					return;
+					return false;
 				}
-			} catch { /* 网络抖动继续轮 */ }
-			if (Date.now() - started > 600000) clearInterval(timer);
-		}, 3000);
+			}
+		});
+		backgroundWatchRef.current = poll;
+		if (!mountedRef.current) poll.stop();
 	};
 
-	/** 1.1.6（item 4）：浏览器下载落盘的后台监视（15s×40 = 10 分钟），装好后自动提示 + 刷新。 */
+	/**
+	 * 1.1.6（item 4）：浏览器下载落盘的后台监视（15s×40 = 10 分钟），装好后自动提示 + 刷新。
+	 * 1.2.5（P1-8 / C3）：托管轮询；10 分钟到点给明确终态，重复调用复用同一监视。
+	 */
 	const watchBackgroundDownload = (label) => {
 		if (typeof checkDownloads !== "function") return;
-		const started = Date.now();
-		const timer = setInterval(async () => {
-			try {
-				const result = await checkDownloads();
-				if ((result.installed ?? []).length > 0) {
-					clearInterval(timer);
+		if (downloadWatchRef.current && !downloadWatchRef.current.stopped) return;
+		const poll = createManagedPoll({
+			intervalMs: 15000,
+			aliveRef: mountedRef,
+			maxMs: 600000,
+			onTimeout: () => {
+				if (mountedRef.current) setFeedback({ severity: "warning", message: `${label}: ${t("backgroundDownloadWatchTimeout")}` });
+			},
+			run: async () => {
+				let result = null;
+				try {
+					result = await checkDownloads();
+				} catch {
+					return; // 忽略，下一拍再查
+				}
+				if (!mountedRef.current) return false;
+				if ((result?.installed ?? []).length > 0) {
 					setFeedback({ severity: "success", message: `${label}: ${t("dlInstalled")} ${result.installed.join(", ")}。重启 profile 后生效。` });
 					setRequest((value) => value + 1);
-					return;
+					return false;
 				}
-			} catch { /* 忽略 */ }
-			if (Date.now() - started > 600000) clearInterval(timer);
-		}, 15000);
+			}
+		});
+		downloadWatchRef.current = poll;
+		if (!mountedRef.current) poll.stop();
 	};
 
 	/**
@@ -854,7 +1165,13 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			updateAll(targets.map((entry) => entry.packageName));
 			return;
 		}
-		setShadowUpdateTarget({ targets, mode: rehearsal });
+		let mode = rehearsal;
+		// 1.2.5（P2-2 C12）：single 是逐包一场场跑，20+ 个包会变成几十场；批量全量场景直接切 full 并告知。
+		if (mode === "single" && targets.length > SHADOW_MAX_TARGETS) {
+			mode = "full";
+			setFeedback({ severity: "warning", message: t("batchShadowSingleTooMany").replace("{n}", String(SHADOW_MAX_TARGETS)) });
+		}
+		setShadowUpdateTarget({ targets, mode });
 	};
 	/** 1.1.7：切换并持久化预演策略；保存失败回滚选择并如实报错。 */
 	const changeRehearsal = (mode) => {
@@ -915,9 +1232,15 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		const risky = Array.isArray(sources) && sources.some((s) => s && s.authoritative === true && s.official !== true);
 		if (risky && !window.confirm(t("sourcesAuthoritativeConfirm"))) return;
 		return run("sources", () => setSources(sources, risky ? { confirm: true } : null)).then((snapshot) => {
-			if (snapshot) setFeedback({ severity: "success", message: t("sourcesSaved") });
-			// host 保存后已在后台并行重检所有源；延迟 400ms 让"已保存"反馈先渲染，再刷新列表
-			setTimeout(() => refreshAll(), 400);
+			if (!snapshot) return;
+			setFeedback({ severity: "success", message: t("sourcesSaved") });
+			// host 保存后已在后台并行重检所有源；延迟 400ms 让"已保存"反馈先渲染，再刷新列表。
+			// 1.2.5（P3 C9）：定时器纳入托管（卸载清掉），保存失败（snapshot 为空）不再空刷新。
+			const timer = setTimeout(() => {
+				extraTimersRef.current.delete(timer);
+				if (mountedRef.current) refreshAll();
+			}, 400);
+			extraTimersRef.current.add(timer);
 		});
 	};
 
@@ -1179,8 +1502,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 			{/* 更新源面板 */}
 			{showSources ? <SourcesPanel sources={snapshot.sources} save={saveSources} busy={busy !== null} t={t} /> : null}
 
-			{/* 插件市场（轻量：ADP 精选目录 + 一键安装；key 随行内「市场详情」重挂载以接收预置关键词） */}
-			{showMarket ? <MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={marketSearch} marketInstall={marketInstall} marketRehearse={marketRehearse} marketRehearseStatus={marketRehearseStatus} marketCommitInstall={marketCommitInstall} marketRehearseSupport={marketRehearseSupport} restartHarness={restartHarness} busy={busy !== null} t={t} entries={state.status === "ready" ? state.snapshot.entries : []} /> : null}
+			{/* 1.2.5（P2-10 C6）：稳定 key（不再随预置关键词 n 重挂载）；预置关键词由 MarketPanel 内部 effect 同步，entries 空值用模块常量稳定引用 */}
+			{showMarket ? <MarketPanel key="market" initialQuery={marketSeed.q} marketSearch={marketSearch} marketInstall={marketInstall} marketRehearse={marketRehearse} marketRehearseStatus={marketRehearseStatus} marketCommitInstall={marketCommitInstall} marketRehearseSupport={marketRehearseSupport} restartHarness={restartHarness} busy={busy !== null} t={t} entries={state.status === "ready" ? state.snapshot.entries : EMPTY_ENTRIES} /> : null}
 
 			{/* 场景方案（保存/应用插件组合，切换前预览） */}
 			{showScenarios ? <ScenarioPanel
@@ -1212,6 +1535,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 				fixProfile={fixProfile}
 				// v0.8：所有用户安装包（含 file: vendor tgz）都支持事务化卸载
 				managed={snapshot.entries.filter((entry) => entry.origin === "user")}
+				hostForm={hostForm}
 				t={t}
 			/> : null}
 
@@ -1723,7 +2047,11 @@ async function resolveLauncherHealthUrl() {
 }
 
 /** 救援面板：诊断 → 隔离/卸载问题插件 → 修复/重启引擎 → 自动隔离配置 → 启动前自检 → 下载目录。 */
-function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, verifyProfile, fixProfile, managed, t }) {
+function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, verifyProfile, fixProfile, managed, t, hostForm }) {
+	// 1.3.0：桌面形态（页面协议 dsh-app: 或宿主 hostForm==="desktop"，与 shouldTakeOverPluginPage 同口径）
+	// 不启动 3081 体检页：隐藏「🩺 mod 体检」按钮与说明，文案改为提示用启动前自检/诊断。
+	const desktopHost = hostForm === "desktop"
+		|| (typeof window !== "undefined" && window.location !== undefined && String(window.location.protocol ?? "") === "dsh-app:");
 	const [issues, setIssues] = useState(null);
 	const [busy, setBusy] = useState(false);
 	const [feedback, setFeedback] = useState(null);
@@ -1751,7 +2079,7 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 	// 启动器端口可能被 --port / DSH_LAUNCHER_PORT 改到任意端口，因此走 resolveLauncherHealthUrl 动态解析。
 	const openLauncherHealth = async () => {
 		const url = await resolveLauncherHealthUrl();
-		window.open(url, "_blank");
+		window.open(url, "_blank", "noopener,noreferrer");
 	};
 
 	const runDiagnose = async () => {
@@ -1881,12 +2209,12 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 			<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
 				<span style={{ fontSize: 13, fontWeight: 600, color: "var(--dsw-alias-state-error-primary)" }}>🛟 {t("rescueTitle")}</span>
 				<span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-					<button type="button" onClick={openLauncherHealth} disabled={busy} style={buttonStyle}>{t("rescueModHealth")}</button>
+					{desktopHost ? null : <button type="button" onClick={openLauncherHealth} disabled={busy} style={buttonStyle}>{t("rescueModHealth")}</button>}
 					<button type="button" onClick={runDiagnose} disabled={busy} style={buttonStyle}>{t("rescueDiagnose")}</button>
 				</span>
 			</div>
-			<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>{t("rescueModHealthHint")}</p>
-			<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>{t("rescueHint")}</p>
+			{desktopHost ? null : <p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>{t("rescueModHealthHint")}</p>}
+			<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>{t(desktopHost ? "rescueHintDesktop" : "rescueHint")}</p>
 
 			{uninstallTarget !== null ? (
 				<UninstallFlow
@@ -2423,7 +2751,10 @@ function entryInstalled(item, installedNames, justInstalled) {
  * 目录只覆盖一个子集（管理器自身都不在里头）、还要一次拉全量；而 DSH 插件基本都在 npm 上并统一打
  * `dsh-plugin` 关键词 —— 所以改成输入即搜（宿主 `marketSearch` 查 registry 搜索 API），结果分页加载。
  */
-function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, busy, t, entries, initialQuery = "", restartHarness }) {
+// 1.2.5（P2-10 C6）：memo 化 —— 父组件进度 tick 重渲染时，只要 props 引用没变就不重跑市场列表。
+// 1.2.5（P2-10）：内层 memo 化，外层保留普通函数导出（测试/element 校验要求 typeof MarketPanel === "function"，
+// React.memo 返回的是对象；外层包装只做一次浅 props 转发，内层按浅比较跳过重渲染）。
+const MarketPanelInner = React.memo(function MarketPanelInner({ marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, busy, t, entries, initialQuery = "", restartHarness }) {
 	const [query, setQuery] = useState(initialQuery);
 	const [debounced, setDebounced] = useState(initialQuery.trim());
 	const [result, setResult] = useState({ items: [], hasMore: false, source: null, notice: null });
@@ -2466,6 +2797,14 @@ function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehear
 		const timer = setTimeout(() => setDebounced(query.trim()), 300);
 		return () => clearTimeout(timer);
 	}, [query]);
+	// 1.2.5（P2-10 C6）：面板 key 改为稳定值后，外部「查看市场」带新关键词进来要同步到输入框。
+	const appliedInitialQueryRef = useRef(initialQuery);
+	useEffect(() => {
+		if (appliedInitialQueryRef.current === initialQuery) return;
+		appliedInitialQueryRef.current = initialQuery;
+		setQuery(initialQuery);
+		setDebounced(initialQuery.trim());
+	}, [initialQuery]);
 
 	const runSearch = async (text, from = 0) => {
 		const q = text.trim();
@@ -2775,6 +3114,10 @@ function MarketPanel({ marketSearch, marketInstall, marketRehearse, marketRehear
 			) : null}
 		</div>
 	);
+});
+
+function MarketPanel(props) {
+	return <MarketPanelInner {...props} />;
 }
 
 const chipStyle = {
@@ -3439,11 +3782,19 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 	const [test, setTest] = useState(null);
 	const [message, setMessage] = useState(null);
 	const [restarting, setRestarting] = useState(false);
-	const [elapsed, setElapsed] = useState(0);
-	// single 模式：逐包结果（[{ packageName, ok, reason }]）
-	const [results, setResults] = useState([]);
+	// 1.2.5（P2-10 C8）：秒数拆到 <Elapsed> 子组件，弹窗主体不再每 500ms 整体重渲染。
+	const [startedAt, setStartedAt] = useState(() => Date.now());
+	// single 模式：逐包结果（Map<packageName, {packageName, ok, reason}>）；1.2.5（C11）由数组改为 Map，
+	// 渲染时 O(1) 查结果，不再每行 results.find。
+	const [results, setResults] = useState(() => new Map());
+	// 1.2.5（P2-10 C11）：full 最多 200 行目标列表渐进渲染，首屏复用 VISIBLE_ROWS_INITIAL。
+	const [visibleRows, setVisibleRows] = useState(VISIBLE_ROWS_INITIAL);
 	const alive = useRef(true);
-	const startedAt = useRef(Date.now());
+	// 1.2.5（P1-8）：重试时优先 attach 宿主仍在跑的 key —— 把本次启动过的 key / 已通过结果放 ref。
+	const runRef = useRef({ shadowKey: "", singleKeys: new Set() });
+	const lastPassedRef = useRef(new Map());
+	// 1.2.5（P3 C7）：提交/重试的同步重入守卫（render 闭包里的 phase 可能滞后于两次快速点击）。
+	const submittingRef = useRef(false);
 	useEffect(() => () => {
 		alive.current = false;
 	}, []);
@@ -3453,21 +3804,8 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [phase]);
 	useEffect(() => {
-		if (phase !== "shadow") return undefined;
-		// setTimeout 自续而非 setInterval：受限沙箱（jsdom/vm）只保证 setTimeout（1.1.5 实测）。
-		let stopped = false;
-		let timer = null;
-		const tick = () => {
-			if (stopped || !alive.current) return;
-			setElapsed(Math.round((Date.now() - startedAt.current) / 1000));
-			timer = setTimeout(tick, 500);
-		};
-		timer = setTimeout(tick, 500);
-		return () => {
-			stopped = true;
-			if (timer !== null) clearTimeout(timer);
-		};
-	}, [phase]);
+		setVisibleRows(VISIBLE_ROWS_INITIAL);
+	}, [targets.length]);
 
 	const isSingle = !installMode && mode === "single";
 	const isFull = !installMode && mode === "full";
@@ -3482,21 +3820,53 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 	 * 这里拿到 pass 后先核对宿主张贴的 spec 是否覆盖本批每个目标；覆盖不了就判失败，让用户重试。
 	 * （全环境预演的 spec 是整份依赖集汇总，不做逐包覆盖核对——宿主侧按目标组做单飞保护。）
 	 */
+	/**
+	 * 1.2.5（P1-9 / C10）：组合预演含 link:/workspace: 包时，宿主会跳过本地依赖并在 spec 里追加
+	 * 「（已跳过本地依赖：a、b）」后缀（lib/index.js:4945），targets 仍含这些请求名。
+	 * 覆盖判定优先级：宿主显式 covered → 宿主 targets（1.2.5 宿主已改为实际覆盖集）→ 旧宿主只给 spec 时
+	 * 再解析后缀（全环境后缀为「已跳过本地/非 registry 依赖」）。后端点名覆盖的包仍按 name@ 核对。
+	 */
+	const parseSkippedSuffix = (spec) => {
+		const match = typeof spec === "string" ? spec.match(/（已跳过[^）]*：([^）]*)）/u) : null;
+		if (!match) return [];
+		return match[1].split(/[、,，]/u).map((name) => name.trim()).filter(Boolean);
+	};
 	const specCoversTargets = (current, wanted = targets) => {
 		if (isFull) return true;
+		const wantedNames = wanted.map((entry) => entry.packageName);
+		const toNameList = (value) => {
+			if (!Array.isArray(value)) return null;
+			const names = value.map((item) => (typeof item === "string" ? item : item?.packageName)).filter((name) => typeof name === "string" && name !== "");
+			return names.length > 0 ? names : null;
+		};
+		const skipped = parseSkippedSuffix(current?.spec);
+		// 1) 宿主显式给出实际覆盖集（1.2.5 约定；字段缺失时退回后面的判定）
+		const covered = toNameList(current?.covered);
+		if (covered !== null) return wantedNames.every((name) => covered.includes(name) || skipped.includes(name));
+		// 2) 宿主 targets：1.2.5 宿主改为只列实际覆盖/可预演的包名，优先于解析 spec 文本
+		const hostTargets = toNameList(current?.targets);
+		if (hostTargets !== null) {
+			// 兼容 1.2.4 宿主：targets 仍含被跳过的请求名 → 用 spec 后缀剔除被跳过项后再核对；
+			// 已通过的单包/组合必须有 name@ 出现在 spec 里，避免旧批次 pass 蒙混过关。
+			const spec = typeof current?.spec === "string" ? current.spec : "";
+			if (spec === "") return wantedNames.every((name) => hostTargets.includes(name) || skipped.includes(name));
+			const effective = skipped.length > 0 ? hostTargets.filter((name) => !skipped.includes(name)) : hostTargets;
+			return wantedNames.every((name) => skipped.includes(name) || (effective.includes(name) && spec.includes(`${name}@`)));
+		}
 		const spec = typeof current?.spec === "string" ? current.spec : "";
 		if (spec === "") return true; // 宿主没贴 spec（老版本）——不阻断，交给宿主的单飞保护
-		return wanted.every((entry) => spec.includes(`${entry.packageName}@`));
+		const base = spec.replace(/（已跳过[^）]*）/gu, "");
+		return wantedNames.every((name) => skipped.includes(name) || base.includes(`${name}@`));
 	};
 
-	/** 轮询一个已启动的预演直到离开 running（或超时）。 */
+	/** 轮询一个已启动的预演直到离开 running（或超时）。1.2.5（P1-8）：可中断等待 + 单拍 RPC 退避重试。 */
 	const waitShadow = async (key, initial, budgetMs) => {
 		let current = initial;
 		const deadline = Date.now() + budgetMs;
-		while (current?.state === "running" && Date.now() < deadline) {
-			await new Promise((resolve) => setTimeout(resolve, 1500));
+		while (current?.state === "running" && Date.now() < deadline && alive.current) {
+			await sleepVisible(1500, alive);
 			if (!alive.current) return current;
-			current = await modShadowTestStatus(key);
+			current = await pollRpcWithRetry(() => modShadowTestStatus(key), alive);
 			if (alive.current) setTest(current);
 		}
 		return current;
@@ -3505,20 +3875,40 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 	/** single 模式：逐个包独立预演（每包一个隔离环境），逐包记录通过/失败。 */
 	const runSingleTargets = async () => {
 		const collected = [];
+		// 1.2.5（P1-8）：重试时沿用上一次已通过的包，不重跑；宿主仍在跑的包优先 attach 状态轮询。
+		for (const entry of targets) {
+			if (lastPassedRef.current.has(entry.packageName)) collected.push({ packageName: entry.packageName, ok: true, reason: null });
+		}
 		for (let i = 0; i < targets.length; i += 1) {
 			if (!alive.current) return;
 			const entry = targets[i];
+			if (lastPassedRef.current.has(entry.packageName)) continue;
 			setMessage(t("shadowUpdateSingleProgress").replace("{i}", String(i + 1)).replace("{n}", String(targets.length)).replace("{pkg}", entry.packageName));
-			let current;
+			let current = null;
 			try {
-				// 恒传第二个参数（null）：宿主 remote 描述符要求 2 个参数，少传会被 arity 校验拒掉
-				current = await modShadowTest(entry.packageName, null);
+				if (runRef.current.singleKeys.has(entry.packageName)) {
+					// 重试：先看宿主是否仍在跑同一 key / 已有通过结论，能续就续，不重开一场
+					try {
+						const existing = await pollRpcWithRetry(() => modShadowTestStatus(entry.packageName), alive);
+						if (existing?.state === "running") current = existing;
+						else if (existing?.state === "pass" && specCoversTargets(existing, [entry])) current = existing;
+					} catch { /* 查不到状态就重新发起 */ }
+				}
+				if (current === null) {
+					runRef.current.singleKeys.add(entry.packageName);
+					// 恒传第二个参数（null）：宿主 remote 描述符要求 2 个参数，少传会被 arity 校验拒掉
+					current = await modShadowTest(entry.packageName, null);
+				}
 			} catch (error) {
 				current = { state: "fail", reason: String(error?.message ?? error) };
 			}
 			if (!alive.current) return;
 			setTest(current);
-			current = await waitShadow(entry.packageName, current, 240000);
+			try {
+				current = await waitShadow(entry.packageName, current, 240000);
+			} catch (error) {
+				current = { state: "fail", reason: String(error?.message ?? error) };
+			}
 			if (!alive.current) return;
 			// 同样的 H1 保护：pass 必须覆盖本包目标版本，否则是上一场的过期结果
 			const stale = current?.state === "pass" && !specCoversTargets(current, [entry]);
@@ -3527,38 +3917,63 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 				: stale ? t("shadowUpdateStaleSpec")
 					: current?.state === "running" ? t("shadowTestTimeout") : (current?.reason ?? t("selfUpdateTestFailed"));
 			collected.push({ packageName: entry.packageName, ok, reason });
-			setResults(collected.slice());
+			if (ok) lastPassedRef.current.set(entry.packageName, true);
+			setResults(new Map(collected.map((item) => [item.packageName, item])));
 			if (stale) setTest({ ...current, reason: t("shadowUpdateStaleSpec") });
+			if (!ok) {
+				// 1.2.5（P2-2 C12）：single 中途失败早停 —— 不再把剩余包逐个跑满 240s；
+				// 未预演的包明确标注跳过，不参与「更新通过的包」。
+				const remaining = targets.slice(i + 1).filter((item) => !lastPassedRef.current.has(item.packageName));
+				for (const rest of remaining) collected.push({ packageName: rest.packageName, ok: false, reason: t("shadowUpdateSkippedAfterFailure") });
+				if (remaining.length > 0) setResults(new Map(collected.map((item) => [item.packageName, item])));
+				break;
+			}
 		}
 		if (!alive.current) return;
 		setMessage(null);
 		const passed = collected.filter((item) => item.ok).length;
-		setPhase(passed === collected.length ? "pass" : passed > 0 ? "partial" : "fail");
+		setPhase(passed === collected.length && collected.length === targets.length ? "pass" : passed > 0 ? "partial" : "fail");
 	};
 
-	/** 1.2.4（W14）市场安装预演：开始预演 → 轮询状态 → 通过才允许「立即安装」。 */
+	/**
+	 * 1.2.4（W14）市场安装预演：开始预演 → 轮询状态 → 通过才允许「立即安装」。
+	 * 1.2.5（P1-8）：重试先按 ref 里的 key attach 宿主仍在跑的预演，不再盲调 marketRehearse 撞 rehearsal-busy；
+	 * 等待可中断、单拍 RPC 退避重试、超时给明确失败原因。
+	 */
 	const runRehearse = async () => {
 		if (typeof marketRehearse !== "function" || typeof marketRehearseStatus !== "function") {
 			setPhase("error");
 			setMessage(t("marketRehearseUnavailable"));
 			return;
 		}
-		startedAt.current = Date.now();
-		setElapsed(0);
+		setStartedAt(Date.now());
 		setPhase("shadow");
 		setMessage(null);
 		setTest(null);
-		setResults([]);
+		setResults(new Map());
 		try {
-			let current = await marketRehearse(target);
+			let current = null;
+			const priorKey = typeof runRef.current.marketKey === "string" ? runRef.current.marketKey : "";
+			if (priorKey !== "") {
+				try {
+					const existing = await pollRpcWithRetry(() => marketRehearseStatus(priorKey), alive);
+					if (existing?.state === "running" || existing?.state === "pass") current = existing;
+				} catch { /* 原 key 已不可查 → 重新发起 */ }
+			}
+			if (current === null) {
+				current = await marketRehearse(target);
+				if (!alive.current) return;
+				const freshKey = typeof current?.key === "string" ? current.key : "";
+				if (freshKey !== "") runRef.current.marketKey = freshKey;
+			}
 			if (!alive.current) return;
 			setTest(current);
-			const key = typeof current?.key === "string" ? current.key : "";
+			const key = typeof current?.key === "string" && current.key !== "" ? current.key : priorKey;
 			const deadline = Date.now() + 240000;
-			while (current?.state === "running" && Date.now() < deadline && key !== "") {
-				await new Promise((resolve) => setTimeout(resolve, 1500));
+			while (current?.state === "running" && Date.now() < deadline && key !== "" && alive.current) {
+				await sleepVisible(1500, alive);
 				if (!alive.current) return;
-				current = await marketRehearseStatus(key);
+				current = await pollRpcWithRetry(() => marketRehearseStatus(key), alive);
 				if (alive.current) setTest(current);
 			}
 			if (!alive.current) return;
@@ -3575,50 +3990,72 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 		}
 	};
 
+	// 1.2.5（P1-8）：重试/双击的同步在途守卫 —— 上一场 runShadow 还没 await 完时不再发起第二场。
+	const runInFlightRef = useRef(false);
 	const runShadow = async () => {
-		if (installMode) {
-			await runRehearse();
-			return;
-		}
-		if (typeof modShadowTest !== "function" || typeof modShadowTestStatus !== "function") {
-			setPhase("error");
-			setMessage(t("selfUpdateUnavailable"));
-			return;
-		}
-		startedAt.current = Date.now();
-		setElapsed(0);
-		setPhase("shadow");
-		setMessage(null);
-		setTest(null);
-		setResults([]);
+		if (runInFlightRef.current) return;
+		runInFlightRef.current = true;
 		try {
-			if (isSingle) {
-				await runSingleTargets();
+			if (installMode) {
+				await runRehearse();
 				return;
 			}
-			const request = targets.length === 1 && !isFull ? names[0] : names;
-			const options = isFull ? { mode: "full" } : null;
-			let current = await modShadowTest(request, options);
-			if (!alive.current) return;
-			setTest(current);
-			// 全环境首次装整份依赖集可能要几分钟 → 预算放宽到 7 分钟（宿主侧默认 6 分钟）
-			current = await waitShadow(shadowKey, current, isFull ? 420000 : 360000);
-			if (!alive.current) return;
-			if (current?.state === "running") {
-				setPhase("fail");
-				setTest({ ...current, reason: t("shadowTestTimeout") });
+			if (typeof modShadowTest !== "function" || typeof modShadowTestStatus !== "function") {
+				setPhase("error");
+				setMessage(t("selfUpdateUnavailable"));
 				return;
 			}
-			if (current?.state === "pass" && !specCoversTargets(current)) {
-				setPhase("fail");
-				setTest({ ...current, reason: t("shadowUpdateStaleSpec") });
-				return;
+			setStartedAt(Date.now());
+			setPhase("shadow");
+			setMessage(null);
+			setTest(null);
+			setResults(new Map());
+			try {
+				if (isSingle) {
+					await runSingleTargets();
+					return;
+				}
+				const request = targets.length === 1 && !isFull ? names[0] : names;
+				const options = isFull ? { mode: "full" } : null;
+				let current = null;
+				// 重试优先 attach 上一次的 key：宿主仍在跑就续轮询，已通过且覆盖本批就直接用，不重开
+				if (runRef.current.shadowKey === shadowKey) {
+					try {
+						const existing = await pollRpcWithRetry(() => modShadowTestStatus(shadowKey), alive);
+						if (!alive.current) return;
+						if (existing?.state === "running" || (existing?.state === "pass" && specCoversTargets(existing))) {
+							current = existing;
+							setTest(existing);
+						}
+					} catch { /* 查不到就重新发起 */ }
+				}
+				if (current === null) {
+					runRef.current.shadowKey = shadowKey;
+					current = await modShadowTest(request, options);
+					if (!alive.current) return;
+					setTest(current);
+				}
+				// 全环境首次装整份依赖集可能要几分钟 → 预算放宽到 7 分钟（宿主侧默认 6 分钟）
+				current = await waitShadow(shadowKey, current, isFull ? 420000 : 360000);
+				if (!alive.current) return;
+				if (current?.state === "running") {
+					setPhase("fail");
+					setTest({ ...current, reason: t("shadowTestTimeout") });
+					return;
+				}
+				if (current?.state === "pass" && !specCoversTargets(current)) {
+					setPhase("fail");
+					setTest({ ...current, reason: t("shadowUpdateStaleSpec") });
+					return;
+				}
+				setPhase(current?.state === "pass" ? "pass" : "fail");
+			} catch (error) {
+				if (!alive.current) return;
+				setPhase("error");
+				setMessage(String(error?.message ?? error));
 			}
-			setPhase(current?.state === "pass" ? "pass" : "fail");
-		} catch (error) {
-			if (!alive.current) return;
-			setPhase("error");
-			setMessage(String(error?.message ?? error));
+		} finally {
+			runInFlightRef.current = false;
 		}
 	};
 
@@ -3629,57 +4066,63 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 	}, []);
 
 	/** 本次允许更新的包：single 模式只含通过的包；其余模式整批。 */
-	const passedNames = () => (isSingle ? results.filter((item) => item.ok).map((item) => item.packageName) : names);
+	const passedNames = () => (isSingle ? Array.from(results.values()).filter((item) => item.ok).map((item) => item.packageName) : names);
 
 	const confirmUpdate = async (namesOverride) => {
-		if (phase === "updating") return; // 防御性重入守卫（按钮会随 phase 卸载，这里再兜一层）
-		if (installMode) {
-			// 提交安装：沿用同一份预演制品（宿主侧按 key 取回并校验是否过期/变更）。
-			const key = typeof test?.key === "string" ? test.key : "";
-			if (key === "") {
-				setPhase("error");
-				setMessage(t("marketRehearseStale"));
-				return;
-			}
-			setPhase("updating");
-			setMessage(t("marketRehearseInstalling"));
-			try {
-				const outcome = await marketCommitInstall(key);
-				if (!alive.current) return;
-				if (outcome && (outcome.status === "installed" || outcome.status === "already-installed")) {
-					setPhase("done");
-					setMessage(outcome.message ?? t("shadowUpdateDoneHint"));
-					if (typeof onInstalled === "function") onInstalled(outcome);
+		// 1.2.5（P3 C7）：同步 ref 重入守卫 —— render 闭包里的 phase 可能滞后于快速双击/并发调用。
+		if (submittingRef.current || phase === "updating") return;
+		submittingRef.current = true;
+		try {
+			if (installMode) {
+				// 提交安装：沿用同一份预演制品（宿主侧按 key 取回并校验是否过期/变更）。
+				const key = typeof test?.key === "string" ? test.key : "";
+				if (key === "") {
+					setPhase("error");
+					setMessage(t("marketRehearseStale"));
 					return;
 				}
-				setPhase("error");
-				setMessage(outcome?.message || t("marketRehearseCommitFailed"));
+				setPhase("updating");
+				setMessage(t("marketRehearseInstalling"));
+				try {
+					const outcome = await marketCommitInstall(key);
+					if (!alive.current) return;
+					if (outcome && (outcome.status === "installed" || outcome.status === "already-installed")) {
+						setPhase("done");
+						setMessage(outcome.message ?? t("shadowUpdateDoneHint"));
+						if (typeof onInstalled === "function") onInstalled(outcome);
+						return;
+					}
+					setPhase("error");
+					setMessage(outcome?.message || t("marketRehearseCommitFailed"));
+				} catch (error) {
+					if (!alive.current) return;
+					setPhase("error");
+					setMessage(String(error?.message ?? error));
+				}
+				return;
+			}
+			const wanted = Array.isArray(namesOverride) && namesOverride.length > 0 ? namesOverride : passedNames();
+			if (wanted.length === 0) return;
+			setPhase("updating");
+			setMessage(t("shadowUpdateUpdating"));
+			try {
+				const outcome = await runUpdate(wanted);
+				if (!alive.current) return;
+				// 1.1.6（复核修复 M2）：更新本身失败要说出来 —— 之前无论成败都显示「已更新」。
+				if (outcome && outcome.ok === false) {
+					setPhase("error");
+					setMessage(outcome.message || t("shadowUpdateUpdateFailed"));
+					return;
+				}
+				setPhase("done");
+				setMessage(t("shadowUpdateDoneHint"));
 			} catch (error) {
 				if (!alive.current) return;
 				setPhase("error");
 				setMessage(String(error?.message ?? error));
 			}
-			return;
-		}
-		const wanted = Array.isArray(namesOverride) && namesOverride.length > 0 ? namesOverride : passedNames();
-		if (wanted.length === 0) return;
-		setPhase("updating");
-		setMessage(t("shadowUpdateUpdating"));
-		try {
-			const outcome = await runUpdate(wanted);
-			if (!alive.current) return;
-			// 1.1.6（复核修复 M2）：更新本身失败要说出来 —— 之前无论成败都显示「已更新」。
-			if (outcome && outcome.ok === false) {
-				setPhase("error");
-				setMessage(outcome.message || t("shadowUpdateUpdateFailed"));
-				return;
-			}
-			setPhase("done");
-			setMessage(t("shadowUpdateDoneHint"));
-		} catch (error) {
-			if (!alive.current) return;
-			setPhase("error");
-			setMessage(String(error?.message ?? error));
+		} finally {
+			submittingRef.current = false;
 		}
 	};
 
@@ -3754,28 +4197,45 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 						)}
 					</span>
 					<span data-shadow-update-dialog-state style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, color: stateColor }}>
-						{busyTesting ? `${installMode ? t("marketRehearseTesting") : t("selfUpdateTesting")} ${elapsed}s` : pass ? t("selfUpdateTestPassed") : partial ? t("shadowUpdatePartial") : phase === "fail" ? t("selfUpdateTestFailed") : phase === "updating" ? (installMode ? t("marketRehearseInstallingShort") : t("shadowUpdateUpdating")) : phase === "done" ? t("shadowUpdateDone") : t("selfUpdateErrorShort")}
+						{busyTesting ? (
+							<Elapsed active startedAt={startedAt} label={installMode ? t("marketRehearseTesting") : t("selfUpdateTesting")} />
+						) : pass ? t("selfUpdateTestPassed") : partial ? t("shadowUpdatePartial") : phase === "fail" ? t("selfUpdateTestFailed") : phase === "updating" ? (installMode ? t("marketRehearseInstallingShort") : t("shadowUpdateUpdating")) : phase === "done" ? t("shadowUpdateDone") : t("selfUpdateErrorShort")}
 					</span>
 				</div>
 
+				{/* 1.2.5（P2-2 C12 / P2-10 C11）：场次预估 + 目标列表渐进渲染（首屏 VISIBLE_ROWS_INITIAL 行）。 */}
+				{!installMode ? (
+					<div data-shadow-session-estimate style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>
+						{t("shadowUpdateSessionEstimate").replace("{n}", String(isSingle ? targets.length : 1)).replace("{min}", String(isFull ? 7 : 4))}
+					</div>
+				) : null}
 				{!installMode && targets.length > 1 ? (
-					<ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2, maxHeight: 132, overflowY: "auto" }}>
-						{targets.map((entry) => {
-							const result = results.find((item) => item.packageName === entry.packageName);
-							return (
-								<li key={entry.packageName} style={{ fontSize: 11.5, color: result !== undefined && !result.ok ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }}>
-									{isSingle && result !== undefined ? <span aria-hidden="true" style={{ marginRight: 4 }}>{result.ok ? "✓" : "✕"}</span> : null}
-									<code style={{ fontFamily: "var(--ds-font-family-code)" }}>{entry.packageName}</code> {entry.installedVersion ?? "?"} → {entry.latestVersion ?? "?"}
-									{result !== undefined && !result.ok && result.reason ? <span style={{ marginLeft: 4, color: "var(--dsw-alias-state-error-primary)" }}>（{result.reason}）</span> : null}
-								</li>
-							);
-						})}
-					</ul>
+					<>
+						<ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2, maxHeight: 132, overflowY: "auto" }}>
+							{targets.slice(0, visibleRows).map((entry) => {
+								const result = results.get(entry.packageName);
+								return (
+									<li key={entry.packageName} style={{ fontSize: 11.5, color: result !== undefined && !result.ok ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }}>
+										{isSingle && result !== undefined ? <span aria-hidden="true" style={{ marginRight: 4 }}>{result.ok ? "✓" : "✕"}</span> : null}
+										<code style={{ fontFamily: "var(--ds-font-family-code)" }}>{entry.packageName}</code> {entry.installedVersion ?? "?"} → {entry.latestVersion ?? "?"}
+										{result !== undefined && !result.ok && result.reason ? <span style={{ marginLeft: 4, color: "var(--dsw-alias-state-error-primary)" }}>（{result.reason}）</span> : null}
+									</li>
+								);
+							})}
+						</ul>
+						{targets.length > visibleRows ? (
+							<button type="button" data-shadow-target-more onClick={() => setVisibleRows((current) => current + VISIBLE_ROWS_STEP)}
+								style={{ ...buttonStyle, alignSelf: "flex-start", fontSize: 11.5 }}>
+								{t("showMoreRows").replace("{n}", String(targets.length - visibleRows))}
+							</button>
+						) : null}
+					</>
 				) : null}
 
 				<div data-shadow-update-phases style={{ display: "flex", flexDirection: "column", gap: 6 }}>
 					{PHASES.map(([id, labelKey], index) => {
-						const done = phaseOf(id)?.ok === true || (pass && index < 6);
+						const step = phaseOf(id);
+						const done = step?.ok === true || (pass && index < 6);
 						const active = busyTesting && id === currentPhase;
 						const failed = (phase === "fail" || phase === "error") && id === currentPhase;
 						return (
@@ -3783,7 +4243,7 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 								<span aria-hidden="true" style={{ width: 16, textAlign: "center" }}>{failed ? "✕" : done ? "✓" : active ? "◐" : "○"}</span>
 								<span style={{ minWidth: 72 }}>{t(labelKey)}</span>
 								{active ? <span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateRunningNow")}</span> : null}
-								{phaseOf(id) !== null && Number.isFinite(phaseOf(id).ms) ? <span style={{ color: "var(--dsw-alias-label-tertiary)", marginLeft: "auto" }}>{Math.round(phaseOf(id).ms / 100) / 10}s</span> : null}
+								{step !== null && Number.isFinite(step.ms) ? <span style={{ color: "var(--dsw-alias-label-tertiary)", marginLeft: "auto" }}>{Math.round(step.ms / 100) / 10}s</span> : null}
 							</div>
 						);
 					})}
@@ -3811,9 +4271,9 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 							{installMode ? t("marketRehearseInstallNow") : t("shadowUpdateNow")}
 						</button>
 					) : partial ? (
-						<button type="button" data-shadow-update-partial onClick={() => void confirmUpdate(results.filter((item) => item.ok).map((item) => item.packageName))} disabled={phase === "updating"}
+						<button type="button" data-shadow-update-partial onClick={() => void confirmUpdate(passedNames())} disabled={phase === "updating"}
 							style={{ ...buttonStyle, fontWeight: 700, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "transparent", color: "#fff" }}>
-							{t("shadowUpdatePartialNow").replace("{n}", String(results.filter((item) => item.ok).length))}
+							{t("shadowUpdatePartialNow").replace("{n}", String(passedNames().length))}
 						</button>
 					) : phase === "fail" || phase === "error" ? (
 						<button type="button" data-shadow-update-retry onClick={() => void runShadow()} style={buttonStyle}>{t("selfUpdateRetry")}</button>
@@ -3842,62 +4302,66 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 	const [phase, setPhase] = useState("testing"); // testing | pass | fail | installing | done | error
 	const [test, setTest] = useState(null);
 	const [message, setMessage] = useState(null);
-	const [elapsed, setElapsed] = useState(0);
+	// 1.2.5（P2-10 C8）：秒数拆到 <Elapsed> 子组件，弹窗主体不再每 500ms 整体重渲染。
+	const [startedAt, setStartedAt] = useState(() => Date.now());
 	const alive = useRef(true);
-	const startedAt = useRef(Date.now());
+	// 1.2.5（P1-8 / P3 C7）：在途守卫与「已启动过预演」标记 —— 重试优先续轮询宿主仍在跑的那一场。
+	const runInFlightRef = useRef(false);
+	const testStartedRef = useRef(false);
+	const installingRef = useRef(false);
 	useEffect(() => () => {
 		alive.current = false;
 	}, []);
-	useEffect(() => {
-		if (phase !== "testing") return undefined;
-		// 用 setTimeout 自续而不是 setInterval：客户端 bundle 可能跑在受限沙箱（jsdom/vm）里，
-		// 那里只保证了 setTimeout，setInterval 不一定存在（1.1.5 的 jsdom 测试就这么炸过）。
-		let stopped = false;
-		let timer = null;
-		const tick = () => {
-			if (stopped || !alive.current) return;
-			setElapsed(Math.round((Date.now() - startedAt.current) / 1000));
-			timer = setTimeout(tick, 500);
-		};
-		timer = setTimeout(tick, 500);
-		return () => {
-			stopped = true;
-			if (timer !== null) clearTimeout(timer);
-		};
-	}, [phase]);
 
 	const runTest = async () => {
-		if (typeof selfUpdateTest !== "function" || typeof selfUpdateTestStatus !== "function") {
-			setPhase("error");
-			setMessage(t("selfUpdateUnavailable"));
-			return;
-		}
-		startedAt.current = Date.now();
-		setElapsed(0);
-		setPhase("testing");
-		setMessage(null);
+		if (runInFlightRef.current) return;
+		runInFlightRef.current = true;
 		try {
-			let current = await selfUpdateTest();
-			if (!alive.current) return;
-			setTest(current);
-			const deadline = Date.now() + 240000;
-			while (current?.state === "running" && Date.now() < deadline) {
-				await new Promise((resolve) => setTimeout(resolve, 1200));
-				if (!alive.current) return;
-				current = await selfUpdateTestStatus();
-				if (alive.current) setTest(current);
-			}
-			if (!alive.current) return;
-			if (current?.state === "running") {
-				setPhase("fail");
-				setTest({ ...current, reason: t("selfUpdateTimeout") });
+			if (typeof selfUpdateTest !== "function" || typeof selfUpdateTestStatus !== "function") {
+				setPhase("error");
+				setMessage(t("selfUpdateUnavailable"));
 				return;
 			}
-			setPhase(current?.state === "pass" ? "pass" : "fail");
-		} catch (error) {
-			if (!alive.current) return;
-			setPhase("error");
-			setMessage(String(error?.message ?? error));
+			setStartedAt(Date.now());
+			setPhase("testing");
+			setMessage(null);
+			setTest(null);
+			try {
+				let current = null;
+				// 1.2.5（P1-8）：重试先 attach —— 宿主仍在跑/已有通过结论就续轮询，不重开一场预演
+				if (testStartedRef.current) {
+					try {
+						const existing = await pollRpcWithRetry(() => selfUpdateTestStatus(), alive);
+						if (existing?.state === "running" || existing?.state === "pass") current = existing;
+					} catch { /* 查不到就重新发起 */ }
+				}
+				if (current === null) {
+					testStartedRef.current = true;
+					current = await selfUpdateTest();
+					if (!alive.current) return;
+				}
+				setTest(current);
+				const deadline = Date.now() + 240000;
+				while (current?.state === "running" && Date.now() < deadline && alive.current) {
+					await sleepVisible(1200, alive);
+					if (!alive.current) return;
+					current = await pollRpcWithRetry(() => selfUpdateTestStatus(), alive);
+					if (alive.current) setTest(current);
+				}
+				if (!alive.current) return;
+				if (current?.state === "running") {
+					setPhase("fail");
+					setTest({ ...current, reason: t("selfUpdateTimeout") });
+					return;
+				}
+				setPhase(current?.state === "pass" ? "pass" : "fail");
+			} catch (error) {
+				if (!alive.current) return;
+				setPhase("error");
+				setMessage(String(error?.message ?? error));
+			}
+		} finally {
+			runInFlightRef.current = false;
 		}
 	};
 
@@ -3908,7 +4372,9 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 	}, []);
 
 	const install = async () => {
+		if (installingRef.current) return;
 		if (typeof selfUpdatePrepare !== "function" || typeof selfUpdateDecide !== "function") return;
+		installingRef.current = true;
 		setPhase("installing");
 		setMessage(t("selfUpdateInstalling"));
 		try {
@@ -3927,6 +4393,8 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 			if (!alive.current) return;
 			setPhase("error");
 			setMessage(String(error?.message ?? error));
+		} finally {
+			installingRef.current = false;
 		}
 	};
 
@@ -3962,7 +4430,7 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 						{hasPending ? <> → <code style={{ fontFamily: "var(--ds-font-family-code)" }}>{data.pending.targetVersion}</code></> : null}
 					</span>
 					<span data-self-update-dialog-state style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, color: stateColor }}>
-						{busyTesting ? `${t("selfUpdateTesting")} ${elapsed}s` : pass ? t("selfUpdateTestPassed") : phase === "fail" ? t("selfUpdateTestFailed") : phase === "installing" ? t("selfUpdateInstallingShort") : phase === "done" ? t("selfUpdateDone") : t("selfUpdateErrorShort")}
+						{busyTesting ? <Elapsed active startedAt={startedAt} label={t("selfUpdateTesting")} /> : pass ? t("selfUpdateTestPassed") : phase === "fail" ? t("selfUpdateTestFailed") : phase === "installing" ? t("selfUpdateInstallingShort") : phase === "done" ? t("selfUpdateDone") : t("selfUpdateErrorShort")}
 					</span>
 				</div>
 
@@ -3972,7 +4440,8 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 
 				<div data-self-update-phases style={{ display: "flex", flexDirection: "column", gap: 6 }}>
 					{PHASES.map(([id, labelKey], index) => {
-						const done = phaseOf(id)?.ok === true || (pass && index < 6);
+						const step = phaseOf(id);
+						const done = step?.ok === true || (pass && index < 6);
 						const active = busyTesting && id === currentPhase;
 						const failed = (phase === "fail" || phase === "error") && id === currentPhase;
 						return (
@@ -3980,7 +4449,7 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 								<span aria-hidden="true" style={{ width: 16, textAlign: "center" }}>{failed ? "✕" : done ? "✓" : active ? "◐" : "○"}</span>
 								<span style={{ minWidth: 72 }}>{t(labelKey)}</span>
 								{active ? <span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateRunningNow")}</span> : null}
-								{phaseOf(id) !== null && Number.isFinite(phaseOf(id).ms) ? <span style={{ color: "var(--dsw-alias-label-tertiary)", marginLeft: "auto" }}>{Math.round(phaseOf(id).ms / 100) / 10}s</span> : null}
+								{step !== null && Number.isFinite(step.ms) ? <span style={{ color: "var(--dsw-alias-label-tertiary)", marginLeft: "auto" }}>{Math.round(step.ms / 100) / 10}s</span> : null}
 							</div>
 						);
 					})}
@@ -4126,7 +4595,7 @@ function PluginManagerProPage(props) {
 			setBusy(null);
 		}
 	};
-	const entries = snapshot !== null ? snapshot.entries : [];
+	const entries = snapshot !== null ? snapshot.entries : EMPTY_ENTRIES;
 
 	return (
 		// 关键：main 面板不会替本页滚动，页面自己必须是滚动容器
@@ -4164,7 +4633,7 @@ function PluginManagerProPage(props) {
 
 			{tab === "market" ? (
 				<TabBoundary>
-					<MarketPanel key={marketSeed.n} initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} marketRehearse={props.marketRehearse} marketRehearseStatus={props.marketRehearseStatus} marketCommitInstall={props.marketCommitInstall} marketRehearseSupport={props.marketRehearseSupport} restartHarness={props.restartHarness} busy={busy !== null} t={t} entries={entries} />
+					<MarketPanel key="market" initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} marketRehearse={props.marketRehearse} marketRehearseStatus={props.marketRehearseStatus} marketCommitInstall={props.marketCommitInstall} marketRehearseSupport={props.marketRehearseSupport} restartHarness={props.restartHarness} busy={busy !== null} t={t} entries={entries} />
 				</TabBoundary>
 			) : null}
 
@@ -4204,6 +4673,7 @@ function PluginManagerProPage(props) {
 							verifyProfile={props.verifyProfile}
 							fixProfile={props.fixProfile}
 							managed={entries.filter((entry) => entry.origin === "user")}
+							hostForm={props.hostForm}
 							t={t}
 						/>}
 				</TabBoundary>
@@ -4331,6 +4801,8 @@ const zh = {
 	shadowUpdateRestartQueued: "已请求重启引擎；若页面断连，请稍后刷新。",
 	shadowUpdateCombinedCount: "{n} 个包（组合预演）",
 	shadowUpdateStaleSpec: "上一批预演还在跑且目标不同，本结果不可信；稍后重试。",
+	shadowUpdateSkippedAfterFailure: "前一个包预演失败，已提前停止后续包。",
+	shadowUpdateSessionEstimate: "预计 {n} 场预演，约 {min} 分钟起（单包预演较慢，组合/全环境更快）。",
 	shadowUpdateUpdateFailed: "更新未返回结果，请看进度块后重试。",
 	shadowUpdateUnavailable: "宿主没有预演 RPC，已直接更新。",
 	shadowUpdateKeepInBackground: "收进后台",
@@ -4342,6 +4814,7 @@ const zh = {
 	batchShadowUpdate: "预演并更新所选",
 	batchShadowUpdateHint: "先把所选包放进同一个隔离环境组合预演（一起装一遍、起一遍），通过后一键更新",
 	batchShadowUpdateLimit: "组合预演最多 {n} 个包，请减少勾选。",
+	batchShadowSingleTooMany: "single（逐包）预演超过 {n} 个包会太慢，已改用全环境预演。",
 	batchShadowStaleSelect: "所选包已无待更新项，勾选已清空。",
 	batchCancel: "取消选择",
 	// 1.1.7：批量更新统一改成「先预演后更新」+ 用户可设预演策略
@@ -4365,6 +4838,11 @@ const zh = {
 	progressDone: "更新完成",
 	progressFailed: "更新失败",
 	progressDismiss: "收起（下次更新会再出现）",
+	// 1.2.5（P1-8）：后台监视的明确终态文案（不再静默停表）
+	backgroundUpdateDone: "后台更新已完成。",
+	backgroundUpdateFailed: "后台更新失败，详见日志。",
+	backgroundUpdateWatchTimeout: "后台更新监视已超过 10 分钟，已停止自动刷新；请在日志中确认更新结果。",
+	backgroundDownloadWatchTimeout: "后台下载监视已超过 10 分钟，已停止；可稍后在救援面板「检查下载目录」手动查看。",
 	upToDate: "已是最新版本",
 	notManaged: "随安装更新",
 	updateAvailable: "可更新",
@@ -4462,6 +4940,7 @@ const zh = {
 	rescueDiagnose: "运行诊断",
 	rescueModHealth: "🩺 mod 体检",
 	rescueModHealthHint: "mod 体检（preflight 只读校验 + 引擎日志错误聚合）由启动器兜底页提供，点击「mod 体检」在启动器兜底页查看；救援诊断与本面板共用救援球入口。",
+	rescueHintDesktop: "桌面形态不启动 3081 启动器的 mod 体检页；请使用本面板的「启动前自检」或「运行诊断」等动作（诊断加载失败的插件；启动前自检校验 profile 配置）。",
 	rescueClean: "✓ 未发现加载失败或运行期错误。",
 	rescueDisable: "禁用此插件",
 	rescueUninstall: "卸载",
@@ -4717,6 +5196,8 @@ const en = {
 	shadowUpdateRestartQueued: "Restart requested; refresh the page if it disconnects.",
 	shadowUpdateCombinedCount: "{n} packages (combined dry run)",
 	shadowUpdateStaleSpec: "Another batch with different targets is still running; retry later.",
+	shadowUpdateSkippedAfterFailure: "An earlier package failed rehearsal; the remaining ones were stopped early.",
+	shadowUpdateSessionEstimate: "Estimated {n} rehearsal session(s), {min}+ minutes (single-package rehearsals are slower than combined/full-environment).",
 	shadowUpdateUpdateFailed: "The update returned no result; check the progress block and retry.",
 	shadowUpdateUnavailable: "This host has no dry-run RPC; updated directly.",
 	shadowUpdateKeepInBackground: "Keep in background",
@@ -4728,6 +5209,7 @@ const en = {
 	batchShadowUpdate: "Dry-run & update selected",
 	batchShadowUpdateHint: "First installs and boots all selected packages together in one isolated environment, then updates them in one go",
 	batchShadowUpdateLimit: "At most {n} packages per combined dry run; reduce the selection.",
+	batchShadowSingleTooMany: "Single-package rehearsal is too slow for more than {n} packages; switched to full-environment rehearsal.",
 	batchShadowStaleSelect: "Nothing left to update in this selection; cleared.",
 	batchCancel: "Clear selection",
 	// 1.1.7: batch updates always rehearse first; policy is user-selectable
@@ -4751,6 +5233,11 @@ const en = {
 	progressDone: "Update finished",
 	progressFailed: "Update failed",
 	progressDismiss: "Dismiss (returns on the next update)",
+	// 1.2.5 (P1-8): explicit terminal states for background watches
+	backgroundUpdateDone: "Background update finished.",
+	backgroundUpdateFailed: "Background update failed; see the log for details.",
+	backgroundUpdateWatchTimeout: "Background update watch exceeded 10 minutes and stopped auto-refreshing; check the log for the result.",
+	backgroundDownloadWatchTimeout: "Background download watch exceeded 10 minutes and stopped; check the download folder in the rescue panel later.",
 	upToDate: "Already up to date",
 	notManaged: "ships with install",
 	updateAvailable: "updates",
@@ -4848,6 +5335,7 @@ const en = {
 	rescueDiagnose: "Diagnose",
 	rescueModHealth: "Mod health check",
 	rescueModHealthHint: "Mod health (preflight read-only check + engine log error aggregation) is served by the launcher fallback page; open it from the launcher page.",
+	rescueHintDesktop: "The desktop build does not open the launcher mod-health page on port 3081; use \"Pre-boot check\" or \"Diagnose\" in this panel instead (Diagnose finds failing plugins; Pre-boot check validates the profile).",
 	rescueClean: "✓ No failing plugins found.",
 	rescueDisable: "Disable",
 	rescueUninstall: "Uninstall",
@@ -5061,7 +5549,7 @@ function showRescueFallbackHint(message) {
  * 在 cb 里用 scope.get 短轮询等服务就绪（启动竞态），拿到才注册。
  * 返回 { open(), dispose() }；open() 在未注册/服务缺失/openTab 抛错时返回 false，由调用方回退外部控制台。
  */
-function installRescueDock(scope, api, t) {
+function installRescueDock(scope, api, t, hostForm) {
 	const state = {
 		disposed: false,
 		timer: null,
@@ -5118,7 +5606,7 @@ function installRescueDock(scope, api, t) {
 				state.disposeTab = typeof disposeTab === "function" ? disposeTab : null;
 				const disposeBody = scope.slots.register(
 					{ name: "sidebar.right.pane.tab", key: RESCUE_DOCK_ID },
-					() => React.createElement(RescueDockPanel, { api, t })
+					() => React.createElement(RescueDockPanel, { api, t, hostForm })
 				);
 				state.disposeBody = typeof disposeBody === "function" ? disposeBody : null;
 				state.openTab = () => {
@@ -5156,7 +5644,7 @@ function installRescueDock(scope, api, t) {
 }
 
 /** 官方右侧栏卡片：复用维护页同一个 RescuePanel；managed 按需取用户来源插件（与维护页过滤一致）。 */
-function RescueDockPanel({ api, t }) {
+function RescueDockPanel({ api, t, hostForm }) {
 	const [managed, setManaged] = useState(null);
 	useEffect(() => {
 		let alive = true;
@@ -5186,6 +5674,7 @@ function RescueDockPanel({ api, t }) {
 				verifyProfile={api.verifyProfile}
 				fixProfile={api.fixProfile}
 				managed={managed ?? []}
+				hostForm={hostForm}
 				t={t}
 			/>
 		</div>
@@ -5458,9 +5947,11 @@ async function apply(ctx) {
 			} catch { /* 旧宿主/超时 → 没有桌面证据，按网页版 */ }
 		}
 		if (released) return;
+		// hostForm 随 api 下发到页面 props（pagePropsInjected 展开 ...api），供 RescuePanel 判断桌面形态。
+		api.hostForm = hostForm;
 		// 1.3.0-rc.3：官方右侧栏「快速检查与修复」tab —— 无条件注册（不随 takeoverOfficialPage 门控）。
 		// 旧宿主/没有右侧栏座位时 slots.inject 回调不执行，悬浮球自动回退外部控制台；不再默认打开 /rescue。
-		rescueDock = installRescueDock(scope, api, t);
+		rescueDock = installRescueDock(scope, api, t, hostForm);
 		openRescueDock = rescueDock.open;
 		const takeoverOfficialPage = shouldTakeOverPluginPage(pageProtocol, hostForm);
 		// W4（1.3.0）：0.3+ 才有 plugins.add.actions / plugins.tab / plugins.item.control 三个新子槽位
@@ -5634,7 +6125,7 @@ async function apply(ctx) {
 		let openAttempted = false;
 		try {
 			if (typeof window !== "undefined" && typeof window.open === "function") {
-				const opened = window.open(url, "_blank");
+				const opened = window.open(url, "_blank", "noopener,noreferrer");
 				openAttempted = true;
 				if (opened === null || opened === undefined) {
 					// 浏览器弹窗拦截，或桌面壳“拒绝新窗口、改走系统浏览器”（返回 null 但已 shell.openExternal）→

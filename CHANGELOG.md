@@ -12,6 +12,116 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.0] - 2026-12-24
+
+> 通道：`latest` = 1.3.0（web 正式版，含 DSH 0.3 适配）；`next` 仍为 `1.3.0-rc.3`、`desktop` 仍为 `1.2.3-desktop.1`，本版不动它们。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；0.3 适配实测 web 形态 0.3.0-rc.2 与 0.3.0-rc.5（0.3.0-rc.1 未单独实测；0.3 桌面形态未测）。 合并口径：1.3.0 是 `r…
+
+### Added · 新增
+
+- **DSH 0.3 客户端槽位**：`settings.section` 设置入口、10 个 `plugins.*` 子槽位（含新增 `plugins.tab` / `plugins.item.control` / `plugins.add.actions`）、`pluginNavigation` 补 `openList` / `openItem` / `openBundle`；可选槽位缺失时容错。
+- **0.3 官方清单回落**：`lib/bundles-official.mjs` 跟随 0.3 的 `PROTECTED_PLUGINS` / `HIDDEN_BUNDLES` / `PROFILE_TEMPLATES` / `RETIRED_BUNDLES`；新增 `test/test-bundles-03.mjs`。
+- **0.3 canary CI**：`.github/workflows/canary-dsh03.yml`（非门禁）与 `tools/dev/verify-dsh03-canary.mjs`（隔离 DSH_HOME + 0.3.0-rc.x 运行时）。
+- **桌面救援卡片**：`sidebar.right.pane.tab` 注册「快速检查与修复」，复用 `RescuePanel`；救援球拖动/位置记忆/清理幂等保留。
+- **桌面控制面只读**：`lib/desktop-console.mjs` 统一判定（仅 `profiles/desktop`），3081/3082 共用同一套 409 响应与诊断字段；新增 `test/test-desktop-console.mjs`（50 项）、`test/test-right-dock.mjs`、`test/test-escape-hatch.mjs`。
+- **桌面 preflight 扫描**：`verifyProfile`/`fixProfile` 的 bundle 解析补扫桌面宿主 `resources`（`app.asar.unpacked/dsh/node_modules`、`dsh/node_modules`、以及 `app.asar` 归档内 `dsh/node_modules/<pkg>/package.json`），官方 `@deepseek-ai/dsh-experimental-plugin-market-bundle` / `forge-bundle` 不再被误报，也不会被一键修复隔离；新增 `test/test-preflight-desktop.mjs`。
+
+### Changed · 变更
+
+- **DSH 0.3 适配收口**：0.3 门禁（双区间 engines/peers）、官方清单跟随、设置入口与插件页新槽位、`pluginNavigation` 三方法、0.3 canary CI 腿、升级前检查清单；0.3 snapshot/RPC 首次实调通过（0.3.0-rc.5 隔离 web，16 条只读 RPC 全部 `200 ok:true`）。
+- **3080/rescue 入口迁移**：悬浮球保留，点击打开官方右侧栏「快速检查与修复」卡片（复用 `RescuePanel`），右侧栏不可用时回退 3081 外部控制台；`/rescue` 退为主入口但保留 dormant 路由。
+- **3081/3082 桌面感知**：桌面 profile 下独立控制面不启动/不停止/不重启引擎（409 `desktop-managed`）；桌面应用运行中（进程探测 + 写锁，探测失败保守只读）写操作 409 `desktop-locked`；离线后可修复与改插件；3081 `/plugins` 与启动页在桌面形态不再指向 3080。
+- **合入 1.2.5 / 1.2.6**：更新预演性能与可靠性修复（9 项 P1）与安全加固（A/B/C/D 组）全部带回 1.3.0。
+- **3081 `/plugins` 与启动页桌面化**：桌面形态隐藏「主界面」与引擎地址入口、禁用重启/停止按钮并提示从桌面应用退出/重开；启动页不再假设 3080。web 形态不变。
+- **桌面形态隐藏 mod 体检入口**：右侧栏「快速检查与修复」在桌面不渲染依赖 3081 的「🩺 mod 体检」按钮与提示（改用启动前自检/诊断）；web 形态保留 3081 入口。
+- **版本与轨道**：登记 1.3.x「功能车次」显式例外（1.3.1/1.3.2/1.3.3 可携带功能，对应 `docs/1.3.x版本目标与大方针.md` §5.1），`test/test-channels.mjs` 同步断言。
+- **文档/兼容矩阵**：README、README.en、COMPATIBILITY、FAQ、INSTALL、LAUNCHER、RESCUE、SECURITY、USAGE、能力总览、版本与轨道同步 1.3.0 口径；1.2.6 安全口径与 1.3.0 桌面口径合并保留。
+- 状态：待用户复核。未打 tag、未发布 npm、未建 GitHub Release。
+
+### Fixed · 修复
+
+- **合并带回 1.2.5 性能修复（9 项 P1）**：预演通过后 `--already-tested` 复用（1.2.6 起收紧为仅进程内凭证）、组合/全环境预演 120 批合并、full 预演 21–200、跨入口单飞 + 端口预留、预算闭合（180s/360s + 恢复/清理预留）、重启/回滚只等一层就绪、`--now`/worker 进程锁、客户端轮询托管（in-flight/可见性/退避）、`link:`/`workspace:` 覆盖判定。
+- **合并带回 1.2.6 安全加固**：A-01 核心包锁 fail-closed、A-02 救援/演习页每请求 nonce CSP、A-03 启动脚本命令注入、A-04 无令牌 GET JSON 路径脱敏、D-01 救援守护页 XSS、D-02 `noopener`；B 组自更新/预演/宿主准入；C 组来源与下载、备份恢复 pin 与 junction 拒绝、归档上限、发布链 CI 加固；C-07 CI 运行时依赖审计门禁；C-08 恢复 manifest 白名单。
+- **桌面两项已知限制修复**：preflight 官方 bundle 误报/误隔离（见上）；桌面 mod 体检入口不再指向不存在的 3081。
+- **桌面 HTTP 状态脱敏**：`desktop.lockPath` / `profileDir` 在 `/api/status` 中被 `<profile>` 占位符替换（与 1.2.6 A-04 同口径）。
+- **3082 自身 `/api/status` 自探递归修复**：合并后跑 `test-escape-hatch` 暴露——3082 的 `launcherHealth(ctx.port)` 探的是自己的端口，每层 `/api/status` 再发一次 `/api/status`（每次 ~1.5s 超时、请求无限增殖，30s 等待超时）。改为 `launcherHealth(ctx.launcherPort ?? ctx.port)`，3082 显式传 `launcherPortFromEnv()`；open-boot 复用 `handleApi` 时 `ctx.port` 仍是启动器自身端口，语义不变。修复后 3082 响应 ~80ms，`test-escape-hatch` 7/7 通过。
+
+> 完整发布说明：[`docs/releases/1.3.0.md`](docs/releases/1.3.0.md)
+
+## [1.2.6] - 2026-12-23
+
+> 状态：已发布（2026-12-23）。 `dsh-drydock@1.2.6` 经 CI OIDC 发布到 npm `latest`，tag `v1.2.6`（指向 `f05ab22`）；attestation 与 provenance subject 已核对通过。 1.2.6 是 1.2.5 的安全加固版：在保留 1.2.5 预览性能修复的基础上，按 2026-12-22/23 安全审计（A/B/C/D/E 与 G2 独立复核）收口 HTTP/救援页、命令执行、更新与下载来源校验、备份恢复、发布链 CI 等…
+
+### Security · 安全
+
+- **A-01 核心包锁**：`isCoreBundle()` 三处漏传参数修复，核心组件不会被预演/市场误判为可禁用或可替换；新增 `test/test-fix-g1-core-lock.mjs`。
+- **A-02 救援页/演习页 CSP + nonce**：3082 rescue-daemon 与 3081 `/rescue`、`/preview` 每个 HTML 请求生成随机 nonce，HTTP 响应头 CSP 与页面 `<meta>` CSP 使用同一策略，`script-src 'nonce-<随机>'` 取代 `'unsafe-inline'`；页面脚本统一带 nonce、事件改 `addEventListener`、动态文本改 `textContent`。3081 `/`、`/plugins` 页面保留既有静态 CSP。
+- **D-01 救援守护页存储型 XSS**：`show()` 不再用 `innerHTML` 拼接 profile 内不可信文本，改用 `textContent` 安全写入。
+- **D-02 `/plugins` 页 `noopener`**：`window.open` 补 `noopener`，3081 → 3080 不再获得 `window.opener`。
+- **A-03 启动脚本命令注入**：生成的 `dsh-launcher.cmd` 对所有变量加引号并拒绝 cmd 元字符，路径含元字符不再能注入命令；新增 `test/test-fix-g1-launcher-cmd.mjs`。
+- **A-04 无令牌 GET JSON 路径脱敏**：3081 `/api/status`、转发的 `/rescue|/preview/api/*` 与 3082 的 `/api/status`、`/api/verify`、`/api/fix|start|stop|backup-restore` 把 profile / home / cwd / 备份目录 / 启动脚本 / 日志 / node 路径替换成 `<profile>` / `<home>` / `<cwd>` / `<backup>` / `<launcherCmd>` / `<webLog>` / `<node>`；字段名与健康诊断语义保留，并新增不含路径的名字字段（`profileName`、`backup.dirName` 等）。HTML 救援页与恢复确认弹窗仍显示真实备份目录与将执行的恢复脚本绝对路径（C-03 需要）。
+- **B-01 自更新版本号校验**：自更新目标版本、状态版本与安装目标走白名单校验，禁止把未校验的版本号拼进 `cmd.exe` 命令串；新增 `test/test-fix-g2-self-update.mjs`。
+- **B-02 `--already-tested` 判据**：复用预演结果必须证明来自当前进程的已验证来源（`proven:true`），不能靠伪造持久化字段跳过 Phase 1。
+- **B-03 自更新锁**：坏 JSON / 未知 schema 不再立即接管；锁的读-判-写与释放按 owner 校验，避免删除他人活跃锁。
+- **B-04 隔离预演环境**：shadow-boot 不再把宿主全量环境变量和真实 `HOME` 直接交给候选插件，改为最小环境白名单；**仍不是沙箱**，候选代码以当前用户权限运行。
+- **B-05 shadow-boot 参数安全**：取消 `shell:true` 回退路径，Windows 下逐参引用并拒绝 `%` 展开。
+- **B-06 宿主准入兜底**：宿主没有 `ctx.connection.requestRejection` 时，回环校验兜底而非未认证放行。
+- **B-07 `marketRehearse` 异常收口**：`prepareMarketTarget` 抛错时状态落到失败并释放预演槽，不再永久卡在 `running`。
+- **B-08 破坏性 RPC 的授权域（残余，未改代码）**：`lib/remote.js` 的破坏性 RPC 与只读 RPC 仍共用同一授权域，无法在本层区分请求来源；`owner` 会话即信任边界，远程接入（`remote-access`）场景需由消费者自行限制来源或加确认。已写入 `SECURITY.md` 与 `FAQ.md`。
+- **C-01 浏览器更新来源**：`unverifiedDownloads: deny` 下无 provenance 记录的 tgz 不得被安装，也不再进入 pending；显式 allow 才放行并记录 unverified。新增 `test/test-fix-g2-download.mjs`。
+- **C-02 下载重定向主机校验**：下载器逐跳重定向按目标主机白名单/私网拦截校验，不跟随任意 Location；新增 `test/test-fix-g3-downloader.mjs`。
+- **C-03 备份恢复脚本执行边界**：外部备份探测目录里的 `rescue.mjs` / `点我恢复.bat` 不再按“目录内有个脚本”就执行。`rescue.mjs` 必须先在终端用本机 CLI `node bin/rescue-daemon.mjs --trust-backup <dir> [--profile <dir>]` pin 其 SHA-256（`--untrust-backup` 移除、`--list-backup-trust` 查看），哈希不符或未 pin 一律拒绝；`点我恢复.bat` 永不自动执行，仅提示当前用户权限的恢复路径。不新增 HTTP 一键授权。**F-01 补充（红队复核）**：Windows NTFS junction 在普通 `realpathSync` 下不展开，pin/拉起两处改用 `realpathSync.native` 并统一走 `resolveTrustedBackupDir`，junction/符号链接/重解析点目录一律拒绝；新增 `test/test-fix-g3-junction.mjs`。新增 `test/test-fix-g3-rescue-whitelist.mjs`。
+- **C-04 归档解压上限**：downloads 目录 tgz 在 provenance 前按大小/解压总量/条目数上限校验，压缩炸弹与畸形 tar 被拒绝且不越界读取。
+- **C-05 发布链 CI 加固**：`.github/workflows/release.yml` 拆分 test/build 与 publish job；只有 publish job 持有 `id-token: write`，运行第三方代码的 `npm ci`/`npm test` 仅在 `contents: read` 的 job 中执行；所有 actions 钉 commit SHA；`npm audit signatures` 失败即阻断，release 资产增加 subject digest / 证书身份比对（`gh attestation verify` + sha256/sha512 比对）。同步更新 `tools/dev/workflow-check.mjs` 与 `test/test-workflow-check.mjs`。
+- **C-06 last-good 状态目录约束**：`state.json` 的 `entry.dir` 校验限制在槽目录内，`rmSync` 与读取不能越出槽目录。
+- **C-07 CI 运行时依赖审计门禁**：test workflow 新增 `npm audit --omit=dev --json` 检查，仅 `high`/`critical` 阻断；报告拿不到（网络/registry 波动）时最多重试 3 次，仍不可用则告警放行，避免误杀。
+- **C-08 恢复 manifest 白名单**：恢复时校验 manifest 只列 `BACKUP_FILES`，被篡改的 bundle 不能向 targetDir 内任意相对路径写入。
+- `docs/SECURITY.md`：更新 1.2.6 基线、活跃 turn 只读扫描（只读 `sessions/**/session.vN.jsonl[.zstd]` 的 turn 元数据，不读正文/不写入/不外传，fail-closed unknown）、`engines.node` / zstd 版本口径、CSP/nonce、A-04 脱敏、B-08 残余、C-03 pin CLI 与备份恢复边界。
+- `README.md` / `README.en.md` / `docs/FAQ.md` / `docs/LAUNCHER.md` / `docs/RESCUE.md` / `docs/INSTALL.md` / `docs/COMPATIBILITY.md` 同步 1.2.6 版本、信任模型、令牌（每进程随机、非一次性）、隔离预演免责与救援 CLI 口径。
+- 新增 `test/test-fix-g4-docs.mjs`，把上述口径与发布链权限/验签断言钉住。
+
+> 完整发布说明：[`docs/releases/1.2.6.md`](docs/releases/1.2.6.md)
+
+## [1.2.5] - 2026-12-22
+
+> 状态：已发布（2026-12-22）。 `dsh-drydock@1.2.5` 经 CI OIDC 发布到 npm `latest`，tag `v1.2.5`，attestation HTTP 200；3080 正式 profile 已完成 1.2.4 → 1.2.5 本地自更新实测。 本版是基于 1.2.4 的性能修复版：只修更新预演与自更新链路的性能、预算和正确性问题，不引入 0.3 适配，不改变更新源信任模型。 通道：`latest` 为 1.2.5（web 正式版）；`next` 为 `1.3.0-r…
+
+### Changed · 变更
+
+- **端口与日志**：`pickPort`/隔离端口探测按剩余预算约束；就绪轮询改为只读增量日志，减少每 200 ms 整文件读取；profile 名加 pid/随机尾防同秒撞名。
+- **依赖定位**：`resolveDshBinary()` 改为异步探测并缓存，避免 PATH 未命中时在宿主事件循环同步卡 10 s。
+- **隔离目录**：保留隔离 pnpm store 复用；`shadow-boot-*.log` 按 7 天/100 份清理；结果新增 `storeUsageBytes`（暂无 UI 入口）。
+- **市场安装**：npm 源 commit 安装加 `--prefer-offline`（复用隔离 pnpm store，未复用同一 tarball 句柄）；`assessUpdateTargets` 4 路并行 + 2 分钟裁决缓存（未设总预算封顶）。
+- **停止引擎**：合并 `stopEngine` 的两次 PowerShell 查询，减少约 1.5–2 s 固定开销；真实引擎仍保持不带 `/T` 的安全语义。
+- **WMI 拉起 worker**：成功路径 8 s 上限并留日志；失败回退 detached spawn 并留痕（Windows Job 继承边界仍需真机复核）。
+- **客户端渲染**：耗时秒数拆独立子组件；进度快照浅比较；`results` 用 Map；full 目标列表渐进渲染；`MarketPanel` memo + 稳定 key。
+- 2026-12-22：`v1.2.5` tag 推送到 `origin`（指向 `c999356`），触发 `.github/workflows/release.yml` run `51054071462`，9m45s 全绿；npm `dist-tags.latest=1.2.5`，`dist.integrity=sha512-LUkw6n8HuCthSdOG1kNjaKY20BH98mE0YfJOc9uAeIczxPd7eqIAkI2bSPmYf/4yJpJb1OQYJZH/YUmjiL683A==`，attestation 端点 HTTP 200（14,873 B）。
+- 2026-12-22：`status.json` 已用 `sync-status --write --online` 刷新（三通道 `publishedVersion` 与 `registry.distTags`）；`status.json` 与发布说明收尾提交随后推送。
+- 2026-12-22：3080 正式 profile 以本地 tgz 自更新 1.2.4 → 1.2.5（停机 25.1 s，shadow 24.3 s）；发布后 `web` profile 依赖已切回 registry `dsh-drydock@1.2.5`，重启助手已排队（结果 `E:\harness\.dsh-tmp\audit-125\post-release-restart-result.json`）。
+- 2026-12-22：GitHub Release [v1.2.5](https://github.com/nonentity303/dsh-drydock/releases/tag/v1.2.5) 已创建，附件 `dsh-drydock-1.2.5.tgz` 713,733 B / sha256 `1c6c6db52161e2dbcd34a749591eb5419231cf1b06a8022d6204a2098f0e7795`（与 registry 下载件一致）。
+- 复核包：`E:\harness\dev-docs\drydock-1.2.5-复核包.md` §12 已登记发布记录。
+
+### Fixed · 修复
+
+- 组合预演不再对每个包各起一次 CLI + pnpm 解析，改为按批（默认 120 个/批，与全环境一致）合并 `plugin add`；`link:`/`workspace:` 跳过规则与每包目标版本保持不变。
+- 结果里保留已装/未装边界；先一次性预解析本批 spec，任一失败即停，不再为后续批付安装成本（组合上限 20，实际只有 1 批）。
+- `full` 模式的名字数组上限放宽到 200（与 `FULL_ENV_MAX_DEPS` 对齐）；`combined` 仍保留 20 个上限，UI 的「一次最多 20 个」不再误伤 full。
+- 宿主在 full 下仍以 `buildFullEnvDeps()` 的整份 profile 依赖为准，不依赖调用方把 200 个名字逐一传全。
+- `shadow-boot` 增加模块级 `INFLIGHT_PORTS`：`pickPort` 选中即登记、结束时释放；同一进程内两场预演不会拿到同一个 33090。
+- 宿主 `selfUpdateTest` / `modShadowTest` / `marketRehearse` 共用跨入口单飞槽：忙时直接返回明确原因（同 key 的 `modShadowTest` 仍可续看），避免单包、组合、市场三条入口同时进入隔离安装。
+- 修复「后完成安装的那场启动时 EADDRINUSE，整套安装白付」。
+- 进入启动阶段前检查剩余预算：不足 `SHADOW_MIN_START_MS`（15 s）时不拉起引擎，直接以 `budget-exhausted` 收口。
+- `stop`/`cleanup` 预留 `SHADOW_CLEANUP_RESERVE_MS`（15 s）计入总预算，避免「180 s 到了再花 0.5 s 收尾」。
+- 默认预算统一走 `lib/shadow-budget.mjs`：预演默认 180 s、全环境 360 s；worker 与 CLI 显式传入，不再各自写死。
+- `startEngine` 成功即代表已通过其内部 `waitForEngine`；自更新与回滚路径不再在外层重复等一次 45 s。失败路径最坏等待从约 180 s 降到约 90 s。
+- 自更新入口用 `.drydock/self-update.lock`（`wx` 创建，写 pid/startedAt/target）防止两个 `--now`、UI 与 CLI 并发停引擎/装包/回滚；已有活跃锁时拒绝并给出正在运行的状态，30 分钟或 pid 已死可接管。
+- 锁用 `wx` 原子创建；状态写入保留 tmp+rename（本版未新增 fsync，仍依赖原子 rename）。
+- 更新进度、预演、下载、后台监视的轮询改为递归 `setTimeout` + in-flight 守卫；页面隐藏时暂停、`visibilitychange` 回前台补一拍；组件卸载清 timer 与 `AbortController`。
+- 单拍 RPC 失败自动重试 3 次并退避；预演 key 存入 ref，重试优先 attach 宿主仍在跑的预演，不再因一次瞬时错误整轮报错并触发 `rehearsal-busy`；10 分钟超时成为明确可重试终态。
+- 自更新弹窗与市场预演共用同一套托管规则。
+- 客户端优先使用宿主返回的 `targets` / `covered` 判定目标是否覆盖；只有缺字段时才解析 `（已跳过本地依赖：…）` 后缀。宿主已 pass 的组合预演不再被客户端误判为过期。
+
+> 完整发布说明：[`docs/releases/1.2.5.md`](docs/releases/1.2.5.md)
+
 ## [1.3.0-rc.3] - 2026-12-20（预发布）
 
 > 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.2.4`、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；0.3 适配实测 0.3.0-rc.2 web，0.3.0-rc.1 纳入门禁区间但未单独实测；0.3 桌面形态未测。

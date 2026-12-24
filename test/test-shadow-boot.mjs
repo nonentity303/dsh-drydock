@@ -16,11 +16,11 @@
  * 退出码：0 = 全绿；1 = 有 FAIL。
  */
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseDumpPortEntries, renderPortIsolationPatch, runShadowBoot, summarizeShadowBoot } from "../lib/shadow-boot.mjs";
+import { measureShadowStoreUsage, parseDumpPortEntries, pruneShadowLogs, releaseInflightPorts, renderPortIsolationPatch, runShadowBoot, summarizeShadowBoot } from "../lib/shadow-boot.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -140,6 +140,10 @@ function scenario({ port = 33091, addCode = 0, initCode = 0, dumpCode = 0, engin
 	const options = {
 		spec: "dsh-drydock@1.1.5",
 		dshHome: SHADOW_HOME,
+		// 1.2.6：CI 上没有全局 dsh CLI 时 runShadowBoot 会走 dshCmd（win32 经 cmd.exe 包装），
+		// 假 spawn 的逐参数匹配会失效。固定走 node bin.js 分支，使本套件不依赖宿主是否装了 dsh；
+		// cmd.exe 包装路径由 test-fix-g2-shadow-env.mjs 单独覆盖。
+		dshBin: join(SHADOW_HOME, "fake-dsh-bin.js"),
 		port,
 		profile: "shadow-test",
 		timeoutMs: 6000,
@@ -377,13 +381,15 @@ await check("隔离 pnpm store：所有 plugin add 都带隔离 store-dir 与 mi
 	eq(result.storeDir, expectedStore, "result.storeDir");
 });
 
-await check("组合预演：每一个 add 也带隔离 store 参数", async () => {
+await check("组合预演：多个 spec 合并为一次 add 且带隔离 store 参数（1.2.5 HS-05）", async () => {
 	const { options, fake } = scenario();
 	const result = await runShadowBoot({ ...options, specs: ["a@1.0.0", "b@2.0.0"] });
 	eq(result.ok, true, "ok");
 	const adds = fake.calls.filter((call) => call.args.includes("plugin"));
-	eq(adds.length, 2, "组合预演应逐个装 2 次");
+	eq(adds.length, 1, "组合预演应合并为 1 次 plugin add");
+	assert(adds[0].args.includes("a@1.0.0") && adds[0].args.includes("b@2.0.0"), "一次 add 应带齐两个 spec：" + adds[0].args.join(" "));
 	for (const call of adds) assert(call.args.includes("--config.store-dir=" + join(SHADOW_HOME, "pnpm-store")), "组合预演缺隔离 store");
+	eq(result.batches, 1, "组合预演批数");
 });
 
 // ---------------------------------------------------------------- ⑫ 1.1.7 全环境预演（整份 profile 依赖集）
@@ -404,15 +410,75 @@ await check("全环境预演：一条 add 装完整份依赖集 + spec 标 full-
 	eq(result.storeDir, join(SHADOW_HOME, "pnpm-store"), "storeDir");
 });
 
-await check("全环境预演：依赖超过 60 个时分批装，不撞命令行长度", async () => {
+await check("全环境预演：依赖按 120 个/批分块（70 → 1 批，不撞命令行长度）", async () => {
 	const fullDeps = {};
 	for (let i = 0; i < 70; i += 1) fullDeps["pkg-" + i] = "1.0.0";
 	const { options, fake } = scenario({ extra: { fullDeps } });
 	const result = await runShadowBoot(options);
 	eq(result.ok, true, "ok");
 	const addCalls = fake.calls.filter((call) => call.args.includes("plugin"));
-	eq(addCalls.length, 2, "70 个依赖应分 2 批（60 + 10）");
+	eq(addCalls.length, 1, "70 个依赖应分 1 批（120/批）");
 	eq(result.spec, "full-env:70", "spec");
+	eq(result.batches, 1, "批数");
+});
+
+await check("全环境预演：依赖超过 120 个时分 2 批（130 → 120 + 10）", async () => {
+	const fullDeps = {};
+	for (let i = 0; i < 130; i += 1) fullDeps["pkg-" + i] = "1.0.0";
+	const { options, fake } = scenario({ extra: { fullDeps } });
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok");
+	const addCalls = fake.calls.filter((call) => call.args.includes("plugin"));
+	eq(addCalls.length, 2, "130 个依赖应分 2 批（120 + 10）");
+	const batchSizes = addCalls.map((call) => call.args.filter((arg) => /^pkg-\d+@1\.0\.0$/.test(arg)).length).sort((a, b) => b - a);
+	eq(batchSizes.join(","), "120,10", "批大小（120 + 10）");
+	eq(result.batches, 2, "批数");
+});
+
+await check("预算分段：默认 6s 场景算出 收尾预留 1.2s / 最低启动预留 1.8s（1.2.5 HS-05）", async () => {
+	const { options } = scenario();
+	const result = await runShadowBoot(options);
+	eq(result.ok, true, "ok");
+	eq(result.budget.timeoutMs, 6000, "timeoutMs");
+	eq(result.budget.cleanupReserveMs, 1200, "cleanupReserveMs");
+	eq(result.budget.minStartMs, 1800, "minStartMs");
+});
+
+await check("宿主日志清理：只删 7 天前的 shadow-boot-*.log，保留其他文件（1.2.5 HS-08）", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "drydock-shadow-logs-"));
+	try {
+		const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+		writeFileSync(join(dir, "shadow-boot-old.log"), "old");
+		writeFileSync(join(dir, "shadow-boot-new.log"), "new");
+		writeFileSync(join(dir, "other.log"), "keep");
+		const { utimesSync } = await import("node:fs");
+		utimesSync(join(dir, "shadow-boot-old.log"), old, old);
+		const result = pruneShadowLogs(dir);
+		eq(result.removed, 1, "应只删 1 个过期文件");
+		const left = readdirSync(dir).sort();
+		eq(left.join(","), "other.log,shadow-boot-new.log", "保留最近文件与非 shadow-boot 文件");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+await check("隔离 store 占用统计：空目录/含文件目录返回 bytes（1.2.5 HS-17）", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "drydock-shadow-store-"));
+	try {
+		const base = Date.now();
+		eq(measureShadowStoreUsage(dir, { nowMs: base }).bytes, 0, "空目录应为 0");
+		writeFileSync(join(dir, "a"), "1234567890");
+		eq(measureShadowStoreUsage(dir, { nowMs: base + 10000 }).bytes, 0, "30s 缓存内复用旧值");
+		eq(measureShadowStoreUsage(dir, { nowMs: base + 40000 }).bytes, 10, "超过 TTL 后重算");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+await check("releaseInflightPorts：可重复释放不抛错（1.2.5 HS-01）", async () => {
+	releaseInflightPorts([33091, 33092]);
+	releaseInflightPorts([33091]);
+	eq(true, true, "no throw");
 });
 
 await check("全环境预演：安装失败 → phase=install 且原因写明全环境", async () => {

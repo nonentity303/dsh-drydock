@@ -485,14 +485,25 @@ ok(!dlSvc.sidecar.pendingDownloads.some((item) => item.packageName === "good-plu
 const fSidecar2 = JSON.parse(readFileSync(join(dlProfile, "plugin-manager.json"), "utf8"));
 ok(!fSidecar2.pendingDownloads.some((item) => item.packageName === "good-plugin"), "F4 记录移除已落盘到侧车");
 
-// F5：只有 size 不算校验（size 不是内容摘要）—— 有来源记录即安装，不宣称已校验摘要
+// F5（C-01）：只有 size 不算校验（size 不是内容摘要）—— 来源记录无内容摘要时默认拒绝；
+// 只有配置显式 allow + 记录标记 unverified 才放行，且仍不宣称"已校验摘要"。
 const fSizeTgz = makePackageTgz("size-only-plugin", "1.0.0");
 writeFileSync(join(dlDir, "size-only-plugin-1.0.0.tgz"), fSizeTgz);
 dlSvc.rememberPendingDownload({ url: "https://example.com/size-only-plugin-1.0.0.tgz", packageName: "size-only-plugin", version: "1.0.0", sourceName: "GitHub 官方仓库", expect: { size: 1 } });
 fInstallCalls = [];
 const f5 = await dlSvc.checkDownloads();
-ok(fInstallCalls.length === 1 && f5.installed.includes("size-only-plugin-1.0.0.tgz"),
-	`F5 only-size 不作校验凭证，但来源记录仍放行（calls=${JSON.stringify(fInstallCalls)}）`);
+const f5Failed = f5.failed.find((item) => item.name === "size-only-plugin-1.0.0.tgz");
+ok(fInstallCalls.length === 0 && f5Failed !== void 0 && f5Failed.message.includes("没有可校验的完整性摘要") && !f5.installed.includes("size-only-plugin-1.0.0.tgz"),
+	`F5 默认 deny：只有 size、无内容摘要 → 拒绝安装（calls=${fInstallCalls.length}，message=${String(f5Failed?.message)?.slice(0, 40)}…）`);
+// 显式 allow + 记录标记 unverified → 放行；清除 .failed 后重试
+rmSync(join(dlDir, ".size-only-plugin-1.0.0.tgz.failed"), { force: true });
+dlSvc.security.unverifiedDownloads = "allow";
+dlSvc.rememberPendingDownload({ url: "https://example.com/size-only-plugin-1.0.0.tgz", packageName: "size-only-plugin", version: "1.0.0", sourceName: "GitHub 官方仓库", expect: { size: 1 }, unverified: true });
+fInstallCalls = [];
+const f5Allow = await dlSvc.checkDownloads();
+ok(fInstallCalls.length === 1 && f5Allow.installed.includes("size-only-plugin-1.0.0.tgz"),
+	`F5 显式 allow + 记录 unverified → 放行安装（calls=${JSON.stringify(fInstallCalls)}）`);
+dlSvc.security.unverifiedDownloads = "deny";
 
 // F6：记录里的摘要格式坏掉 → fail-closed 拒绝（不能静默降级成"无摘要"放行）
 const fBadTgz = makePackageTgz("bad-digest-plugin", "1.0.0");

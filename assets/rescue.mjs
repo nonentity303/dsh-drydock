@@ -23,13 +23,24 @@
  */
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** manifest 的 schema 字面量（与 lib/backup-bundle.mjs 的 BACKUP_SCHEMA 同值；本文件不 import 它）。 */
 export const RESCUE_SCHEMA = "drydock-backup/1";
 /** 本脚本要求的最低 Node 主版本。 */
 export const MIN_NODE_MAJOR = 20;
+/**
+ * 恢复白名单（C-08）：只允许恢复/写入这些相对 profile 根的文件，**与 lib/backup-bundle.mjs 的 BACKUP_FILES 同值**。
+ * rescue.mjs 是独立零依赖脚本（不 import 任何 drydock 模块），所以这里必须硬编码；改清单需两处同步。
+ */
+export const RESTORE_WHITELIST = Object.freeze([
+	"package.json",
+	"cordis.patch.yml",
+	"pnpm-lock.yaml",
+	"pnpm-workspace.yaml",
+	"plugin-manager.json"
+]);
 
 const USAGE = [
 	"备份包救援控制台（零依赖，Node >= 20）",
@@ -117,6 +128,16 @@ function safeRel(rel) {
 	return normalized;
 }
 
+/**
+ * C-08：恢复路径白名单校验——必须先是通过 safeRel 的安全相对路径，再命中 RESTORE_WHITELIST。
+ * 返回规范化的 `a/b` 路径；不安全或不在白名单内 → null（调用方必须拒绝，不能拿它拼目标路径）。
+ */
+export function safeRestoreRel(rel) {
+	const normalized = safeRel(rel);
+	if (normalized === null || !RESTORE_WHITELIST.includes(normalized)) return null;
+	return normalized;
+}
+
 function parseArgs(argv) {
 	const options = { command: null, target: null, dryRun: false, apply: false, bundle: null, help: false, error: null };
 	const args = Array.isArray(argv) ? argv : [];
@@ -171,6 +192,16 @@ function loadManifest(fs, bundleDir) {
 		return { manifest: null, error: `manifest schema 不是 ${RESCUE_SCHEMA}（实际 ${String(manifest?.schema)}），本脚本拒绝处理。` };
 	}
 	if (!Array.isArray(manifest.files)) return { manifest: null, error: "manifest.files 不是数组。" };
+	// C-08：整份 manifest 先过白名单门禁（任何一条越界/白名单外路径 → 整包拒绝，fail-closed）
+	for (const entry of manifest.files) {
+		const rel = safeRel(entry?.rel);
+		if (rel === null) {
+			return { manifest: null, error: `manifest 里的路径不安全（绝对路径、盘符、空路径或含 ..）：${String(entry?.rel)}，拒绝处理。` };
+		}
+		if (!RESTORE_WHITELIST.includes(rel)) {
+			return { manifest: null, error: `manifest 里的路径不在恢复白名单内：${rel}（白名单：${RESTORE_WHITELIST.join("、")}），拒绝处理。` };
+		}
+	}
 	return { manifest, error: null };
 }
 
@@ -212,6 +243,12 @@ function commandCheck(io, manifest, bundleDir) {
 			failures += 1;
 			continue;
 		}
+		// C-08：只校验恢复白名单内的文件（与 loadManifest/buildRestorePlan 同口径；纵深防御）
+		if (!RESTORE_WHITELIST.includes(rel)) {
+			io.err(`失败：manifest 里的路径不在恢复白名单内：${rel}`);
+			failures += 1;
+			continue;
+		}
 		const file = join(bundleDir, "files", ...rel.split("/"));
 		const actual = hashFile(io.fs, file);
 		if (actual.error !== null) {
@@ -248,6 +285,13 @@ function buildRestorePlan(io, manifest, bundleDir, targetDir) {
 		if (rel === null) {
 			row.status = "conflict";
 			row.reason = "manifest 里的相对路径不安全（绝对路径或含 ..）";
+			plan.push(row);
+			continue;
+		}
+		// C-08：恢复路径必须在 BACKUP_FILES 白名单内（白名单外 → 冲突，--apply 中止且不写任何文件）
+		if (!RESTORE_WHITELIST.includes(rel)) {
+			row.status = "conflict";
+			row.reason = `路径不在恢复白名单内（只允许 ${RESTORE_WHITELIST.join("、")}）`;
 			plan.push(row);
 			continue;
 		}
@@ -346,6 +390,14 @@ function commandRestore(io, options) {
 	const stamp = timestampOf(io.now());
 	for (const row of todo) {
 		try {
+			// C-08 纵深防御：写盘前再校验 rel 命中白名单、dst 解析后仍在 targetDir 内（防 plan 被篡改/未来回归）
+			const rel = safeRestoreRel(row.rel);
+			const dstAbs = typeof row.dst === "string" && row.dst !== "" ? resolve(row.dst) : null;
+			if (rel === null || dstAbs === null || !dstAbs.startsWith(targetDir + sep)) {
+				io.err(`失败：${String(row.rel)} 不在恢复白名单内或目标路径越界，拒绝写入。`);
+				failures += 1;
+				continue;
+			}
 			io.fs.mkdirSync(dirname(row.dst), { recursive: true });
 			if (io.fs.existsSync(row.dst)) {
 				const copyPath = `${row.dst}.pre-restore-${stamp}`;
