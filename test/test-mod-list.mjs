@@ -18,7 +18,7 @@
  * 用法：node test-mod-list.mjs
  * 退出码：0 = 全绿；1 = 有 FAIL。
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -181,7 +181,8 @@ check("官方隐藏集里的包判 builtin（两页一致），不是 core 也�
 });
 
 // ── ⑤ 3081 侧真实读盘 + 拒绝禁用核心 ─────────────────────
-const TMP = mkdtempSync(join(tmpdir(), "drydock-mod-list-"));
+const TMP_BASE = (() => { try { return realpathSync.native(tmpdir()); } catch { return tmpdir(); } })();
+const TMP = mkdtempSync(join(TMP_BASE, "drydock-mod-list-"));
 process.on("exit", () => {
 	try {
 		rmSync(TMP, { recursive: true, force: true });
