@@ -88,6 +88,7 @@ jobs:
           # macOS：macos-26 = arm64，macos-15-intel = x64；两种架构都跑
           - os: macos-26
             node: "24.22.3"
+          # TODO(待优化): hosted macos-26 arm64 队列长期不给 runner；2026-12-25 run 51812391358 排队 15 分钟无 steps，被后续 push 的并发取消。保留为门禁，但标记待优化调度/车道选择。
           - os: macos-26
             node: "26.15.0"
           - os: macos-15-intel
@@ -329,6 +330,7 @@ jobs:
             os: macos-26
             node: "26.15.0"
             dsh: "0.3.0-rc.5"
+          # TODO(待优化): hosted macos-26 arm64 队列长期不给 runner；2026-12-25 run 51812391358 排队 15 分钟无 steps，被后续 push 的并发取消。保留为门禁，但标记待优化调度/车道选择。
           - id: macos26-n24-dsh030rc4
             os: macos-26
             node: "24.22.3"

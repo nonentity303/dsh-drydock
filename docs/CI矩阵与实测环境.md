@@ -147,12 +147,23 @@ GitHub-hosted runner 没有官方 DSH Desktop 安装源 / GUI 会话；因此自
 - 周期触发：新 test.yml 只有 `push master`、`pull_request`、`workflow_dispatch`，不含每晚定时；需要每晚可另加 `schedule`（当前先按变更触发控成本）。
 - `release.yml` 仍是 `windows-latest` verify 后 OIDC 发布；本矩阵在 PR/master 上提供更广环境证据，**不改变发布通道**（1.3.1-rc.1 仍只应投 `next`，不升 `latest`）。
 
+### 待优化（TODO）标记
+
+> 用户 2026-12-26 要求：对有问题的两个测试打上 `待优化` 标记。以下是 2026-12-25 PR run `51812391358` 里最后两个异常项的标记（**均不是断言失败**，是 hosted `macos-26` arm64 调度问题）；以及两处已观察到的瞬时/时钟类不稳定，一并保留为待优化观察。
+
+| 项 | 标记 | 现象 / 原因 | 处理 |
+|---|---|---|---|
+| `unit / macos-26 / node 26.15.0` | **TODO(待优化)** | 2026-12-25 run `51812391358`：16:10:48→16:25:49 排队 15 分钟、`steps=[]`，被后续 push 的并发取消；同一 lane 在 run `51810114229` 等前轮已通过。工作流矩阵条目已加 `TODO(待优化)` 注释 | 保留门禁，不放松；待优化 macos-26 runner 调度/重试策略或换车道 |
+| `engine-smoke / macos26-n24-dsh030rc4 / macos-26 / node 24.22.3 / dsh 0.3.0-rc.4` | **TODO(待优化)** | 同上：16:10:59→16:26:08 排队约 15 分钟无 steps 被并发取消；run `51810114229` 的 12/12 engine-smoke 已包含它并 PASS 26/0/0。矩阵条目已加 `TODO(待优化)` 注释 | 保留门禁，不放松；与上项一起优化 macos-26 队列 |
+| `test-host-strip` 的 `profiledAt` 断言 | 待优化（观察） | 高速 Linux runner 上 force 前后同毫秒偶发；已加 5ms 等待并复跑通过 | 测试时序加固已落地；仍列观察项 |
+| macOS Intel + DSH 0.2.2-rc.5 的 `policyStatus` 探查 | 待优化（flaky） | run `51807754033` 曾 `probe-failed`（旧 smoke 误 SKIP）；下一轮 strict 同 lane 26/0/0 local 通过 | smoke 已收紧为 `policy-not-local` FAIL，不再 SKIP；疑似 1400ms probe timeout，候选 `dd13-runtime` 的探查超时/重试待后续优化（勿写成已修复） |
+
 ## 9. 2026-12-25 实跑记录
 
-PR：<https://github.com/nonentity303/dsh-drydock/pull/27>（草稿，分支 `ci/real-environment-matrix-2026-12-25`；未合并、未发布）。**最新远端提交 `f1cec43`**（desktop-contract 的 mac 腿改为 `macos-15-intel`）。
+PR：<https://github.com/nonentity303/dsh-drydock/pull/27>（**已 MERGED**，fast-forward 到 master `1ac30bf`；2026-12-26 00:26 UTC 合入）。**发布**：tag `v1.3.1-rc.1` → `1ac30bf`；Release run `51814316453` verify+publish 成功；npm **`next=1.3.1-rc.1`**、`latest=1.3.0`、`desktop=1.2.3-desktop.1`；GitHub Pre-release <https://github.com/nonentity303/dsh-drydock/releases/tag/v1.3.1-rc.1>（asset sha256 `76f2ce9b…fa5ca` 与 registry 相同，attestation 端点 200 / 2 条）。未装 3080。
 
 - **run `51810114229`（`60a352a`）**：30 个 job 成功 —— `unit` **11/11**（Win2025/2022、Ubuntu24.04/26.04、macOS 26 arm64 + macOS 15 Intel；Node 22.24.0/24.22.3/26.15.0）、`min-node` 2/2、`gate-check`、`audit`、`pack`、**`engine-smoke` 12/12（各 26 PASS / 0 FAIL / 0 SKIP）**、`desktop-contract` Windows、`report`（ci-report 报告 artifact：**12 valid / 12 PASS / 0 FAIL**，Windows 4 + macOS 4 + Linux 4）。唯一非成功项：`desktop-contract / macos-26` 连续两轮排队 12–16 分钟未分到 hosted runner，GitHub 标 `cancelled`、`steps=[]`（不是测试失败）；故把该腿改到 `macos-15-intel`，macOS 26 arm64 的同批契约仍由 unit/engine-smoke 的 macos-26 腿覆盖。
-- **当前 run `51812391358`（`f1cec43`）**：截至 2026-12-26 00:20 为 **27 成功 / 0 失败 / 3 个 macOS 作业排队中**（`unit / macos-26 / node 26.15.0`、`engine-smoke / macos26-n24-dsh030rc4`、`engine-smoke / macos15intel-n24-dsh030rc5`）；`report` 尚未触发。此轮不再在排队期间继续改 CI；结果以该 run 的 checks 为准，后续回填见本地复核包后附。
+- **run `51812391358`（`f1cec43`）最终**：**28 成功 / 2 cancelled / 0 failed 断言**。被取消的是仍在排队的 `unit / macos-26 / node 26.15.0` 与 `engine-smoke / macos26-n24-dsh030rc4`（`steps=[]`，因后续 push 触发并发取消；已按要求在 workflow 矩阵条目与 §8 表中加 `TODO(待优化)` 标记）。随后 PR #27 快进合入 master（`1ac30bf`），触发 master Test run `51814306055`。
 
 本轮真跑曾观察到一次 **macOS-15-Intel + DSH 0.2.2-rc.5 的 `policyStatus` 返回 `web/safe/read-only/probe-failed`**（旧 smoke 对 0.2 RPC 的可用形状误走 SKIP）；下一轮同一 lane 在收紧断言后得到 local（26/0/0），说明该次是慢启动/探查超时类瞬时失败，仍应作为 flaky 风险观察。CI 现在只要 RPC 返回可识别策略对象而 web profile 非 local，就明确 FAIL `policy-not-local`，不再静默 SKIP。
 
