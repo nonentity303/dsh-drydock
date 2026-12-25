@@ -310,7 +310,9 @@ await check("buildShimLines：外置形态 → 脚本在 base\\bin\\open-boot.mj
 	assert(lines.every((line) => /^[\x00-\x7F]*$/.test(line)), `正文必须纯 ASCII：${lines.join(" | ")}`);
 	assert(lines.some((line) => line.includes("script = base & \"\\bin\\open-boot.mjs\"")), "脚本相对路径");
 	assert(lines.some((line) => line.includes("--profile-name web") && line.includes("--port 3081")), "命令行");
-	assert(!lines.some((line) => /Users[\\/]|AppData[\\/]/.test(line)), "不得内嵌绝对路径");
+	// node 行合法内嵌 process.execPath（macOS runner 为 /Users/runner/...）；其余行不得含用户/profile 绝对路径。
+	const withoutNodeLine = lines.filter((line) => !/^\s*node\s*=/.test(line));
+	assert(!withoutNodeLine.some((line) => /Users[\\/]|AppData[\\/]/.test(line)), "不得内嵌绝对路径");
 });
 
 /** 跑一遍完整 install（假注册表 + 临时外置根 + 假包源），返回现场。 */

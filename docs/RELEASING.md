@@ -443,7 +443,7 @@ tar -xOzf dsh-plugin-manager-pro-0.8.3.tgz package/lib/index.js     | grep -c 'A
 | # | 步骤 | 命令 | 通过标准 |
 |---|---|---|---|
 | 9 | 装进真机 profile 并重启引擎 | `dsh plugin --profile web add <候选 tgz>` → 重启 3080/3081 | 新功能在**真实环境**可用、日常使用无碍（记录重启前后的 pid / 版本 / 关键文件哈希） |
-| 10 | CI 门禁（可与 9 并行） | push 到 `master` 后看 `.github/workflows/test.yml` | Windows 矩阵（node 20/22）**必须全绿**；Ubuntu 是实验性（`continue-on-error`），红了不阻塞，但要修测试的平台分支 |
+| 10 | CI 门禁（可与 9 并行） | push/PR 后看 `.github/workflows/test.yml`；设计与读法见 [CI矩阵与实测环境.md](CI矩阵与实测环境.md) | 全部门禁阻断（无 job 级 `continue-on-error`）：`unit`（Windows/Linux/macOS，Node 22.24.0 / 24.22.3 / 26.15.0 抽样，含两 mac 架构）、`min-node`（Node 22.12.0 只构建/基础契约，不装要求 >=22.13 的 pnpm 11）、`gate-check`、`audit`、`desktop-contract`（非真实 Electron）、12 条真实 DSH `engine-smoke`（Windows Server 2022/2025、Ubuntu 24.04/26.04、macOS 26 arm64 / 15 Intel；DSH 0.2.2-rc.5 / 0.3.0-rc.2 / rc.4 / rc.5）与 `report` 汇总都必须绿；`release.yml` 的 tag verify 仍是 Windows Node 24 OIDC |
 
 ### ④ 补充打包（装机阶段暴露的东西全部落地）
 
@@ -736,8 +736,7 @@ node tools/dev/workflow-check.mjs --json          # 机读 JSON
 
 **人工合并纪律（按顺序）**：
 
-1. **CI 必须全绿再看**：Windows 三条腿（node 20 / 22 / 24）+ ubuntu 实验腿；`workflow-check` 与
-   `gate-check` 步骤都必须 PASS。**禁止**为了让 dependabot PR 过而放松任何门禁。
+1. **CI 必须全绿再看**：`test.yml` 的 `unit` 矩阵（Windows/Linux/macOS；Node 22.24.0 / 24.22.3 / 26.15.0）、`min-node`（22.12.0 最低线）、`gate-check`、`audit`、`desktop-contract`、真实 DSH `engine-smoke` 矩阵与 `report`（详见 [CI矩阵与实测环境.md](CI矩阵与实测环境.md)）；`workflow-check` 与 `gate-check` 步骤都必须 PASS。**禁止**为了让 dependabot PR 过而放松任何门禁。旧口径「Windows node 20/22/24 + ubuntu 实验腿」已过期。
 2. **分组 PR 合并前本地复核**：`node tools/dev/gate-check.mjs`；若动了 `esbuild` / `react*` / `jsdom`
    这类构建 / 渲染依赖，再跑 `npm test`。
 3. **大版本 PR 单独评审**：读上游 changelog → 核对 peer / engines 兼容性（本包 `engines.node >= 22.12`）→

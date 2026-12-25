@@ -18,6 +18,7 @@
 | 想让它自己升级（预演 / 回执 / 回滚） | [自更新.md](自更新.md) | 用 `--check/--fetch/--now/--later/--rollback`；知道活跃 turn 与 shadow 预演的门槛 |
 | 想知道它管什么、不管什么、和 dshmarket 的边界 | [能力总览.md](能力总览.md) | 五类能力、桌面版命令、日常用法、明确的不做清单 |
 | 兼容性 / 平台 / 端口 / Node 版本 | [COMPATIBILITY.md](COMPATIBILITY.md) | 端口表、引擎兼容矩阵、平台限制、包内容 |
+| 了解 CI 矩阵 / 本地 33080 真引擎 smoke / 怎么读报告 | [CI矩阵与实测环境.md](CI矩阵与实测环境.md) | Windows/Linux/macOS × DSH 0.2/0.3 的分层 CI、33080 验收命令、ci-report 读法与真实桌面边界 |
 | 命令行所有入口与退出码 | [LAUNCHER.md](LAUNCHER.md) | 三个 bin 的完整命令、`--uninstall` 闭环、自启、`health.log`、故障排查 |
 | 改代码 / 看懂内部结构 | [ARCHITECTURE.md](ARCHITECTURE.md) | 三进程模型、分区与槽位、侧车、文件地图、救援数据流 |
 | 发版 / 多通道 / 门禁 / 回滚 | [RELEASING.md](RELEASING.md) · [版本与轨道.md](版本与轨道.md) | 版本号、打包、CI OIDC / attestation、三条发布通道 |
@@ -46,6 +47,7 @@
 | 版本号规则与三条发布通道 | [版本与轨道.md](版本与轨道.md) |
 | 构建、打包、CI OIDC、attestation、发布核对表 | [RELEASING.md](RELEASING.md) |
 | 兼容矩阵（引擎版本 × 平台） | [COMPATIBILITY.md](COMPATIBILITY.md) |
+| CI 矩阵与本地实测 / 报告阅读 | [CI矩阵与实测环境.md](CI矩阵与实测环境.md) |
 | 1.3.x 版本目标与大方针（临时） | [1.3.x版本目标与大方针.md](1.3.x版本目标与大方针.md)（**1.3.x 全部更新完成后删除**） |
 | 证据生成与校验（`drydock-verify` / `matrix` / `badge`） | [../schema/README.md](../schema/README.md) · [../evidence/README.md](../evidence/README.md) |
 

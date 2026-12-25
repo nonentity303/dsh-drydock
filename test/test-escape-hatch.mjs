@@ -32,7 +32,7 @@
  * 退出码：0 = 全绿；1 = 有 FAIL。
  */
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -66,8 +66,11 @@ function assert(condition, label) {
 }
 
 const tempDirs = [];
+const TMP_BASE = (() => { try { return realpathSync.native(tmpdir()); } catch { return tmpdir(); } })();
 function tempDir(prefix = "escape-hatch-") {
-	const dir = mkdtempSync(join(tmpdir(), prefix));
+	// 1.3.1 consolePolicy 走 regularDirectory：Windows runner RUNNER~1 短名 / macOS /var symlink
+	// 会让夹具的 resolve 与 realpath 文本不同而误报 unverified；临时根先落到规范真实路径。
+	const dir = mkdtempSync(join(TMP_BASE, prefix));
 	tempDirs.push(dir);
 	return dir;
 }
