@@ -51,7 +51,7 @@
 //     · 负控（可证伪）：真跑一遍"命令不存在"的引擎启动失败 → 证据必须判为**非沙箱**
 //     · SKIP 分类计数逐桶打印（沙箱边界·管道 / 沙箱边界·文件系统 / 并发冲突 / 环境异常 / 环境缺失 / 其它）
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { get as httpGetRaw } from "node:http";
 import { createServer, connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -85,7 +85,10 @@ else delete process.env.DSH_PM_RUN_KEY;
  * `npm test` 就会改写用户真实的 `~/.dsh/scripts/dsh-launcher.cmd`（历史污染点）。
  * 现在把 DSH_HOME 与脚本目录一起指到临时目录，并断言真实脚本跑前跑后不变（见 §11.6）。
  */
-const TEST_DSH_HOME = mkdtempSync(join(tmpdir(), "pm-launcher-dsh-home-"));
+// macOS /var→/private/var（以及 Windows 8.3 短名）会让 realpath 与 resolve 文本不同；
+// 1.3.1 的 regularDirectory 在 consolePolicy 路径上会拒绝这种夹具，所以临时根先取规范真实路径。
+const TMP_BASE = (() => { try { return realpathSync.native(tmpdir()); } catch { return tmpdir(); } })();
+const TEST_DSH_HOME = mkdtempSync(join(TMP_BASE, "pm-launcher-dsh-home-"));
 process.env.DSH_HOME = TEST_DSH_HOME;
 process.env.DSH_PM_SCRIPTS_DIR = join(TEST_DSH_HOME, "scripts");
 mkdirSync(process.env.DSH_PM_SCRIPTS_DIR, { recursive: true });
@@ -286,7 +289,7 @@ const skipOk = (name, cond, detail = "", kind = "沙箱边界（管道 stdio EPE
 const tempDirs = [];
 tempDirs.push(TEST_DSH_HOME);
 function tempDir(prefix) {
-	const dir = mkdtempSync(join(tmpdir(), prefix));
+	const dir = mkdtempSync(join(TMP_BASE, prefix));
 	tempDirs.push(dir);
 	return dir;
 }
@@ -1188,10 +1191,13 @@ if (openBoot) {
 
 	if (typeof buildShimLines === "function") {
 		const lines = buildShimLines({ port: 3081 }, "supervise");
+		// node 行会合法内嵌 process.execPath（macOS runner 的 Node 在 /Users/runner/... 下）；
+		// 「不内嵌 profile 路径」应只检查其余行（它们只用 WScript.ScriptFullName 推导 base）。
+		const withoutNodeLine = lines.filter((l) => !/^\s*node\s*=/.test(l));
 		ok("buildShimLines: 正文纯 ASCII（中文用户名路径不会乱码，审计③ L8）",
 			lines.every((l) => /^[\x00-\x7F]*$/.test(l)), lines.join(" | ").slice(0, 160));
 		ok("buildShimLines: 不内嵌任何 profile 绝对路径（运行时由 WScript.ScriptFullName 推导）",
-			!lines.some((l) => /Users[\\/]|Documents[\\/]|AppData[\\/]/.test(l)), lines.join(" | ").slice(0, 160));
+			!withoutNodeLine.some((l) => /Users[\\/]|Documents[\\/]|AppData[\\/]/.test(l)), lines.join(" | ").slice(0, 160));
 		ok("buildShimLines: 缺脚本时守卫（FileExists + Quit）",
 			lines.some((l) => l.includes("FileExists")) && lines.some((l) => l.includes("WScript.Quit")));
 		ok("buildShimLines: 端口被替换为实参（无 PORT 占位残留）",
@@ -3065,11 +3071,11 @@ console.log("== 17. 跨平台与工具类修复（t4：C-05 弹窗假成功 / C-
 			})());
 		{
 			const selfProbe = processImageProbe(process.pid);
-			// Linux 的 /proc/<pid>/comm 在 Node 24 上是线程名（实测 "MainThread"），不是进程名；
-			// 因此 linux 上接受 node/mainthread 两种真实值并在此注明 —— 不写假断言、也不 skip。
+			// Linux 的 /proc/<pid>/comm 是线程名：Node 24 实测 "MainThread"，Node 26 实测 "node-mainthread"
+			// （GitHub ubuntu-24.04）。因此 linux 上接受 node / mainthread 系列真实值并注明 —— 不写假断言、也不 skip。
 			const nodeRe = /node/i;
 			const selfImageOk = process.platform === "linux"
-				? /^(node|mainthread)$/i.test(selfProbe.image ?? "")
+				? /^(?:node|mainthread)(?:[- ].*)?$/i.test(selfProbe.image ?? "")
 				: nodeRe.test(selfProbe.image ?? "");
 			sandboxAwareOk("C-07: 真实平台 processImageProbe(自己) 仍能拿到镜像名",
 				selfProbe.ok === true && selfImageOk,

@@ -1,7 +1,7 @@
 // test-profile-snapshot.mjs —— 1.2.0 E5：profile 级最小快照（只 4 文件 / 去重 / 保留 20 / fail-open）
 // 用法：node test/test-profile-snapshot.mjs
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,7 +16,8 @@ import {
 } from "../lib/profile-snapshot.mjs";
 import { setBundleEnabled } from "../bin/open-boot.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "drydock-profile-snapshot-"));
+const TMP_BASE = (() => { try { return realpathSync.native(tmpdir()); } catch { return tmpdir(); } })();
+const root = mkdtempSync(join(TMP_BASE, "drydock-profile-snapshot-"));
 let failed = 0;
 let total = 0;
 function check(name, fn) {

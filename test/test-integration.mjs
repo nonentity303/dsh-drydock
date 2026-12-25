@@ -601,7 +601,27 @@ ok(typeof l9History?.detail === "string" && l9History.detail.includes("开机自
 
 // 15b：直接卸载自身 + 分支①成功（exit 0）
 writeStub("process.exit(0);");
-runExternal(pnpmCmd[0], [...pnpmCmd.slice(1), "add", `dsh-drydock@${selfDeps["dsh-drydock"]}`], { cwd: selfProfile, env: pnpmInstallEnv });
+{
+	// Windows runner 上，自卸载后立刻重装同一本地 tgz 偶发 EPERM（status=4294963248，pnpm 在
+	// 第一次 add 时未完成、重试立即可成功）；这是测试夹具的重新安装步骤，不是被测断言。
+	let readdError = null;
+	for (let attempt = 1; attempt <= 3; attempt += 1) {
+		try {
+			runExternal(pnpmCmd[0], [...pnpmCmd.slice(1), "add", `dsh-drydock@${selfDeps["dsh-drydock"]}`], { cwd: selfProfile, env: pnpmInstallEnv });
+			readdError = null;
+			break;
+		} catch (error) {
+			readdError = error;
+			console.warn(`WARN: L9 重装 dsh-drydock 第 ${attempt} 次失败（status=${error?.status ?? "?"}）；${attempt < 3 ? "稍后重试……" : "放弃"}`);
+			if (attempt < 3) await sleep(1000 * attempt);
+		}
+	}
+	if (readdError) {
+		console.error("L9 重装失败 stdout:", String(readdError.stdout ?? "").slice(-1200));
+		console.error("L9 重装失败 stderr:", String(readdError.stderr ?? "").slice(-1200));
+		throw readdError;
+	}
+}
 writeFileSync(probeFile, "", "utf8");
 __internals.resetDependencyCache();
 selfSvc.profileDeps = JSON.parse(readFileSync(join(selfProfile, "package.json"), "utf8")).dependencies ?? {};
