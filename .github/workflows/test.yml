@@ -106,6 +106,12 @@ jobs:
 
       - name: 门禁 · 完整回归（契约 / 渲染 / 集成 / 启动器，含真 pnpm）
         run: npm test
+        env:
+          # os.tmpdir() 在 GitHub Windows 上可能是 RUNNER~1 8.3 短名、macOS 是 /var symlink；
+          # 1.3.1 的 regularDirectory/路径归属校验要求真实路径。step 级（不是 job 级）才能用 runner 上下文。
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
   # ================================================================ engines 最低声明线（阻断）
   # Node 22.12.0 是 package.json engines.node 的最低声明线，但 pnpm 11 要求 Node >= 22.13：
@@ -419,6 +425,10 @@ jobs:
           node test/test-desktop.mjs
           node test/test-dd13-host.mjs
           node test/test-preflight-desktop.mjs
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
   # ================================================================ 汇总报告（if: always）
   report:

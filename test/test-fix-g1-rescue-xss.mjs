@@ -94,7 +94,9 @@ try {
 
 // ---------------------------------------------------------------- 3. C-03：备份恢复信任链
 console.log("== 3. C-03：备份恢复只在 SHA-256 pin 匹配时用 node 拉起 rescue.mjs；.bat 不自动执行 ==");
-const base = mkdtempSync(join(tmpdir(), "dsh-g1-backup-"));
+// macOS /var→/private/var 会被备份恢复的 symlink 防护拒绝；临时根取规范真实路径。
+const TMP_BASE = (() => { try { return realpathSync.native(tmpdir()); } catch { return tmpdir(); } })();
+const base = mkdtempSync(join(TMP_BASE, "dsh-g1-backup-"));
 const profile = join(base, "profile");
 const backupDir = join(base, "backup-space & unicode-备份");
 const batOnlyDir = join(base, "bat-only");
