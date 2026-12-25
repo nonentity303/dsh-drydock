@@ -72,6 +72,8 @@ const fixtureResources = join(tmpRoot, "resources");
 const archiveResources = join(tmpRoot, "resources-archive");
 const emptyAppData = join(tmpRoot, "empty-appdata");
 const fakeAppData = join(tmpRoot, "fake-appdata");
+// 非 Windows 的系统 dsh（npm 全局）探测前缀是 ~/.npm-global/lib/node_modules，夹具单独放一个 home
+const posixNpmHome = join(tmpRoot, "posix-npm-home");
 
 /** 真包 `resources/app.asar/dsh/desktop-runtime.json` 的结构（只取 release；files 故意造大）。 */
 const HOST_RELEASE = { schemaVersion: 1, version: "0.2.3-alpha.2", hostProtocolVersion: 4, nodeVersion: "24.21.0", pnpmVersion: "11.28.5" };
@@ -257,7 +259,9 @@ function buildFixture() {
 	putJson(join(archiveResources, "runtime", "versions.json"), { node: "24.21.0", pnpm: "11.28.5" });
 
 	// 系统 dsh（npm 全局）fixture：与桌面自带运行时是两个包
+	// 候选根按平台不同：Windows 是 %APPDATA%\npm\node_modules；POSIX 是 ~/.npm-global/lib/node_modules。
 	putJson(join(fakeAppData, "npm", "node_modules", "@deepseek-ai", "dsh", "package.json"), { name: "@deepseek-ai/dsh", version: "0.2.2-rc.5" });
+	putJson(join(posixNpmHome, ".npm-global", "lib", "node_modules", "@deepseek-ai", "dsh", "package.json"), { name: "@deepseek-ai/dsh", version: "0.2.2-rc.5" });
 
 	// profiles/node_modules 不是 profile → 应出现在"已跳过"里
 	mkdirSync(join(fixtureHome, "profiles", "node_modules", "some-pkg"), { recursive: true });
@@ -834,7 +838,13 @@ await check("C-40 doctor：桌面宿主段 / 宿主描述段 / 内核三处一�
 });
 
 await check("C-30 系统 dsh（npm 全局）与桌面自带运行时分开报，不混为一个", async () => {
-	const focused = await collect({ env: { DSH_HOME: fixtureHome, DSH_ENGINE_PORT: "6561", APPDATA: fakeAppData } });
+	// 系统 dsh 的探测根按平台分：Windows = %APPDATA%\\npm\\node_modules；POSIX = ~/.npm-global/lib/node_modules。
+	// 两个夹具都已造好（见 buildFixture），这里按当前平台注入对应入口——各平台都真实断言 found=true，不 skip。
+	const overrides =
+		process.platform === "win32"
+			? { env: { DSH_HOME: fixtureHome, DSH_ENGINE_PORT: "6561", APPDATA: fakeAppData } }
+			: { env: { DSH_HOME: fixtureHome, DSH_ENGINE_PORT: "6561" }, homeDir: posixNpmHome };
+	const focused = await collect(overrides);
 	eq(focused.environment.systemDsh.found, true, "应探测到 npm 全局的 dsh");
 	eq(focused.environment.systemDsh.version, "0.2.2-rc.5", "系统 dsh 版本不对");
 	const envSection = sectionOf(focused, "env");
@@ -872,8 +882,9 @@ await check("C-32 looksLikeDesktopExecutable：node.exe 不触发 resources 反�
 	return "node/nodejs 全部排除，dsh/deepseek/harness/electron 全认";
 });
 
-await check("C-33 defaultResourcesDirs：execPath=node.exe 时不产出 <node目录>/resources", async () => {
+await check("C-33 defaultResourcesDirs：node 不触发 resources 反推；桌面壳按所属平台推出 resources", async () => {
 	const { defaultResourcesDirs } = await import("../lib/diagnostics.mjs");
+	// node 绝不能当桌面壳 → 0 候选。这条对 win32 风格 execPath 在三种宿主上都成立（looksLikeDesktopExecutable 只看名字）。
 	const dirs = defaultResourcesDirs({
 		env: {},
 		homeDir: "C:\\Users\\u",
@@ -883,15 +894,52 @@ await check("C-33 defaultResourcesDirs：execPath=node.exe 时不产出 <node目
 	});
 	eq(dirs.length, 0, `不该产出任何候选（实际 ${JSON.stringify(dirs)}）`);
 	ok(!dirs.some((d) => /node22/i.test(d)), "绝不能出现 C:\\apps\\node22\\resources 这类误导候选");
-	const deskDirs = defaultResourcesDirs({
+
+	if (process.platform === "win32") {
+		// defaultResourcesDirs 内部用**宿主** path.dirname/join：Windows 专属路径布局只能在 Windows 宿主上断言
+		// （非 Windows 宿主上 dirname 不认反斜杠，会在 cwd 下拼出 resources——那是环境假设，不是产品缺陷）。
+		const deskDirs = defaultResourcesDirs({
+			env: {},
+			homeDir: "C:\\Users\\u",
+			platform: "win32",
+			execPath: "C:\\Users\\u\\AppData\\Local\\Programs\\DSH NEXT\\DSH NEXT.exe",
+			resourcesPath: undefined
+		});
+		ok(deskDirs.some((d) => /DSH NEXT[\\/]resources$/i.test(d)), `桌面壳 execPath 应推出 resources：${JSON.stringify(deskDirs)}`);
+		return "node.exe → 0 候选；DSH NEXT.exe → 推出 resources";
+	}
+
+	// 非 Windows 宿主：POSIX 路径（macOS 的 .app 与 Linux 的 /opt 都适用宿主 path.dirname/join）→ 真实断言两条平台分支。
+	eq(
+		defaultResourcesDirs({ env: {}, homeDir: "/home/u", platform: process.platform, execPath: "/usr/bin/node", resourcesPath: undefined }).length,
+		0,
+		"本机平台的 /usr/bin/node 也不该产出候选"
+	);
+	const macDirs = defaultResourcesDirs({
 		env: {},
-		homeDir: "C:\\Users\\u",
-		platform: "win32",
-		execPath: "C:\\Users\\u\\AppData\\Local\\Programs\\DSH NEXT\\DSH NEXT.exe",
+		homeDir: "/Users/u",
+		platform: "darwin",
+		execPath: "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness",
 		resourcesPath: undefined
 	});
-	ok(deskDirs.some((d) => /DSH NEXT[\\/]resources$/i.test(d)), `桌面壳 execPath 应推出 resources：${JSON.stringify(deskDirs)}`);
-	return "node.exe → 0 候选；DSH NEXT.exe → 推出 resources";
+	ok(
+		macDirs.includes("/Applications/DeepSeek Harness.app/Contents/MacOS/resources"),
+		`macOS 应推出 <exe目录>/resources：${JSON.stringify(macDirs)}`
+	);
+	ok(
+		macDirs.includes("/Applications/DeepSeek Harness.app/Contents/Resources"),
+		`macOS 应推出 Contents/Resources：${JSON.stringify(macDirs)}`
+	);
+	const linuxDirs = defaultResourcesDirs({
+		env: {},
+		homeDir: "/home/u",
+		platform: "linux",
+		execPath: "/opt/deepseek-harness/dsh-electron",
+		resourcesPath: undefined
+	});
+	ok(linuxDirs.includes("/opt/deepseek-harness/resources"), `Linux 应推出 <exe目录>/resources：${JSON.stringify(linuxDirs)}`);
+	ok(linuxDirs.includes("/opt/resources"), `Linux 应推出 <exe目录>/../resources：${JSON.stringify(linuxDirs)}`);
+	return "node.exe → 0 候选；macOS → Contents/MacOS/resources + Contents/Resources；Linux → <exe目录>/resources + <上级>/resources";
 });
 
 await check("C-34 discoverDesktopInstalls：认出自定义安装名 `DSH NEXT`（用户实测场景）", async () => {

@@ -357,7 +357,13 @@ await verify("回滚本身也失败 → 如实落 failed（不谎报已回滚）
 
 await verify("profileNameOf：profile 目录 → profile 名；非法值抛错（2026-11-29 真机 bug 的回归）", async () => {
 	eq(profileNameOf(join(DSH_HOME, "profiles", "web")), "web", "web");
-	eq(profileNameOf("C:\\Users\\x\\.dsh\\profiles\\desktop\\"), "desktop", "反斜杠 + 尾斜杠");
+	// 反斜杠路径是 Windows 宿主的路径形态（lib 用宿主 path.basename）：Windows 上照旧钉死原样例；
+	// POSIX 宿主上改用宿主路径 + 尾斜杠来验证同一条「尾分隔符可容忍」逻辑（不是跳过，是等价真实断言）。
+	if (process.platform === "win32") {
+		eq(profileNameOf("C:\\Users\\x\\.dsh\\profiles\\desktop\\"), "desktop", "反斜杠 + 尾斜杠");
+	} else {
+		eq(profileNameOf(`${join(DSH_HOME, "profiles", "desktop")}/`), "desktop", "POSIX 尾斜杠");
+	}
 	let threw = null;
 	try {
 		profileNameOf("");

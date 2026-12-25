@@ -5,11 +5,15 @@
 // 就会变成"看着在跑、其实只认一种 YAML 写法"的假门禁——
 // 1.1.5 就现场踩过一次：矩阵简写 `node: [22, 24]` 被旧实现判成"没有 node 24 腿"。
 //
-// 做法：用真实仓库的两个工作流 + 临时样例（test.yml / release.yml）跑 CLI，只看退出码（0/1/2）；
+// 做法：用真实仓库的工作流 + 临时样例（test.yml / release.yml）跑 CLI，只看退出码（0/1/2）；
 // 子进程 stdio 用 ignore（本机沙箱禁管道，不抓输出也能判成败）。
 // 注意：临时样例按 basename 判定 release/test/generic 角色，所以 release 样例必须叫 release.yml。
 // C-05（2026-12-22）：新增 release.yml 权限拆分 / actions 钉 SHA / attestation 真实验签的回归。
 // C-07（2026-12-23）：新增 test.yml 运行时依赖门禁（npm audit --omit=dev，网络波动不误杀）的回归。
+// 2026-12-25：CI 分层矩阵重设计的回归——固定 runner 标签（禁 -latest）、unit 三 OS × Node 矩阵、
+//              Node 22.12.0 最低声明线独立腿（pnpm 11 只配 >=22.13）、真引擎 smoke 矩阵
+//              （真装 @deepseek-ai/dsh + verify-isolated-engine + evidence 上传）、pack job、
+//              report job（if: always + ci-report）、"无 job 级 continue-on-error"红线。
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -34,6 +38,11 @@ function check(name, want, got) {
 function run(args) {
 	const result = spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, stdio: "ignore" });
 	return result.status;
+}
+/** 改 fixture 文本；要替换的片段不存在时直接抛错（避免 fixture 漂移后负控悄悄测了别的东西）。 */
+function mutate(text, from, to = "") {
+	if (!text.includes(from)) throw new Error(`fixture 片段不存在：${from}`);
+	return text.split(from).join(to);
 }
 /** 造一个只含指定文件的临时目录（角色判定看 basename）。 */
 function fixtureFile(name, filename, text) {
@@ -100,42 +109,180 @@ const AUDIT_STEP = `      - name: prod audit
           echo "[audit-gate] UNAVAILABLE"
           exit 0
 `;
-const testWorkflow = (matrixNode, steps = "", { auditStep = true } = {}) => `name: Fixture Test
+
+// ──────────────────────────────────────────────────────────────
+// test.yml 样板（2026-12-25 分层矩阵）：满足 workflow-check 全部 test 断言，各负控只改坏一处。
+// 注意：这里是模板字符串，GitHub 表达式 `${{ ... }}` 必须写成 `\${{ ... }}` 才是字面量。
+// ──────────────────────────────────────────────────────────────
+const GOOD_UNIT_MATRIX = `        include:
+          - { os: windows-2025, node: "22.24.0" }
+          - { os: windows-2025, node: "24.22.3" }
+          - { os: windows-2025, node: "26.15.0" }
+          - { os: windows-2022, node: "24.22.3" }
+          - { os: ubuntu-24.04, node: "22.24.0" }
+          - { os: ubuntu-24.04, node: "24.22.3" }
+          - { os: ubuntu-26.04, node: "24.22.3" }
+          - { os: macos-26, node: "24.22.3" }
+          - { os: macos-26, node: "26.15.0" }
+          - { os: macos-15-intel, node: "24.22.3" }`;
+// 矩阵简写写法（2) 的回归点）：os × node 的笛卡尔积，但不再写 include。
+const SHORTHAND_UNIT_MATRIX = `        os: [windows-2025, windows-2022, ubuntu-24.04, macos-26, macos-15-intel]
+        node: [22.24.0, 24.22.3, 26.15.0]`;
+const GOOD_SMOKE_MATRIX = `        include:
+          - { id: win25-n24-022, os: windows-2025, node: "24.22.3", dsh: "0.2.2-rc.5" }
+          - { id: win25-n24-034, os: windows-2025, node: "24.22.3", dsh: "0.3.0-rc.4" }
+          - { id: win25-n26-035, os: windows-2025, node: "26.15.0", dsh: "0.3.0-rc.5" }
+          - { id: win22-n24-032, os: windows-2022, node: "24.22.3", dsh: "0.3.0-rc.2" }
+          - { id: ubu24-n24-022, os: ubuntu-24.04, node: "24.22.3", dsh: "0.2.2-rc.5" }
+          - { id: ubu24-n26-035, os: ubuntu-24.04, node: "26.15.0", dsh: "0.3.0-rc.5" }
+          - { id: ubu26-n24-032, os: ubuntu-26.04, node: "24.22.3", dsh: "0.3.0-rc.2" }
+          - { id: mac26-n26-035, os: macos-26, node: "26.15.0", dsh: "0.3.0-rc.5" }
+          - { id: mac15intel-n24-022, os: macos-15-intel, node: "24.22.3", dsh: "0.2.2-rc.5" }
+          - { id: mac15intel-n24-035, os: macos-15-intel, node: "24.22.3", dsh: "0.3.0-rc.5" }`;
+
+const testWorkflow = ({
+	unitMatrix = GOOD_UNIT_MATRIX,
+	smokeMatrix = GOOD_SMOKE_MATRIX,
+	auditStep = true,
+	reportIf = "always()",
+	reportNeeds = "[unit, smoke]",
+	reportStep = true,
+	reportUpload = true
+} = {}) => `name: Fixture Test
 on:
   push:
     branches: [master]
 permissions:
   contents: read
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  unit:
+    runs-on: \${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-${matrixNode}
+${unitMatrix}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: \${{ matrix.node }}
+      - name: deps
+        run: npm ci
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
       - name: gate
         run: node tools/dev/gate-check.mjs
-${auditStep ? AUDIT_STEP : ""}${steps}`;
+      - name: test
+        run: npm test
+${auditStep ? AUDIT_STEP : ""}  min-node:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+      - name: build
+        run: node build.mjs
+  pack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - name: pack
+        run: npm pack --pack-destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drydock-candidate-tgz
+          path: dist/*.tgz
+  smoke:
+    needs: [pack]
+    runs-on: \${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+${smokeMatrix}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: \${{ matrix.node }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - name: deps
+        run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: drydock-candidate-tgz
+          path: \${{ runner.temp }}/candidate
+      - name: install dsh
+        shell: bash
+        run: npm install --prefix "$RUNNER_TEMP/dsh-runtime-\${{ matrix.id }}" --no-audit --no-fund "@deepseek-ai/dsh@\${{ matrix.dsh }}"
+      - name: smoke
+        shell: bash
+        run: |
+          TGZ="$(find "$RUNNER_TEMP/candidate" -name '*.tgz' -print -quit)"
+          node tools/dev/verify-isolated-engine.mjs --tgz "$TGZ" --dsh-prefix "$RUNNER_TEMP/dsh-runtime-\${{ matrix.id }}" --home "$RUNNER_TEMP/home-\${{ matrix.id }}" --profile web --port 33080 --expected-dsh "\${{ matrix.dsh }}" --lane "\${{ matrix.id }}" --evidence "$RUNNER_TEMP/evidence/\${{ matrix.id }}.json"
+      - name: upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-evidence-\${{ matrix.id }}
+          path: \${{ runner.temp }}/evidence/\${{ matrix.id }}.json
+  report:
+    needs: ${reportNeeds}
+    if: ${reportIf}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - name: download evidence
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-evidence-*
+          path: \${{ runner.temp }}/evidence
+          merge-multiple: true
+${reportStep ? `      - name: report
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          node tools/dev/ci-report.mjs --dir "$RUNNER_TEMP/evidence" --out "$RUNNER_TEMP/ci-report.md"
+` : ""}${reportUpload ? `      - name: upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-matrix-report
+          path: \${{ runner.temp }}/ci-report.md
+` : ""}`;
 
 try {
-	// ① 真实仓库：两个工作流都必须过（本仓库常态）
-	check("真实工作流两文件通过", 0, run([]));
+	// ① 真实仓库：所有工作流都必须过（本仓库常态；canary-dsh03.yml 已并入 test.yml 的 engine-smoke）
+	check("真实工作流全部通过", 0, run([]));
 
-	// ② 矩阵简写 `node: [22, 24]` 必须被判为"有 node 24 腿"（1.1.5 修复的回归点）
-	const shorthand = fixture("shorthand", testWorkflow("        node: [22, 24]"));
-	check("矩阵简写 node: [22, 24] 通过", 0, run(["--file", shorthand]));
+	// ② 矩阵简写 `node: [22, 24]` 必须被判为"有 node 24 腿"（1.1.5 修复的回归点）。
+	//    新断言下 shorthand fixture 也要满足三 OS / 三 Node 线覆盖（os × node 笛卡尔积）。
+	const shorthand = fixture("shorthand", testWorkflow({ unitMatrix: SHORTHAND_UNIT_MATRIX }));
+	check("矩阵简写 os/node 笛卡尔积（含 24.22.3）通过", 0, run(["--file", shorthand]));
 
-	// ③ 只有 node 22 的 test 腿 → 必须失败
-	const noNode24 = fixture("no24", testWorkflow("        node: [22]"));
+	// ②b 新样板正控：完整分层矩阵模板本身通过（负控都以它为基线）。
+	const goodFixture = fixture("good-full", testWorkflow());
+	check("test.yml 分层矩阵样板 正控通过", 0, run(["--file", goodFixture]));
+
+	// ③ 只有 node 22/26、没有 24 的腿 → 必须失败
+	const noNode24 = fixture("no24", mutate(testWorkflow(), "24.22.3", "22.24.0"));
 	check("缺 node 24 腿会失败", 1, run(["--file", noNode24]));
 
 	// ④ permissions: write-all → 必须失败
-	const writeAll = fixture("writeall", testWorkflow("        node: [22, 24]").replace("contents: read", "write-all"));
+	const writeAll = fixture("writeall", mutate(testWorkflow(), "contents: read", "write-all"));
 	check("permissions: write-all 会失败", 1, run(["--file", writeAll]));
 
 	// ⑤ 空 run 块 → 必须失败
-	const emptyRun = fixture("emptyrun", testWorkflow("        node: [22, 24]", "      - name: empty\n        run:\n"));
+	const emptyRun = fixture("emptyrun", testWorkflow() + "      - name: empty\n        run:\n");
 	check("空 run 块会失败", 1, run(["--file", emptyRun]));
 
 	// ⑥ 用法错误 → exit 2（未知参数不能被静默忽略）
@@ -181,27 +328,31 @@ try {
 	const base64Digest = releaseFixture("release-base64-digest", releaseWorkflow({ digestHex: false }));
 	check("release：subject digest 未用十六进制 sha512（缺 Get-FileHash -Algorithm SHA512）会失败", 1, run(["--file", base64Digest]));
 
-	// ⑧ C-07 test.yml 运行时依赖门禁（正控由 ① 真实工作流覆盖；这里补负控）
-	const noAuditGate = fixture("no-audit-gate", testWorkflow("        node: [22, 24]", "", { auditStep: false }));
+	// ⑧ C-07 test.yml 运行时依赖门禁（正控由 ②b 样板覆盖；这里补负控）
+	const noAuditGate = fixture("no-audit-gate", testWorkflow({ auditStep: false }));
 	check("test：缺 npm audit --omit=dev 门禁会失败", 1, run(["--file", noAuditGate]));
 
 	const fullAuditGate = fixture(
 		"full-audit-gate",
-		testWorkflow("        node: [22, 24]").replace("npm audit --omit=dev --json", "npm audit --json")
+		mutate(testWorkflow(), "npm audit --omit=dev --json", "npm audit --json")
 	);
 	check("test：npm audit 未 --omit=dev（会审 dev 依赖）会失败", 1, run(["--file", fullAuditGate]));
 
 	const noNetworkFallback = fixture(
 		"audit-no-fallback",
-		testWorkflow("        node: [22, 24]").replace("[audit-gate] UNAVAILABLE", "[audit-gate] FATAL")
+		mutate(testWorkflow(), "[audit-gate] UNAVAILABLE", "[audit-gate] FATAL")
 	);
 	check("test：audit 报告不可用时不放行（会误杀）会失败", 1, run(["--file", noNetworkFallback]));
 
 	const auditInExperimental = fixture(
 		"audit-experimental",
-		testWorkflow("        node: [22, 24]").replace("  build:\n    runs-on: ubuntu-latest", "  build:\n    continue-on-error: true\n    runs-on: ubuntu-latest")
+		mutate(
+			testWorkflow(),
+			"  unit:\n    runs-on: ${{ matrix.os }}",
+			"  unit:\n    continue-on-error: true\n    runs-on: ${{ matrix.os }}"
+		)
 	);
-	check("test：audit 门禁位于 continue-on-error 的实验性 job 会失败", 1, run(["--file", auditInExperimental]));
+	check("test：audit 门禁位于 continue-on-error 的 job 会失败", 1, run(["--file", auditInExperimental]));
 
 	// ⑨ 1.2.6 首次真实发布暴露：`npm install <pkg> --no-save` 装出的包是 extraneous，
 	// npm audit signatures 的 verified 列表不会包含它；必须先写临时 package.json 的 dependencies。
@@ -214,6 +365,104 @@ try {
 		true,
 		depWriteAt >= 0 && auditInstallAt > depWriteAt && !oldNoSaveInstall
 	);
+
+	// ⑩ 2026-12-25 分层矩阵的回归（负控）
+	const latestRunner = fixture("runner-latest", mutate(testWorkflow(), "windows-2025", "windows-latest"));
+	check("test：runner 用 -latest 会失败", 1, run(["--file", latestRunner]));
+
+	const noUbuntuUnit = fixture("unit-no-ubuntu", mutate(testWorkflow(), "ubuntu-24.04", "windows-2025"));
+	check("test：unit 矩阵缺 Ubuntu 家族会失败", 1, run(["--file", noUbuntuUnit]));
+
+	const noDsh02 = fixture("smoke-no-dsh02", mutate(testWorkflow(), "0.2.2-rc.5", "0.3.0-rc.5"));
+	check("test：smoke 矩阵缺 DSH 0.2.2-rc.5 会失败", 1, run(["--file", noDsh02]));
+
+	const noDshRc2 = fixture("smoke-no-rc2", mutate(testWorkflow(), "0.3.0-rc.2", "0.3.0-rc.5"));
+	check("test：smoke 矩阵缺 DSH 0.3.0-rc.2 会失败", 1, run(["--file", noDshRc2]));
+
+	const smokeNode22 = fixture(
+		"smoke-node22",
+		mutate(
+			testWorkflow(),
+			'id: win25-n26-035, os: windows-2025, node: "26.15.0"',
+			'id: win25-n26-035, os: windows-2025, node: "22.24.0"'
+		)
+	);
+	check("test：smoke 用 Node 22（不满足 DSH engines）会失败", 1, run(["--file", smokeNode22]));
+
+	const noVerify = fixture("no-verify", mutate(testWorkflow(), "tools/dev/verify-isolated-engine.mjs", "tools/dev/verify-nothing.mjs"));
+	check("test：没有 verify-isolated-engine 真引擎调用会失败", 1, run(["--file", noVerify]));
+
+	const noEvidenceFlag = fixture(
+		"no-evidence-flag",
+		mutate(testWorkflow(), ' --evidence "$RUNNER_TEMP/evidence/${{ matrix.id }}.json"')
+	);
+	check("test：smoke 不传 --evidence 会失败", 1, run(["--file", noEvidenceFlag]));
+
+	const fakeInstall = fixture(
+		"fake-install",
+		mutate(
+			testWorkflow(),
+			'npm install --prefix "$RUNNER_TEMP/dsh-runtime-${{ matrix.id }}" --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}"',
+			"echo 不装 DSH 的假 smoke"
+		)
+	);
+	check("test：smoke 没有真装 @deepseek-ai/dsh 会失败", 1, run(["--file", fakeInstall]));
+
+	const noSmokeUpload = fixture(
+		"smoke-no-upload",
+		mutate(testWorkflow(), "name: ci-evidence-${{ matrix.id }}", "name: evidence-${{ matrix.id }}")
+	);
+	check("test：smoke 不上传 ci-evidence artifact 会失败", 1, run(["--file", noSmokeUpload]));
+
+	const reportNotAlways = fixture("report-not-always", testWorkflow({ reportIf: "success()" }));
+	check("test：report job 不是 if: always() 会失败", 1, run(["--file", reportNotAlways]));
+
+	const reportNoSmokeNeed = fixture("report-no-smoke-need", testWorkflow({ reportNeeds: "[unit]" }));
+	check("test：report job 的 needs 不含 smoke 会失败", 1, run(["--file", reportNoSmokeNeed]));
+
+	const noReport = fixture("no-report", testWorkflow({ reportStep: false }));
+	check("test：没有 ci-report 报告步骤会失败", 1, run(["--file", noReport]));
+
+	const noReportUpload = fixture("no-report-upload", testWorkflow({ reportUpload: false }));
+	check("test：没有上传 ci-matrix-report 会失败", 1, run(["--file", noReportUpload]));
+
+	const jobContinueOnError = fixture(
+		"job-continue-on-error",
+		mutate(
+			testWorkflow(),
+			"  unit:\n    runs-on: ${{ matrix.os }}",
+			"  unit:\n    continue-on-error: true\n    runs-on: ${{ matrix.os }}"
+		)
+	);
+	check("test：任何 job 级 continue-on-error: true 会失败", 1, run(["--file", jobContinueOnError]));
+
+	const stepContinueOnError = fixture(
+		"step-continue-on-error",
+		mutate(
+			testWorkflow(),
+			"      - name: smoke\n        shell: bash",
+			"      - name: smoke\n        continue-on-error: true\n        shell: bash"
+		)
+	);
+	check("test：smoke step 的 continue-on-error: true 会失败", 1, run(["--file", stepContinueOnError]));
+
+	const pnpmOn2212 = fixture("pnpm-on-2212", mutate(testWorkflow(), '"22.24.0"', '"22.12.0"'));
+	check("test：pnpm 11 装进 Node 22.12.0 的 job 会失败", 1, run(["--file", pnpmOn2212]));
+
+	// 2026-12-25 smoke-tools 实跑发现：`dsh plugin add` 会从 PATH spawn pnpm（DSH runtime 不自带），
+	// engine-smoke job 缺 pnpm/action-setup 时在没预装 pnpm 的 runner 上会报 `dsh: pnpm was not found`。
+	const smokeNoPnpm = fixture(
+		"smoke-no-pnpm",
+		mutate(
+			testWorkflow(),
+			"      - uses: pnpm/action-setup@v4\n        with:\n          version: 11\n      - name: deps\n        run: npm ci\n      - uses: actions/download-artifact@v4",
+			"      - name: deps\n        run: npm ci\n      - uses: actions/download-artifact@v4"
+		)
+	);
+	check("test：smoke job 缺 pnpm setup（dsh plugin add 找不到 pnpm）会失败", 1, run(["--file", smokeNoPnpm]));
+
+	const noNodeFloor = fixture("no-node-floor", mutate(testWorkflow(), 'node-version: "22.12.0"', 'node-version: "24.22.3"'));
+	check("test：缺 Node 22.12.0 最低声明线腿会失败", 1, run(["--file", noNodeFloor]));
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

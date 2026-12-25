@@ -86,16 +86,22 @@ try {
 
 	// ---------------------------------------------------------------- 4. 真实 cmd 解析验证（无 pid 文件 → stop 早退）
 	console.log("== 4. 真实 cmd.exe 解析：dsh-launcher.cmd stop（无 pid 文件）= ==");
-	const comspec = process.env.ComSpec || "cmd.exe";
-	const run = spawnSync(comspec, ["/d", "/c", cmdPath, "stop"], { encoding: "utf8", timeout: 20000, windowsHide: true });
-	if (run.error && run.error.code === "EPERM") {
-		console.log(`[SKIP] cmd.exe spawn EPERM（沙箱限制，交给 lead 在可 spawn 环境复跑）：${run.error.message}`);
-	} else if (run.error) {
-		ok("cmd.exe 可执行 dsh-launcher.cmd stop", false, run.error.message);
+	if (process.platform !== "win32") {
+		// cmd.exe 是 Windows 专属解释器：Linux/macOS 上不存在（ComSpec 也未定义），真实执行无法进行。
+		// 这是环境假设而非产品缺陷：生成文本的断言（1-3、5 段）在所有平台照跑，仅本段显式 SKIP。
+		console.log("[SKIP] cmd.exe 真实解析只在 Windows 上可验证（非 win32 没有 cmd.exe）");
 	} else {
-		ok("cmd.exe 解析括号块成功，stop 在无 pid 文件时早退（exit 0）", run.status === 0, `status=${run.status}`);
-		ok("stop 输出 no pid file 提示（说明 :stop 括号块确实执行）", String(run.stdout || "").includes("no pid file"), String(run.stdout || "") + String(run.stderr || ""));
-		ok("没有出现 '此时不应有' / 'was unexpected' 之类解析错误", !/此时不应有|was unexpected|syntax error/i.test(`${run.stdout || ""}\n${run.stderr || ""}`), `${run.stdout || ""}${run.stderr || ""}`);
+		const comspec = process.env.ComSpec || "cmd.exe";
+		const run = spawnSync(comspec, ["/d", "/c", cmdPath, "stop"], { encoding: "utf8", timeout: 20000, windowsHide: true });
+		if (run.error && run.error.code === "EPERM") {
+			console.log(`[SKIP] cmd.exe spawn EPERM（沙箱限制，交给 lead 在可 spawn 环境复跑）：${run.error.message}`);
+		} else if (run.error) {
+			ok("cmd.exe 可执行 dsh-launcher.cmd stop", false, run.error.message);
+		} else {
+			ok("cmd.exe 解析括号块成功，stop 在无 pid 文件时早退（exit 0）", run.status === 0, `status=${run.status}`);
+			ok("stop 输出 no pid file 提示（说明 :stop 括号块确实执行）", String(run.stdout || "").includes("no pid file"), String(run.stdout || "") + String(run.stderr || ""));
+			ok("没有出现 '此时不应有' / 'was unexpected' 之类解析错误", !/此时不应有|was unexpected|syntax error/i.test(`${run.stdout || ""}\n${run.stderr || ""}`), `${run.stdout || ""}${run.stderr || ""}`);
+		}
 	}
 
 	// ---------------------------------------------------------------- 5. 含引号的值被拒绝生成（cmdEmbed 闸门）

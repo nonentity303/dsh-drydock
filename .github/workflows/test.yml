@@ -1,41 +1,47 @@
 name: Test
 
-# 独立测试工作流：只管"每次改动都跑测试"，发布仍由 release.yml（Trusted Publishing）负责，两者互不影响。
+# 分层测试工作流（2026-12-25 重设计；发布仍由 release.yml 负责，两者互不影响）。
 #
-# 触发：push 到 master + 所有 pull_request。
+# 触发：push 到 master、所有 pull_request、workflow_dispatch（手工验证矩阵）。
 #
-# 为什么 Windows 是**必需门禁**：四套测试里有 Windows 专属断言 —— 启动器的注册表只读校验与
-# R13 `--uninstall` 的注册表往返（HKCU\...\Run）、.cmd 双击冒烟、.vbs shim 编码、进程镜像与
-# 端口归属探测（tasklist / netstat）。这些在非 Windows 上无法成立。
+# 设计原则：
+#   · 不再有 continue-on-error 的"实验腿"：Windows / Ubuntu / macOS 都是阻断门禁。
+#     平台专属断言必须在测试里显式 skip（带原因）或走平台分支的真实断言，不能用 job 级豁免掩盖。
+#   · 每个 job 用固定 runner 标签（不用 -latest，避免镜像漂移）：windows-2025、windows-2022、
+#     ubuntu-24.04、ubuntu-26.04、macos-26（arm64）、macos-15-intel（x64）。
+#   · "真引擎"只在 engine-smoke 矩阵里验证：@deepseek-ai/dsh@<version> 装进 $RUNNER_TEMP 的
+#     独立前缀（不装进项目 node_modules），再用隔离 DSH_HOME + 端口 33080 跑
+#     verify-isolated-engine，产出 evidence JSON。pack job 只打一份 tgz，所有 smoke job 共用。
+#   · 在 Windows runner 上，多行脚本一律 shell: bash（pwsh 只透传最后一条的退出码），
+#     单行命令沿用默认 shell。
 #
-# 2026-12-03 门禁现代化（1.1.5）：
-#   · **移除 Node 20 腿**。原因不是嫌它慢，而是它**必然失败**：`engines.node` 已是 `>=22.12.0`，
-#     `node build.mjs` 会在 Node 20 上直接拒绝构建（"✘ Node 20.20.2 低于 engines.node——拒绝构建/打包"），
-#     而那条腿第一步就是 `node build.mjs` → master 从 1.1.4 起一直是红的（假门禁比没有门禁更危险：
-#     红了会被习惯性忽略）。pnpm 11 也要求 Node ≥ 22.13。故只保留 **22（最低声明线）+ 24（发布线）**。
-#   · 新增 Node 24 门禁腿：release.yml 用 node 24 发布，日常门禁必须先在 24 上跑过。
-#   · 新增 workflow-check（工作流结构自检）与 gate-check（发布一致性一键门禁）两步；
-#     `shell: bash` 保证中间命令失败即中止（pwsh 只透传最后一条的退出码）。
-#   · ubuntu 腿保持**实验性（非门禁）**：目的是暴露"偷偷依赖 Windows"的测试代码，失败不阻塞；
-#     若它真红了，应修测试的平台分支，而不是给整个 job 加豁免。
+# 层次（全部阻断，除 pack 只产出 / report 只汇总）：
+#   unit               npm ci + pnpm 11 + npm test              （OS × Node 抽样，见 matrix）
+#   min-node           Node 22.12.0（engines.node 最低声明线）的独立构建腿（不装 pnpm 11：
+#                      pnpm 11 要求 Node >= 22.13，硬塞进 npm test 只会假红）
+#   gate-check         workflow-check + gate-check（Windows 2025，Node 24.22.3）
+#   audit              C-07 npm audit --omit=dev（--json，high/critical>0 才失败；网络波动重试后放行）
+#   pack               一份候选 tgz（npm pack）→ artifact drydock-candidate-tgz
+#   engine-smoke       真 @deepseek-ai/dsh 运行时 smoke 矩阵（三 OS、两种 mac 架构、
+#                      DSH 0.2.2-rc.5 / 0.3.0-rc.2 / 0.3.0-rc.4 / 0.3.0-rc.5）
+#   desktop-contract   显式 "desktop 形态契约（非真实 Electron）"：test-desktop / dd13-host /
+#                      preflight-desktop，在 Windows 2025 + macOS 26 上跑
+#   report             needs 全部 job、if: always()，下载全部 ci-evidence-* 交给 ci-report.mjs；
+#                      零有效证据时 ci-report 以非 0 退出（不掩盖 smoke 自己的失败）
 #
-# 2026-12-16 macOS 腿（W8）：
-#   · 新增 `macos-latest` 实验性腿（`continue-on-error: true`，非门禁），与 ubuntu 腿同形，跑
-#     workflow 结构自检 + 完整 Node 层回归；失败不阻塞合并，也只是暴露平台分支问题。
-#   · **平台分支必须显式 skip/断言**，不许靠 job 级豁免掩盖：Windows 专属用例（`--install-autostart`、
-#     注册表 HKCU Run、P1-5 的异常退出日志等）在非 Windows 上要么走真实断言（例如断言"非 Windows
-#     明确提示不支持"），要么在测试里用 `envSkip` 显式记 SKIP（带原因），不得改成静默通过。
-#   · `lib/platform.js` 的 darwin/Linux 路径仍标「未实测」（macOS CI 只跑纯函数/Node 层测试，
-#     不等于真机验证了这些全局根路径）；注释不得写成"支持 macOS"。
+# 真实 Electron 桌面宿主（需要本机安装源 / GUI 会话）不在 GitHub-hosted runner 上伪造：
+# 它属于手动 / self-hosted lane（见 docs 的手动验证清单）；本文件不放置会永远排队的
+# self-hosted job。自动 CI 只覆盖 desktop 形态的 Node 层契约，不等于真机 Electron 启动。
 #
-# 安装顺序注记：pnpm 只在 node ≥ 22 的腿上装（pnpm 11 需要 Node ≥ 22.13）。
-# 套件会在临时 profile 里跑真实安装，runner 上没有祖先工程的 packageManager 守卫，
-# 所以与 release.yml 一样关掉 COREPACK_ENABLE_STRICT 与 workspace-root 检查。
+# continue-on-error 唯一出现处：report job 的"下载全部 smoke 证据" step —— 仅为了让
+# ci-report 在零证据时自己输出明确错误并以非 0 退出，而不是让 download-artifact 先炸掉。
+# workflow-check 对此有专门断言：任何 job 级 / 其它 step 级 continue-on-error 都会 FAIL。
 
 on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -44,23 +50,140 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  COREPACK_ENABLE_STRICT: "0"
+  npm_config_ignore_workspace_root_check: "true"
+
 jobs:
-  # ---------------------------------------------------------------- 必需门禁
-  windows:
-    name: windows-latest / node ${{ matrix.node }}（门禁）
-    runs-on: windows-latest
-    timeout-minutes: 30
+  # ================================================================ 单元 / 契约回归（阻断门禁）
+  unit:
+    name: unit / ${{ matrix.os }} / node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        # node 22 = engines 声明的最低线；node 24 = release.yml 的发布线。两条都跑完整回归。
-        node: [22, 24]
+        include:
+          # Windows：22 线最新 22.x（pnpm 11 要求 Node >= 22.13）、发布线 24.22.3、当前线 26.15.0
+          - os: windows-2025
+            node: "22.24.0"
+          - os: windows-2025
+            node: "24.22.3"
+          - os: windows-2025
+            node: "26.15.0"
+          - os: windows-2022
+            node: "24.22.3"
+          # Ubuntu：24.04 跑三条 Node 线；26.04 抽样 24.22.3
+          - os: ubuntu-24.04
+            node: "22.24.0"
+          - os: ubuntu-24.04
+            node: "24.22.3"
+          - os: ubuntu-24.04
+            node: "26.15.0"
+          - os: ubuntu-26.04
+            node: "24.22.3"
+          # macOS：macos-26 = arm64，macos-15-intel = x64；两种架构都跑
+          - os: macos-26
+            node: "24.22.3"
+          - os: macos-26
+            node: "26.15.0"
+          - os: macos-15-intel
+            node: "24.22.3"
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: 安装依赖（以 package-lock.json 为准）
+        run: npm ci
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 门禁 · 完整回归（契约 / 渲染 / 集成 / 启动器，含真 pnpm）
+        run: npm test
+
+  # ================================================================ engines 最低声明线（阻断）
+  # Node 22.12.0 是 package.json engines.node 的最低声明线，但 pnpm 11 要求 Node >= 22.13：
+  # 在这里装 pnpm 11 会直接 `ERROR: This version of pnpm requires at least Node.js v22.13`。
+  # 因此这条腿不装 pnpm、不跑依赖真 pnpm 安装的 npm test，只验证最低线能构建 + 基础契约；
+  # 完整 npm test 由 unit matrix 的 Node 22.24.0 腿覆盖（22 线最新，满足 pnpm 11）。
+  min-node:
+    name: min-node / ${{ matrix.os }} / node 22.12.0（engines 最低声明线，不装 pnpm 11）
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+
+      - name: 安装依赖（以 package-lock.json 为准）
+        run: npm ci
+
+      - name: 门禁 · 最低声明线构建 + 基础契约（不含依赖真 pnpm 的安装类测试）
+        shell: bash
+        run: |
+          set -euo pipefail
+          node build.mjs
+          node tools/dev/workflow-check.mjs
+          node test/test-workflow-check.mjs
+          node test/test-bundle.mjs
+
+  # ================================================================ 发布一致性 / 工作流结构（阻断）
+  gate-check:
+    name: gate-check / windows-2025 / node 24.22.3（workflow-check + gate-check + channels）
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: npm
+
+      - name: 安装依赖（以 package-lock.json 为准）
+        run: npm ci
+
+      # workflow 结构自检（纯静态、不联网）：顶层键 / TAB 缩进 / permissions 非 write-all / 空 run /
+      # release 规则 / test 的 OS×Node×DSH 矩阵、真引擎 smoke 调用、report、continue-on-error 红线。
+      - name: 门禁 · 工作流结构自检（tools/dev/workflow-check.mjs）
+        run: node tools/dev/workflow-check.mjs
+
+      # 发布一致性一键门禁（与本机复核**同一条命令**）：compat-scan → channels --check → gen-schema --check
+      # → check-vendor → test-docs → npm pack 内容白名单。
+      # `npm test` 已覆盖 test-channels / test-docs；这里显式再跑 test-channels 是为了让"通道口径"在日志里
+      # 独立一行（失败归因更快）。CI 上 npm cache 可写，gate-check 会走**真实 npm pack** 的 tarball 断言。
+      - name: 门禁 · 发布一致性一键门禁（gate-check）
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/dev/gate-check.mjs
+          node test/test-channels.mjs
+          node test/test-ci-report.test.mjs
+
+  # ================================================================ C-07 运行时依赖审计（阻断）
+  audit:
+    name: audit / ubuntu-24.04 / node 24.22.3（C-07 运行时依赖漏洞门禁）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
           cache: npm
 
       - name: 安装依赖（以 package-lock.json 为准）
@@ -105,92 +228,103 @@ jobs:
           echo "[audit-gate] WARN：连续 3 次未拿到有效审计报告；为避免网络波动误杀，本次放行（prod 依赖未发现 high/critical 的证据）"
           exit 0
 
-      # workflow 结构自检（纯静态、不联网）：顶层键 / TAB 缩进 / permissions 非 write-all / 空 run /
-      # release 的 id-token+provenance / test 的 node 24 腿与 gate-check 步骤。
-      - name: 门禁 · 工作流结构自检（tools/dev/workflow-check.mjs）
-        run: node tools/dev/workflow-check.mjs
+  # ================================================================ 候选包（所有 smoke 共用一份）
+  pack:
+    name: pack / 候选 tgz（npm pack，所有 smoke job 共用）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
         with:
-          version: 11
+          node-version: "24.22.3"
+          cache: npm
 
-      - name: 门禁 · 完整回归（契约 / 渲染 / 集成 / 启动器，含真 pnpm）
-        run: npm test
-        env:
-          COREPACK_ENABLE_STRICT: 0
-          npm_config_ignore_workspace_root_check: "true"
+      - name: 安装依赖（以 package-lock.json 为准）
+        run: npm ci
 
-      # 发布一致性一键门禁（与本机复核**同一条命令**）：compat-scan → channels --check → gen-schema --check
-      # → check-vendor → test-docs → npm pack 内容白名单。
-      # `npm test` 已覆盖 test-channels / test-docs；这里显式再跑 test-channels 是为了让"通道口径"在日志里
-      # 独立一行（失败归因更快）。CI 上 npm cache 可写，gate-check 会走**真实 npm pack** 的 tarball 断言
-      # （不是本机那种"npm 写缓存 EPERM → 本地清单回退"）。
-      - name: 门禁 · 发布一致性一键门禁（gate-check）
+      - name: 打包候选 tgz（prepack 会先跑 build.mjs）
         shell: bash
         run: |
-          node tools/dev/gate-check.mjs
-          node test/test-channels.mjs
-        env:
-          COREPACK_ENABLE_STRICT: 0
-          npm_config_ignore_workspace_root_check: "true"
+          set -euo pipefail
+          mkdir -p dist
+          npm pack --pack-destination dist
+          ls -l dist
+          sha256sum dist/*.tgz | tee dist/SHA256SUMS
 
-  # ---------------------------------------------------------------- 实验性（非门禁）
-  ubuntu:
-    # ⚠ 实验性：job 级 continue-on-error，失败**不阻塞**合并、也不影响 workflow 结论。目的只是尽早
-    # 暴露"偷偷依赖 Windows"的测试代码；等它稳定后由用户决定是否升为门禁。
-    #
-    # 约定：Windows 特有的断言（注册表 Run 值、.vbs/.cmd shim、tasklist/netstat 端口归属、
-    # --uninstall 的注册表往返）在非 Windows 上必须**跳过而不是失败**（本仓库已有平台守卫，
-    # 例如 test-launcher.mjs 里的 `if (!WIN) { console.log("SKIP: …") }`）。
-    name: ubuntu-latest / node ${{ matrix.node }}（实验性，非门禁）
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [22, 24]
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - name: 上传候选 tgz（artifact：drydock-candidate-tgz）
+        uses: actions/upload-artifact@v4
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
+          name: drydock-candidate-tgz
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error
 
-      - name: 安装依赖（以 package-lock.json 为准）
-        run: npm ci
-
-      # 与 Windows 腿同一份 workflow 结构自检（纯静态，跨平台无差异；也顺带证明这个脚本在 Linux 上能跑）
-      - name: 实验 · 工作流结构自检（tools/dev/workflow-check.mjs）
-        run: node tools/dev/workflow-check.mjs
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
-      - name: 实验 · 完整回归（契约 / 渲染 / 集成 / 启动器，含真 pnpm）
-        run: npm test
-        env:
-          COREPACK_ENABLE_STRICT: 0
-          npm_config_ignore_workspace_root_check: "true"
-
-  # ---------------------------------------------------------------- 实验性（非门禁）
-  macos:
-    # ⚠ 实验性（W8）：job 级 continue-on-error，失败**不阻塞**合并、也不影响 workflow 结论。
-    # 目的：把"偷偷依赖 Windows"的测试代码暴露在 macOS 上，并真实跑一遍 darwin 的 Node 层路径。
-    #
-    # 平台分支约定与 ubuntu 腿一致：Windows 专属断言必须**显式 skip 或用平台分支的真实断言**
-    # （见 test/test-launcher.mjs 的 `WIN` / `envSkip`），不得用 job 级豁免掩盖具体用例。
-    # lib/platform.js 的 darwin 全局根路径仍标「未实测」——这里只是 Node 层回归，不等于真机验证。
-    name: macos-latest / node ${{ matrix.node }}（实验性，非门禁）
-    runs-on: macos-latest
+  # ================================================================ 真引擎 smoke 矩阵（阻断）
+  engine-smoke:
+    name: engine-smoke / ${{ matrix.id }} / ${{ matrix.os }} / node ${{ matrix.node }} / dsh ${{ matrix.dsh }}
+    needs: [pack]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
+        # 代表抽样（不是笛卡尔积）：三 OS 家族都同时有 DSH 0.2.x 与 0.3.x；四个 DSH 版本都出现；
+        # 两种 mac 架构都出现；Node 只用满足 DSH engines 的 24.22.3 / 26.15.0
+        # （0.2.2-rc.5: node>=24.9.0；0.3.0-rc.2+: ^24.22.3 || >=26.13.1）。Node 22 只用于 unit。
+        include:
+          # Windows：0.2.2-rc.5 / rc.4 / rc.5（win2025）；rc.2（win2022）
+          - id: win2025-n24-dsh022rc5
+            os: windows-2025
+            node: "24.22.3"
+            dsh: "0.2.2-rc.5"
+          - id: win2025-n24-dsh030rc4
+            os: windows-2025
+            node: "24.22.3"
+            dsh: "0.3.0-rc.4"
+          - id: win2025-n26-dsh030rc5
+            os: windows-2025
+            node: "26.15.0"
+            dsh: "0.3.0-rc.5"
+          - id: win2022-n24-dsh030rc2
+            os: windows-2022
+            node: "24.22.3"
+            dsh: "0.3.0-rc.2"
+          # Ubuntu：24.04 跑 0.2.2-rc.5 / rc.4 / rc.5；26.04 跑最早支持 0.3 的 rc.2
+          - id: ubu24-n24-dsh022rc5
+            os: ubuntu-24.04
+            node: "24.22.3"
+            dsh: "0.2.2-rc.5"
+          - id: ubu24-n24-dsh030rc4
+            os: ubuntu-24.04
+            node: "24.22.3"
+            dsh: "0.3.0-rc.4"
+          - id: ubu24-n26-dsh030rc5
+            os: ubuntu-24.04
+            node: "26.15.0"
+            dsh: "0.3.0-rc.5"
+          - id: ubu26-n24-dsh030rc2
+            os: ubuntu-26.04
+            node: "24.22.3"
+            dsh: "0.3.0-rc.2"
+          # macOS：macos-26(arm64) 跑 rc.4 / rc.5；macos-15-intel(x64) 跑 rc.5 / 0.2.2-rc.5
+          - id: macos26-n26-dsh030rc5
+            os: macos-26
+            node: "26.15.0"
+            dsh: "0.3.0-rc.5"
+          - id: macos26-n24-dsh030rc4
+            os: macos-26
+            node: "24.22.3"
+            dsh: "0.3.0-rc.4"
+          - id: macos15intel-n24-dsh030rc5
+            os: macos-15-intel
+            node: "24.22.3"
+            dsh: "0.3.0-rc.5"
+          - id: macos15intel-n24-dsh022rc5
+            os: macos-15-intel
+            node: "24.22.3"
+            dsh: "0.2.2-rc.5"
     steps:
       - uses: actions/checkout@v4
 
@@ -199,19 +333,125 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
-      - name: 安装依赖（以 package-lock.json 为准）
-        run: npm ci
-
-      # 与 Windows / ubuntu 腿同一份 workflow 结构自检（纯静态，跨平台无差异）
-      - name: 实验 · 工作流结构自检（tools/dev/workflow-check.mjs）
-        run: node tools/dev/workflow-check.mjs
-
+      # DSH 的 `dsh plugin add` 会从 PATH spawn `pnpm`（runtime 的 node_modules 里不带 pnpm），
+      # 所以 smoke job 也必须先装 pnpm 11；与 unit 腿同一版本线（pnpm 11 要求 Node >= 22.13，
+      # 这里的 Node 24.22.3 / 26.15.0 都满足）。
       - uses: pnpm/action-setup@v4
         with:
           version: 11
 
-      - name: 实验 · 完整回归（契约 / 渲染 / 集成 / 启动器，含真 pnpm）
-        run: npm test
-        env:
-          COREPACK_ENABLE_STRICT: 0
-          npm_config_ignore_workspace_root_check: "true"
+      - name: 安装 drydock 依赖（DSH 不装进项目 node_modules）
+        run: npm ci
+
+      - name: 下载候选 tgz（artifact：drydock-candidate-tgz）
+        uses: actions/download-artifact@v4
+        with:
+          name: drydock-candidate-tgz
+          path: ${{ runner.temp }}/candidate
+
+      - name: 安装隔离 DSH 运行时（@deepseek-ai/dsh@${{ matrix.dsh }} → RUNNER_TEMP 前缀，不进项目依赖）
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/dsh-runtime-${{ matrix.id }}" --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}"
+
+      - name: 真引擎 smoke（verify-isolated-engine → evidence JSON）
+        shell: bash
+        run: |
+          set -euo pipefail
+          TGZ="$(find "$RUNNER_TEMP/candidate" -type f -name '*.tgz' -print -quit)"
+          if [ -z "$TGZ" ]; then echo "::error::候选 tgz 未找到（artifact drydock-candidate-tgz 为空？）"; exit 1; fi
+          echo "tgz: $TGZ"
+          mkdir -p "$RUNNER_TEMP/evidence"
+          node tools/dev/verify-isolated-engine.mjs \
+            --tgz "$TGZ" \
+            --dsh-prefix "$RUNNER_TEMP/dsh-runtime-${{ matrix.id }}" \
+            --home "$RUNNER_TEMP/home-${{ matrix.id }}" \
+            --profile web \
+            --port 33080 \
+            --expected-dsh "${{ matrix.dsh }}" \
+            --lane "${{ matrix.id }}" \
+            --evidence "$RUNNER_TEMP/evidence/${{ matrix.id }}.json"
+
+      - name: 上传 smoke evidence（ci-evidence-${{ matrix.id }}）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-evidence-${{ matrix.id }}
+          path: ${{ runner.temp }}/evidence/${{ matrix.id }}.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  # ================================================================ desktop 形态契约（阻断）
+  # 真实 Electron 启动需要本机安装源 / GUI 会话，GitHub-hosted runner 上不伪造；
+  # 这里只跑 desktop 形态的 Node 层契约，job 名明确写 "not real Electron"。
+  desktop-contract:
+    name: desktop contract (not real Electron) / ${{ matrix.os }} / node 24.22.3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: npm
+
+      - name: 安装依赖（以 package-lock.json 为准）
+        run: npm ci
+
+      - name: 门禁 · desktop 形态契约（构建 + test-desktop + dd13-host + preflight-desktop）
+        shell: bash
+        run: |
+          set -euo pipefail
+          node build.mjs
+          node test/test-desktop.mjs
+          node test/test-dd13-host.mjs
+          node test/test-preflight-desktop.mjs
+
+  # ================================================================ 汇总报告（if: always）
+  report:
+    name: report / 矩阵证据汇总（ci-report → GITHUB_STEP_SUMMARY + ci-matrix-report）
+    needs: [unit, min-node, gate-check, audit, desktop-contract, engine-smoke]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+
+      # 只有这一步允许 step 级 continue-on-error：全部 smoke 都失败/被取消时 pattern 匹配不到
+      # artifact，download-artifact 会报错；放行这一步，让 ci-report 自己判定"零有效证据"并 exit 1，
+      # 给出可读的结论（report job 仍然是红的）。
+      - name: 下载全部 smoke 证据（ci-evidence-*；缺失由 ci-report 判定报红）
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-evidence-*
+          path: ${{ runner.temp }}/evidence
+          merge-multiple: true
+
+      # ci-report 自己会把同一份 Markdown 追加到 GITHUB_STEP_SUMMARY（env 存在时），这里不重复追加。
+      # 不加 --strict：单条 smoke 失败由 smoke job 自己报红，报告默认只对"零证据 / 无效证据"非 0。
+      - name: 生成矩阵报告（ci-report --dir --out）
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/evidence"
+          node tools/dev/ci-report.mjs --dir "$RUNNER_TEMP/evidence" --out "$RUNNER_TEMP/ci-report.md"
+
+      - name: 上传 ci-matrix-report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-matrix-report
+          path: ${{ runner.temp }}/ci-report.md
+          retention-days: 14
+          if-no-files-found: warn

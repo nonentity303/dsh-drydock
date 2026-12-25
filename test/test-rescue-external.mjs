@@ -99,8 +99,12 @@ const noopRemoveRun = () => ({
 
 // ── ① 外置根推导 ─────────────────────────────────────────────────────────────
 await check("externalRootFor：Windows 默认 %LOCALAPPDATA%\\dsh-drydock\\<version>", () => {
-	const root = externalRootFor({ version: "1.2.0", platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" }, home: "C:\\Users\\u" });
-	eq(root, join("C:\\Users\\u\\AppData\\Local", "dsh-drydock", "1.2.0"), "Windows 路径");
+	// 纯函数内部用宿主 path.resolve：Windows 盘符/反斜杠路径只在 Windows 宿主上有意义。
+	// 非 Windows 宿主用 POSIX 形态的 %LOCALAPPDATA% 基座，仍真实断言 win32 分支的推导公式（不是跳过）。
+	const base = process.platform === "win32" ? "C:\\Users\\u\\AppData\\Local" : "/data/local";
+	const home = process.platform === "win32" ? "C:\\Users\\u" : "/home/u";
+	const root = externalRootFor({ version: "1.2.0", platform: "win32", env: { LOCALAPPDATA: base }, home });
+	eq(root, join(base, "dsh-drydock", "1.2.0"), "Windows 路径");
 });
 await check("externalRootFor：macOS = ~/Library/Application Support/dsh-drydock/<version>；Linux 认 XDG_DATA_HOME", () => {
 	eq(externalRootFor({ version: "1.2.0", platform: "darwin", env: {}, home: "/Users/u" }), join("/Users/u", "Library", "Application Support", "dsh-drydock", "1.2.0"), "macOS");
@@ -116,12 +120,17 @@ await check("externalRootFor：--external-dir 覆盖优先；版本目录做安�
 
 // ── ② profile 名 ↔ 路径（--profile-name 的运行时解析）────────────────────────
 await check("profilePathForName：DSH_HOME 优先，否则 ~/.dsh；profileNameOf 只认规范的 ASCII 名", () => {
-	eq(profilePathForName("web", { env: { DSH_HOME: "E:\\h\\.dsh" }, home: "C:\\Users\\u" }), join("E:\\h\\.dsh", "profiles", "web"), "DSH_HOME");
-	eq(profilePathForName("web", { env: {}, home: "C:\\Users\\u" }), join("C:\\Users\\u", ".dsh", "profiles", "web"), "默认 home");
-	eq(profileNameOf(join("C:\\Users\\u", ".dsh", "profiles", "web"), { env: {}, home: "C:\\Users\\u" }), "web", "规范名");
-	assert(profileNameOf("D:\\other\\profile", { env: {}, home: "C:\\Users\\u" }) === null, "非规范路径必须返回 null");
-	assert(profileNameOf(join("C:\\Users\\张三", ".dsh", "profiles", "web"), { env: {}, home: "C:\\Users\\张三" }) === "web", "中文 home 下的 web 仍是规范名（名字本身 ASCII）");
-	assert(profileNameOf(join("C:\\Users\\u", ".dsh", "profiles", "工作"), { env: {}, home: "C:\\Users\\u" }) === null, "非 ASCII profile 名不可当外置 profile 名");
+	// 路径输入按宿主平台给（profilePathForName 对 DSH_HOME 做 resolve）：Windows 用盘符路径，POSIX 用 /data、/home。
+	const win = process.platform === "win32";
+	const home = win ? "C:\\Users\\u" : "/home/u";
+	const dshHome = win ? "E:\\h\\.dsh" : "/data/h/.dsh";
+	const zhHome = win ? "C:\\Users\\张三" : "/home/张三";
+	eq(profilePathForName("web", { env: { DSH_HOME: dshHome }, home }), join(dshHome, "profiles", "web"), "DSH_HOME");
+	eq(profilePathForName("web", { env: {}, home }), join(home, ".dsh", "profiles", "web"), "默认 home");
+	eq(profileNameOf(join(home, ".dsh", "profiles", "web"), { env: {}, home }), "web", "规范名");
+	assert(profileNameOf(win ? "D:\\other\\profile" : "/other/profile", { env: {}, home }) === null, "非规范路径必须返回 null");
+	assert(profileNameOf(join(zhHome, ".dsh", "profiles", "web"), { env: {}, home: zhHome }) === "web", "中文 home 下的 web 仍是规范名（名字本身 ASCII）");
+	assert(profileNameOf(join(home, ".dsh", "profiles", "工作"), { env: {}, home }) === null, "非 ASCII profile 名不可当外置 profile 名");
 });
 
 // ── ③ 最小运行集 + 复制 + sha256 清单 ───────────────────────────────────────
@@ -248,9 +257,13 @@ await check("cleanupExternal：删除外置根（不存在=幂等成功）；盘
 	const again = cleanupExternal({ externalRoot: ext, deps: { fs: REAL_FS } });
 	eq(again.ok, true, "幂等");
 	eq(again.removed, false, "幂等 removed");
-	eq(isSafeExternalRoot("C:\\", { home: "C:\\Users\\u" }).ok, false, "盘根");
-	eq(isSafeExternalRoot("C:\\Users\\u", { home: "C:\\Users\\u" }).ok, false, "主目录");
-	eq(cleanupExternal({ externalRoot: "C:\\", deps: { fs: REAL_FS }, home: "C:\\Users\\u" }).ok, false, "盘根删除必须拒绝");
+	// 盘根 / 主目录的「绝对路径」形态随宿主：Windows = C:\ 与 C:\Users\u；POSIX = / 与 /home/u
+	const win = process.platform === "win32";
+	const rootGuard = win ? "C:\\" : "/";
+	const userHome = win ? "C:\\Users\\u" : "/home/u";
+	eq(isSafeExternalRoot(rootGuard, { home: userHome }).ok, false, "盘根");
+	eq(isSafeExternalRoot(userHome, { home: userHome }).ok, false, "主目录");
+	eq(cleanupExternal({ externalRoot: rootGuard, deps: { fs: REAL_FS }, home: userHome }).ok, false, "盘根删除必须拒绝");
 });
 await check("外置安装标记：写入/读回/坏 JSON → null；profile 归属字段可判定", () => {
 	const ext = tempDir();
@@ -275,12 +288,16 @@ await check("bin/open-boot.mjs 可被 import（DSH_LAUNCHER_IMPORT_ONLY=1，不�
 await check("parseArgs：--external-dir 绝对化；--profile-name 按 DSH_HOME 解析 profile；互斥/非法名 → 用法错误", () => {
 	const prev = process.env.DSH_HOME;
 	try {
-		process.env.DSH_HOME = "E:\\h\\.dsh";
+		// DSH_HOME 与相对路径解析都用宿主 path：Windows 盘符路径只在 Windows 上有意义，POSIX 用 /data 形态。
+		const win = process.platform === "win32";
+		const dshHome = win ? "E:\\h\\.dsh" : "/data/h/.dsh";
+		const sep = win ? "\\" : "/";
+		process.env.DSH_HOME = dshHome;
 		const parsed = openBoot.parseArgs(["--external-dir", "rel/ext", "--install-autostart", "--profile-name", "web"]);
 		assert(parsed.usageError === null, `用法错误：${parsed.usageError}`);
-		assert(resolve(parsed.externalDir) === parsed.externalDir && parsed.externalDir.endsWith("rel\\ext"), `externalDir=${parsed.externalDir}`);
+		assert(resolve(parsed.externalDir) === parsed.externalDir && parsed.externalDir.endsWith(`rel${sep}ext`), `externalDir=${parsed.externalDir}`);
 		eq(parsed.profileName, "web", "profileName");
-		eq(parsed.profile, join("E:\\h\\.dsh", "profiles", "web"), "profile");
+		eq(parsed.profile, join(dshHome, "profiles", "web"), "profile");
 		assert(typeof openBoot.parseArgs(["--profile", "C:\\p", "--profile-name", "web"]).usageError === "string", "--profile 与 --profile-name 必须互斥");
 		assert(typeof openBoot.parseArgs(["--profile-name", "a/b"]).usageError === "string", "带路径分隔符的 profile 名必须拒绝");
 		assert(typeof openBoot.parseArgs(["--profile-name", "../web"]).usageError === "string", ".. 必须拒绝");

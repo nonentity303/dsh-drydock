@@ -339,10 +339,13 @@ const stopChild = async (child) => {
 	if (!child || child.exitCode !== null) return;
 	try { child.kill(); } catch { /* ignore */ }
 	if (await waitExit(child, 4000)) return;
-	try {
-		const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-		await new Promise((r) => killer.once("exit", r));
-	} catch { /* ignore */ }
+	// taskkill /T 是 Windows 专属的整树清理（POSIX 没有 taskkill；spawn 失败会发 'error'，不监听会成未捕获异常）。
+	if (process.platform === "win32") {
+		try {
+			const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+			await new Promise((r) => { killer.once("exit", r); killer.once("error", r); });
+		} catch { /* ignore */ }
+	}
 	await waitExit(child, 3000);
 };
 
