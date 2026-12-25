@@ -683,9 +683,14 @@ async function checkPolicyRpc(base, cookie, newAuth) {
 	const statusExpected = webProfile ? statusLocalGood : statusSafeGood;
 	const statusLegacyGood = status.httpStatus === 200 && status.ok === true && statusPolicy !== null
 		&& statusPolicy.form === "web" && statusPolicy.mode === "local";
+	// RPC 可用且返回了可识别的策略对象（form+mode）时，0.2 也不能把「不是 local」当 SKIP：
+	// 2026-12-25 macOS-15-Intel + DSH 0.2.2-rc.5 实测返回 web/safe/read-only/probe-failed，
+	// 那是真实的环境差异（本应报 policy-not-local），不是旧版 RPC 不可用/形状不同。
+	const statusUsableShape = statusPolicy !== null && typeof statusPolicy === "object"
+		&& typeof statusPolicy.form === "string" && typeof statusPolicy.mode === "string";
 	if (statusExpected) {
 		pass("rpc-policy-status", statusName, "http=200 result.ok=true " + policyFields(statusPolicy) + " (" + status.ms + "ms)");
-	} else if (newAuth || statusLegacyGood) {
+	} else if (newAuth || statusLegacyGood || statusUsableShape) {
 		fail("rpc-policy-status", statusName, "http=" + status.httpStatus + " result.ok=" + status.ok + " " + policyFields(statusPolicy)
 			+ " capabilities.local.allow=" + (statusPolicy && statusPolicy.capabilities && statusPolicy.capabilities.local ? statusPolicy.capabilities.local.allow : "(none)")
 			+ failureSuffix(status), "policy-not-local");
@@ -710,10 +715,13 @@ async function checkPolicyRpc(base, cookie, newAuth) {
 	const listExpected = webProfile ? listLocalGood : listSafeGood;
 	const listLegacyGood = list.httpStatus === 200 && list.ok === true && listPolicy !== null
 		&& listPolicy.form === "web" && listPolicy.mode === "local";
+	const listUsableShape = listPolicy !== null && typeof listPolicy === "object"
+		&& typeof listPolicy.form === "string" && typeof listPolicy.mode === "string"
+		&& typeof entries === "number";
 	const listDetail = "http=" + list.httpStatus + " result.ok=" + list.ok + " " + policyFields(listPolicy) + " entries=" + (entries === null ? "(not-an-array)" : entries) + failureSuffix(list);
 	if (listExpected) {
 		pass("rpc-list", listName, "http=200 result.ok=true " + policyFields(listPolicy) + " entries=" + entries + " (" + list.ms + "ms)");
-	} else if (newAuth || listLegacyGood) {
+	} else if (newAuth || listLegacyGood || listUsableShape) {
 		fail("rpc-list", listName, listDetail, "policy-not-local");
 	} else {
 		skip("rpc-list", listName, "DSH " + state.dshVersion + " (legacy line): RPC not usable/shape differs — " + listDetail);

@@ -120,8 +120,10 @@ await verify("第二次启动读缓存（firstLaunch=false，文件字节不变�
 	return "缓存命中";
 });
 
-await verify("--refresh（force）重新探测并更新 profiledAt", () => {
+await verify("--refresh（force）重新探测并更新 profiledAt", async () => {
 	const before = readHostProfile({ dshHome: DSH_HOME });
+	// profiledAt 精度是毫秒；高速 Linux runner 上上一条断言与 force 可能落在同一毫秒，先等过一个时钟刻度。
+	await new Promise((resolve) => setTimeout(resolve, 5));
 	const r = ensureHostProfile({ ...BASE, dshHome: DSH_HOME, force: true });
 	eq(r.firstLaunch, false, "firstLaunch（不是首次）");
 	if (r.profile.profiledAt === before.profiledAt) throw new Error("force 后 profiledAt 应更新");
