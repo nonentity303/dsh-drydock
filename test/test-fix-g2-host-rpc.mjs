@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {profile as ddProfile, inProfile} from "./dd13-fixture.mjs";
 /**
  * test-fix-g2-host-rpc.mjs — 1.2.5 G2 安全修复回归（B-06 宿主准入兜底 / B-07 市场预演异常收敛）。
  *
@@ -36,7 +37,7 @@ const ok = (cond, label, detail = "") => {
 };
 const eq = (actual, expected, label) => ok(JSON.stringify(actual) === JSON.stringify(expected), label, `期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`);
 
-const profileDir = mkdtempSync(join(tmpdir(), "dsh-g2-host-rpc-"));
+const profileDir = ddProfile("dsh-g2-host-rpc-");
 writeFileSync(join(profileDir, "package.json"), JSON.stringify({ name: "g2-host-rpc-profile", private: true, dependencies: {} }, null, 2), "utf8");
 
 function makeCtx(getConnection) {
@@ -103,7 +104,7 @@ console.log("== B-06：无 connection 时的回环兜底 ==");
 // ================================================================ B-07
 console.log("== B-07：市场预演异常收敛 ==");
 {
-	const svc = new PluginManagerPro(makeCtx(() => undefined), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+	const svc = new PluginManagerPro(inProfile(makeCtx(() => undefined)), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
 	svc.cleanupPreparedMarketTarget = async () => {};
 	svc.runShadowBootTest = async (state) => {
 		state.state = "pass";
@@ -144,7 +145,7 @@ console.log("== B-07：市场预演异常收敛 ==");
 	ok(svc.shadowFlightTaken() === false, "正常路径 finally 释放 shadowFlight");
 
 	// 2) runShadowBootTest 同步抛错 → fail + 释放 shadowFlight + 回收 prepared
-	const svcSync = new PluginManagerPro(makeCtx(() => undefined), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+	const svcSync = new PluginManagerPro(inProfile(makeCtx(() => undefined)), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
 	let cleanedSync = 0;
 	svcSync.cleanupPreparedMarketTarget = async () => { cleanedSync += 1; };
 	const fakePrepared = { packageName: "sync-pkg", realName: "sync-pkg", method: "npm", version: "1.2.3", url: "https://registry.npmjs.org/sync-pkg", sourceUrl: "https://registry.npmjs.org/sync-pkg", installSpec: "sync-pkg@1.2.3", displaySpec: "sync-pkg@1.2.3", artifactPath: null, stagedFiles: [], target: { name: "sync-pkg", npm: "sync-pkg", url: "" } };
@@ -156,7 +157,7 @@ console.log("== B-07：市场预演异常收敛 ==");
 	ok(cleanedSync >= 1, "runner 同步抛错 → 回收 prepared 制品", `cleaned=${cleanedSync}`);
 
 	// 3) prune 回收超时 running（模拟预演崩溃/未收敛）
-	const svcPrune = new PluginManagerPro(makeCtx(() => undefined), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+	const svcPrune = new PluginManagerPro(inProfile(makeCtx(() => undefined)), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
 	svcPrune.marketRehearsalTimeoutMs = 1000;
 	let cleanedPrune = 0;
 	svcPrune.cleanupPreparedMarketTarget = async () => { cleanedPrune += 1; };

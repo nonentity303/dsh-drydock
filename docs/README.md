@@ -36,6 +36,7 @@
 | 崩溃归因（doctor `crashAttribution`）与 preset 悬空 | [崩溃归因.md](崩溃归因.md) |
 | `doctor` 报告、兼容门禁、补丁清点 | [兼容门禁-reviewed-hosts.md](兼容门禁-reviewed-hosts.md) · [补丁清点与升级.md](补丁清点与升级.md) |
 | 桌面形态能力门控 / 模块剥离 | [环境自适应与剥离.md](环境自适应与剥离.md) · [宿主描述与桌面消歧.md](宿主描述与桌面消歧.md) |
+| **1.3.1 策略与能力分流（INI / 探测 / drydock-policy）** | [策略与配置.md](策略与配置.md) |
 
 ## 3. 开发与发布
 
@@ -72,3 +73,7 @@ node build.mjs         # src/client.jsx -> lib/client.js（可复现）
 node test/test-bundle.mjs   # 构建产物契约
 npm test               # 全量契约/单元/集成（离线）
 ```
+
+## 1.3.1-rc.1（预发布候选）
+
+[变更](releases/1.3.1-rc.1.md) · [策略与配置](策略与配置.md) —— 只投 `next`，`latest` 仍 1.3.0；桌面适配留到 1.3.2。

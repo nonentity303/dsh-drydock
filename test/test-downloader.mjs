@@ -1,3 +1,4 @@
+import {listenTest} from "./dd13-loopback.mjs";
 // test-downloader.mjs — 下载器完整性校验（CWE-494）回归
 // 用法: node test-downloader.mjs
 //
@@ -81,8 +82,7 @@ const server = createServer((req, res) => {
 	res.writeHead(404, { "content-type": "text/plain" });
 	res.end("not found");
 });
-server.listen(0, "127.0.0.1");
-await once(server, "listening");
+await listenTest(server);
 const base = `http://127.0.0.1:${server.address().port}`;
 const SMALL_URL = `${base}/small`;
 

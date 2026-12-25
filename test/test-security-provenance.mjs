@@ -1,3 +1,4 @@
+import {profile as ddProfile, inProfile} from "./dd13-fixture.mjs";
 // test-security-provenance.mjs — CWE-494（供应链投毒：伪造同名仓库 v999.0.0 赢过官方发布）修复回归。
 //
 // 修复的两环（详见 lib/aggregate.js / lib/index.js 的注释）：
@@ -122,7 +123,7 @@ ok(a7.version === "999.0.0", `A7 trustTiers:false → 旧行为（全局取最�
 
 //#region 夹具：一个模拟"升级前用户"的临时 profile（侧车里还存着 enabled:true 的 dshfind 源）
 const net = __internals.network;
-const profileDir = mkdtempSync(join(tmpdir(), "pm-secb-"));
+const profileDir = ddProfile("pm-secb-");
 writeFileSync(join(profileDir, "package.json"), JSON.stringify({ name: "secb-profile", private: true, dependencies: {} }, null, 2) + "\n", "utf8");
 writeFileSync(join(profileDir, "plugin-manager.json"), JSON.stringify({
 	version: 2,
@@ -132,7 +133,7 @@ writeFileSync(join(profileDir, "plugin-manager.json"), JSON.stringify({
 		{ name: "GitHub 官方仓库", url: "https://github.com/deepseek-ai/deepseek-harness", enabled: false, official: true, type: "github" }
 	]
 }, null, 2) + "\n", "utf8");
-const svc = new PluginManagerPro(makeCtx(profileDir), { protectedEntries: [], settleTimeoutMs: 200 });
+const svc = new PluginManagerPro(inProfile(makeCtx(profileDir)), { protectedEntries: [], settleTimeoutMs: 200 });
 //#endregion
 
 //#region B. fetchLatestAcross 端到端：注入 fake fetch，验证 type 真的传进聚合
@@ -233,7 +234,7 @@ ok(afterSave.sources.length === 1 && afterSave.sources.every((s) => s.type === "
 	`C4 setSources 丢弃旧 dshfind 条目（保存后 ${afterSave.sources.length} 个源）`);
 
 // C5：源定位防错配 —— 同名源时按 URL/类型定位，绝不能把 github 版本交给 registry 装法
-const mixDir = mkdtempSync(join(tmpdir(), "pm-secb-mix-"));
+const mixDir = ddProfile("pm-secb-mix-");
 writeFileSync(join(mixDir, "package.json"), JSON.stringify({ name: "secb-mix", private: true, dependencies: {} }, null, 2) + "\n", "utf8");
 writeFileSync(join(mixDir, "plugin-manager.json"), JSON.stringify({
 	version: 2,
@@ -242,7 +243,7 @@ writeFileSync(join(mixDir, "plugin-manager.json"), JSON.stringify({
 		{ name: "同名源", url: "https://github.com/good/victim-plugin", enabled: true, official: false, type: "github" }
 	]
 }, null, 2) + "\n", "utf8");
-const mixSvc = new PluginManagerPro(makeCtx(mixDir), { protectedEntries: [], settleTimeoutMs: 200 });
+const mixSvc = new PluginManagerPro(inProfile(makeCtx(mixDir)), { protectedEntries: [], settleTimeoutMs: 200 });
 const matched = mixSvc.bestSourceOf({ version: "9.9.9", sourceName: "同名源", sourceUrl: "https://github.com/good/victim-plugin", sourceType: "github", repo: "good/victim-plugin" });
 ok(matched.source?.type === "github" && matched.source.url === "https://github.com/good/victim-plugin",
 	`C5 同名源按 URL 定位到 github 源（实际 ${matched.source?.type ?? "undefined"}），不会错配成 registry`);
@@ -332,7 +333,7 @@ ok(Array.isArray(d5Sidecar.history) && d5Sidecar.history.some((item) => item.act
 	"D5 审计记录已落进侧车 history（重启后仍可查）");
 
 // D6：侧车读回时重新判定（明文源的 allowInsecure/authoritative 不能靠文件自报被静默继承）
-const d6Reload = new PluginManagerPro(makeCtx(profileDir), { protectedEntries: [], settleTimeoutMs: 200 });
+const d6Reload = new PluginManagerPro(inProfile(makeCtx(profileDir)), { protectedEntries: [], settleTimeoutMs: 200 });
 ok(d6Reload.sources.length === 1 && d6Reload.sources[0].insecure === true && d6Reload.sources[0].authoritative === true
 	&& d6Reload.sources[0].allowInsecure === true && d6Reload.sources[0].official === false,
 	`D6 侧车读回仍由服务端重判（authoritative=${d6Reload.sources[0]?.authoritative}, allowInsecure=${d6Reload.sources[0]?.allowInsecure}）`);
@@ -376,7 +377,7 @@ ok(e4.version === "1.0.0", `E4 自定义源的 next 不采用（${e4.version}）
 //#endregion
 
 //#region F. A3 downloads 目录 provenance：无记录拒绝、记录+摘要匹配才安装（B 报告 S1）
-const dlProfile = mkdtempSync(join(tmpdir(), "pm-dlprov-"));
+const dlProfile = ddProfile("pm-dlprov-");
 const dlDir = join(dlProfile, "downloads");
 mkdirSync(dlDir, { recursive: true });
 writeFileSync(join(dlProfile, "package.json"), JSON.stringify({
@@ -392,7 +393,7 @@ writeFileSync(join(dlProfile, "plugin-manager.json"), JSON.stringify({
 	],
 	pendingDownloads: []
 }, null, 2) + "\n", "utf8");
-const dlSvc = new PluginManagerPro(makeCtx(dlProfile), { protectedEntries: [], settleTimeoutMs: 200 });
+const dlSvc = new PluginManagerPro(inProfile(makeCtx(dlProfile)), { protectedEntries: [], settleTimeoutMs: 200 });
 // 下载目录指向临时目录（不碰真实 $DSH_HOME/downloads）
 dlSvc.downloadDir = () => dlDir;
 

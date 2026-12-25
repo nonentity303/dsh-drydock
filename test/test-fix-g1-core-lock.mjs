@@ -58,7 +58,8 @@ ok("updatePackage 用 isCoreBundle(pkgName) 拒绝核心包", openBootSource.inc
 // ---------------------------------------------------------------- 3. 调用点行为回归：核心包被拒
 console.log("== 3. 卸载/更新核心包被拒（调用点行为，不 spawn pnpm、不改 profile） ==");
 const base = mkdtempSync(join(tmpdir(), "dsh-g1-corelock-"));
-const profile = join(base, "profile");
+// 1.3.1：console 写入口先过 INI 策略，需要 <home>/profiles/web 才判为官方 web（否则 unverified 先于 core-lock 拒绝）。
+const profile = join(base, "profiles", "web");
 try {
 	mkdirSync(profile, { recursive: true });
 	const manifest = {

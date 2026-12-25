@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {profile as ddProfile, inProfile} from "./dd13-fixture.mjs";
 /**
  * test-fix-g2-download.mjs — 1.2.5 G2 安全修复回归（C-01 未验证下载绕过 / C-04 归档解压上限）。
  *
@@ -72,7 +73,7 @@ function makePackageTgz(name, version) {
 	return gzipSync(Buffer.concat([tarHeader("package/package.json", body.length), body, padding, Buffer.alloc(1024, 0)]));
 }
 
-const profileDir = mkdtempSync(join(tmpdir(), "dsh-g2-download-"));
+const profileDir = ddProfile("dsh-g2-download-");
 const dlDir = join(profileDir, "downloads");
 mkdirSync(dlDir, { recursive: true });
 writeFileSync(join(profileDir, "package.json"), JSON.stringify({
@@ -90,7 +91,7 @@ writeFileSync(join(profileDir, "plugin-manager.json"), JSON.stringify({
 	],
 	pendingDownloads: []
 }, null, 2) + "\n", "utf8");
-const svc = new PluginManagerPro(makeCtx(profileDir), { protectedEntries: [], settleTimeoutMs: 200 });
+const svc = new PluginManagerPro(inProfile(makeCtx(profileDir)), { protectedEntries: [], settleTimeoutMs: 200 });
 svc.downloadDir = () => dlDir;
 let installCalls = [];
 svc.installDownloadedArchive = async (file) => {

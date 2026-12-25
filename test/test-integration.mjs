@@ -1,3 +1,5 @@
+import {listenTest} from "./dd13-loopback.mjs";
+import {profile as ddProfile, inProfile} from "./dd13-fixture.mjs";
 // test-integration.mjs — v0.8 host 逻辑进程内集成测试（不启动引擎、不占 3080）。
 // 覆盖：事务化卸载/回滚/撤销、卸载影响预览（P1-4 三类体检）、操作历史、来源人工修正、场景方案（预览+应用）、
 //      侧车 v2 兼容、L9 卸载管理器自身前的开机自启清理。
@@ -55,7 +57,7 @@ const dirSnapshot = (dir) => {
 	return lines.sort().join("\n");
 };
 
-const profileDir = mkdtempSync(join(tmpdir(), "pm-v08-int-"));
+const profileDir = ddProfile("pm-v08-int-");
 const vendorDir = join(profileDir, "vendor");
 mkdirSync(vendorDir);
 mkdirSync(join(vendorDir, "dsh-v08-dep"));
@@ -239,7 +241,7 @@ const ctx = {
 	reflect: { provide: () => {} }
 };
 
-const svc = new PluginManagerPro(ctx, { protectedEntries: ["core-thing"], settleTimeoutMs: 2000 });
+const svc = new PluginManagerPro(inProfile(ctx), { protectedEntries: ["core-thing"], settleTimeoutMs: 2000 });
 
 // ---- 1. 启动前自检 & 快照基础 ----
 const verify0 = svc.verifyProfile();
@@ -469,7 +471,8 @@ const hostCtx = {
 	logger: { info: () => {} },
 	reflect: { provide: () => {} }
 };
-const hostSvc = new PluginManagerPro(hostCtx, { protectedEntries: [], settleTimeoutMs: 400 });
+const hostSvc = new PluginManagerPro(inProfile(hostCtx), { protectedEntries: [], settleTimeoutMs: 400 });
+await hostSvc.dd.ready;
 
 // H1-a：patch 已写入且运行期已收敛 -> 必须立刻返回 changed（修复前固定等满超时并报 restart-required）
 const tHot = Date.now();
@@ -525,7 +528,7 @@ ok(hostSidecar.failureStreak?.["free-search"] >= 2, "H3: 连续失败计数已�
 // ---- 15. L9：卸载管理器自身前清理开机自启（三种分支 + 级联卸载自身）----
 //      独立小 profile（避免污染上面的夹具）；包内 bin/open-boot.mjs 用**桩**替换 ——
 //      真实 open-boot --uninstall 会删本机 HKCU Run 的 DSHWeb* 自启值，测试里绝不能真跑。
-const selfProfile = mkdtempSync(join(tmpdir(), "pm-l9-self-"));
+const selfProfile = ddProfile("pm-l9-self-");
 const selfVendor = join(selfProfile, "vendor");
 const managerPkg = join(selfVendor, "dsh-drydock");
 const rivalPkg = join(selfVendor, "l9-rival");
@@ -574,7 +577,7 @@ const selfCtx = {
 const probeFile = join(selfProfile, "l9-probe.jsonl");
 // 反向依赖图缓存 30s（模块级）—— 换了 profile 夹具必须显式清空，否则看到的是上一个 profile 的图
 __internals.resetDependencyCache();
-const selfSvc = new PluginManagerPro(selfCtx, { protectedEntries: [], settleTimeoutMs: 200, selfPackageDir: managerPkg, autostartTimeoutMs: 4000 });
+const selfSvc = new PluginManagerPro(inProfile(selfCtx), { protectedEntries: [], settleTimeoutMs: 200, selfPackageDir: managerPkg, autostartTimeoutMs: 4000 });
 
 // 15a：级联卸载自身 —— 目标 l9-rival 的依赖方正是管理器自身 → removal 含 self → 先清理自启
 writeStub("process.exit(1);");
@@ -624,7 +627,7 @@ ok(missingCleanup.status === "skipped" && missingCleanup.message.includes("没�
 
 // 15e：分支③超时 → 终止子进程、不阻断、如实上报
 writeStub("await new Promise((resolve) => setTimeout(resolve, 10000));");
-const slowSvc = new PluginManagerPro(selfCtx, { protectedEntries: [], settleTimeoutMs: 200, selfPackageDir: managerPkg, autostartTimeoutMs: 300 });
+const slowSvc = new PluginManagerPro(inProfile(selfCtx), { protectedEntries: [], settleTimeoutMs: 200, selfPackageDir: managerPkg, autostartTimeoutMs: 300 });
 const tSlow = Date.now();
 const slowCleanup = await slowSvc.cleanupOwnAutostart();
 const slowMs = Date.now() - tSlow;
@@ -632,7 +635,7 @@ ok(slowCleanup.status === "timeout" && /未返回/.test(slowCleanup.message), `L
 ok(slowMs < 4000, `L9: 超时受 autostartTimeoutMs 约束（${slowMs}ms，注入 300ms）`);
 
 // 15f：默认值 + 与包内启动器 CLI 契约的耦合（只做静态断言：真实 --uninstall 会删本机 DSHWeb* 自启，测试里绝不执行）
-const defaultSvc = new PluginManagerPro(selfCtx, { protectedEntries: [] });
+const defaultSvc = new PluginManagerPro(inProfile(selfCtx), { protectedEntries: [] });
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 ok(defaultSvc.autostartTimeoutMs === 20000, `L9: 默认超时 20s（实测 ${defaultSvc.autostartTimeoutMs}ms）`);
 ok(defaultSvc.ownPackageDirectory() === repoRoot, `L9: 默认按 lib/index.js 反推包目录（${defaultSvc.ownPackageDirectory()}）`);
@@ -875,7 +878,7 @@ const stubServer = createServer((req, res) => {
 	res.writeHead(200, { "content-type": "application/json" });
 	res.end(JSON.stringify({ "dist-tags": { latest: "1.0.0", next: "2.0.0-next.1" } }));
 });
-await new Promise((resolve) => stubServer.listen(0, "127.0.0.1", resolve));
+await listenTest(stubServer);
 const stubBase = `http://127.0.0.1:${stubServer.address().port}`;
 const realFetch = globalThis.fetch;
 // 1.3.0：宿主不再因 globalThis.fetch 被替换（测试桩/0.3 host 包装）自动关掉 dshmarket 搜索；
@@ -917,7 +920,7 @@ globalThis.fetch = async (input, init) => {
 	}
 };
 // 独立的迷你 profile（24 个可解析的桩包 > 8 并发），专门用于验证「总预算到点中止后续批次」
-const netProfileDir = mkdtempSync(join(tmpdir(), "pm-weaknet-"));
+const netProfileDir = ddProfile("pm-weaknet-");
 writeFileSync(join(netProfileDir, "package.json"), JSON.stringify({ name: "weaknet-profile", private: true, dependencies: {} }, null, 2) + "\n", "utf8");
 const NET_TARGETS = 24;
 for (let i = 0; i < NET_TARGETS; i += 1) {
@@ -937,7 +940,7 @@ const netCtx = {
 	logger: { info: () => {} },
 	reflect: { provide: () => {} }
 };
-const netSvc = new PluginManagerPro(netCtx, { protectedEntries: [], settleTimeoutMs: 200 });
+const netSvc = new PluginManagerPro(inProfile(netCtx), { protectedEntries: [], settleTimeoutMs: 200 });
 const stubSource = (url = `${stubBase}/registry`) => [{ name: "本地桩源", url, enabled: true, official: false, type: "registry" }];
 netSvc.sources = stubSource();
 /** 弱网调用一律给 500ms 单次预算，避免测试自己等满 8s 超时（同时也验证「预算折算进单请求超时」）。 */
@@ -1062,7 +1065,7 @@ ok(c04Other.items.length === 2 && catalogCalls === 2,
 // C-09：registry 源区分「404 包不存在」与「网络异常」，文案分别为「没有此插件/无更新」与「网络不可达，可重试」
 // C-09：连接被拒（本地关掉的端口）= 明确的网络异常，快速失败且不得写负缓存
 const deadServer = createServer(() => {});
-await new Promise((resolve) => deadServer.listen(0, "127.0.0.1", resolve));
+await listenTest(deadServer);
 const deadPort = deadServer.address().port;
 await new Promise((resolve) => deadServer.close(resolve));
 net.resetNetworkState();

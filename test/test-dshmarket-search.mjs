@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {profile as ddProfile, inProfile} from "./dd13-fixture.mjs";
 /**
  * test-dshmarket-search.mjs — dshmarket 公共目录搜索（1.3.0 B/D）离线测试。
  * 覆盖：解析（中英描述/作者/星级/日期）、中文关键词与分页、精确包名合并、
@@ -138,7 +139,7 @@ ok("fetch：TimeoutError → ok:false 且文案说明超时", timeout.ok === fal
 // 旧实现「加载后 fetch 被替换就自动关 dshmarket」在真机恒真 → marketSearch 永远悄悄退回 npm。
 // 现在只认显式 env；这里模拟「import 之后 fetch 被替换」并断言 host 仍走 dshmarket 目录。
 {
-	const dir = mkdtempSync(join(tmpdir(), "dm-host-"));
+	const dir = ddProfile("dm-host-");
 	writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "dm-host-test", private: true, dependencies: {} }, null, 2) + "\n", "utf8");
 	const ctx = {
 		loader: { ctx: { baseUrl: pathToFileURL(dir + "/").href }, entries: () => [], resolve: () => undefined },
@@ -147,7 +148,7 @@ ok("fetch：TimeoutError → ok:false 且文案说明超时", timeout.ok === fal
 		logger: { info: () => {} },
 		reflect: { provide: () => {} }
 	};
-	const svc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 200 });
+	const svc = new PluginManagerPro(inProfile(ctx), { protectedEntries: [], settleTimeoutMs: 200 });
 	svc.sources = [{ name: "test", url: "https://registry.npmjs.org", enabled: true, official: true, type: "registry" }];
 	resetDshmarketCache();
 	const realFetch = globalThis.fetch;

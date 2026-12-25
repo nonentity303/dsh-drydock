@@ -350,9 +350,10 @@ let tmpDir = null;
 let portsToCheck = [];
 try {
 	tmpDir = mkdtempSync(join(SELF_DIR, ".tmp-cors-"));
-	const profileOn = join(tmpDir, "profile-on");
-	const profileOff = join(tmpDir, "profile-off");
-	const profileRescue = join(tmpDir, "profile-rescue");
+	// 1.3.1：3081/3082 写入口按 INI 策略判定形态；夹具放到 <home>/profiles/web 才是可写的官方 web profile。
+	const profileOn = join(tmpDir, "on", "profiles", "web");
+	const profileOff = join(tmpDir, "off", "profiles", "web");
+	const profileRescue = join(tmpDir, "rescue", "profiles", "web");
 	for (const dir of [profileOn, profileOff, profileRescue]) {
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "tmp-cors-profile", version: "0.0.0", dependencies: {} }, null, 2));

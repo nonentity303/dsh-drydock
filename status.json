@@ -7,10 +7,10 @@
     "channels": "https://github.com/nonentity303/dsh-drydock/blob/master/docs/版本与轨道.md",
     "selfUpdate": "https://github.com/nonentity303/dsh-drydock/blob/master/docs/自更新.md"
   },
-  "generatedAt": "2026-12-24T11:04:24.220Z",
+  "generatedAt": "2026-12-25T12:42:50.178Z",
   "working": {
-    "version": "1.3.0",
-    "channel": "latest"
+    "version": "1.3.1-rc.1",
+    "channel": "web"
   },
   "channels": [
     {
@@ -20,8 +20,7 @@
       "distTag": "latest",
       "install": {
         "command": "dsh plugin --profile web add dsh-drydock"
-      },
-      "publishedVersion": "1.3.0"
+      }
     },
     {
       "name": "web",
@@ -30,8 +29,7 @@
       "distTag": "next",
       "install": {
         "command": "dsh plugin --profile web add dsh-drydock@next"
-      },
-      "publishedVersion": "1.3.0-rc.3"
+      }
     },
     {
       "name": "desktop",
@@ -40,8 +38,7 @@
       "distTag": "desktop",
       "install": {
         "command": "dsh plugin --profile desktop add dsh-drydock@desktop"
-      },
-      "publishedVersion": "1.2.3-desktop.1"
+      }
     }
   ],
   "compat": {
@@ -52,13 +49,5 @@
     "这是 dsh-drydock 对下游的机器可读事实源：通道 / 安装命令 / 兼容性 / 当前工作区版本。",
     "下游目录（ADP 等）建议直接读本文件或 npm registry 的 dist-tags，而不是缓存 README 里的文字与版本号。",
     "README 顶部徽章是实时的，快照页面也能显示当前通道版本。"
-  ],
-  "registry": {
-    "distTags": {
-      "desktop": "1.2.3-desktop.1",
-      "next": "1.3.0-rc.3",
-      "latest": "1.3.0"
-    },
-    "fetchedAt": "2026-12-24T11:04:24.949Z"
-  }
+  ]
 }

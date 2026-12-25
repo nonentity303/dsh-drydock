@@ -1,3 +1,4 @@
+import { PolicyStatus } from "./dd13-status.jsx";
 // namespace import：shell 的 react 是 CJS（module.exports = React，无 default），
 // default 导入会被 esbuild 生成 .default 引用导致运行时崩溃（TabBoundary extends undefined）。
 import * as React from "react";
@@ -1358,7 +1359,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 						) : selfUpdate.data.pending !== null ? (
 							selfUpdate.data.canApply ? (
 								<>
-									<button type="button" data-open-self-update-dialog onClick={() => setSelfUpdateDialog(true)} disabled={selfUpdate.busy !== null}
+									<button type="button" data-open-self-update-dialog onClick={() => setSelfUpdateDialog(true)} disabled={selfUpdate.busy !== null || snapshot.policy?.capabilities.selfUpdate.allow === false}
 										style={{ ...buttonStyle, fontWeight: 600, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", color: "#fff" }}>
 										{t("selfUpdateRunDialog")}
 									</button>
@@ -1375,7 +1376,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 									{selfUpdate.busy === "prepare" ? t("selfUpdateChecking") : t("selfUpdateCheck")}
 								</button>
 								{typeof selfUpdateTest === "function" ? (
-									<button type="button" data-open-self-update-dialog onClick={() => setSelfUpdateDialog(true)} style={buttonStyle} title={t("selfUpdateDialogIntro")}>
+									<button type="button" data-open-self-update-dialog onClick={() => setSelfUpdateDialog(true)} disabled={snapshot.policy?.capabilities.selfUpdate.allow === false} style={buttonStyle} title={t("selfUpdateDialogIntro")}>
 										{t("selfUpdatePretest")}
 									</button>
 								) : null}
@@ -4601,12 +4602,23 @@ function PluginManagerProPage(props) {
 		};
 	}, []);
 
-	// 市场/更新源/救援需要 profile 快照：原先由内嵌列表各自持有，现在外壳统一拉取
+	// 市场/更新源/救援需要 profile 快照：原先由内嵌列表各自持有，现在外壳统一拉取。
+	// 1.3.1：策略/能力随 snapshot.policy 下发 —— 首屏（默认 official 也拉）与慢探针 pending 时都要更新。
+	// 之前只在 market/maintenance 拉：pending 首屏会卡在「极简只读壳」，且没有自动补拉。
 	useEffect(() => {
-		if (tab !== "market" && tab !== "maintenance") return undefined;
 		let alive = true;
-		props.list().then((value) => { if (alive) setSnapshot(value); }, () => { /* 保持空态 */ });
-		return () => { alive = false; };
+		let timer = null;
+		const load = () => {
+			if (typeof props.list !== "function") return;
+			props.list().then((value) => {
+				if (!alive) return;
+				setSnapshot(value);
+				// 后台慢探测还没结束（pending）→ 短暂轮询直到出结论；卸载/切页签时清掉定时器。
+				if (value?.policy?.probe?.phase === "pending") timer = setTimeout(load, 500);
+			}, () => { /* 保持空态 */ });
+		};
+		load();
+		return () => { alive = false; if (timer !== null) clearTimeout(timer); };
 	}, [tab, props.list]);
 
 	const ownTabs = [
@@ -4670,6 +4682,16 @@ function PluginManagerProPage(props) {
 		}
 	};
 	const entries = snapshot !== null ? snapshot.entries : EMPTY_ENTRIES;
+	// 1.3.1：策略把写能力关掉（safe / pending / probe-failed / locked / 非 web）时只显示只读策略视图，
+	// 不渲染任何写按钮。首屏 snapshot 为 null 时不走这里：等 effect 拉回带 policy 的快照再决定。
+	const policy = snapshot?.policy;
+	if (policy?.mode === "read-only" || (policy && !policy.capabilities.local.allow)) {
+		return <div style={{ padding: 22 }}>
+			<PolicyStatus policy={policy} api={props} />
+			<button type="button" onClick={() => props.list().then(setSnapshot)} style={{ marginTop: 10 }}>刷新策略</button>
+			{entries.map((entry) => <p key={entry.entryId}>{entry.packageName} · {entry.phase}</p>)}
+		</div>;
+	}
 	// 1.3.0 打磨：重置开关从「全部插件」工具条挪到「维护」页签——低频、破坏性，需确认后再调宿主。
 	const resetAllToggles = async () => {
 		if (typeof props.resetToggles !== "function") return;
@@ -4691,6 +4713,7 @@ function PluginManagerProPage(props) {
 		// 否则内容超出视口后下面的插件永远看不到。
 		<section data-plugin-panel="drydock" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", overflowX: "hidden", padding: "22px 26px 44px", color: "var(--dsw-alias-label-primary)" }}>
 			<div style={{ maxWidth: 960, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
+			<PolicyStatus policy={policy}/>
 			<header data-window-drag="true">
 				<div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
 					<h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}><DrydockLogoMark size={20} /> {t("title")}</h1>
@@ -4719,7 +4742,7 @@ function PluginManagerProPage(props) {
 
 			{tab === "list" ? <TabBoundary><PluginManagerTab {...props} embedded allowThirdPartySlots={allowThirdPartySlots} onOpenMarket={(seedQuery) => { setMarketSeed((prev) => ({ q: seedQuery, n: prev.n + 1 })); setTab("market"); }} /></TabBoundary> : null}
 
-			{tab === "market" ? (
+			{tab === "market" && policy && !policy.capabilities.market.allow ? <p>{policy.capabilities.market.reason}</p> : tab === "market" ? (
 				<TabBoundary>
 					<MarketPanel key="market" initialQuery={marketSeed.q} marketSearch={props.marketSearch} marketInstall={props.marketInstall} marketRehearse={props.marketRehearse} marketRehearseStatus={props.marketRehearseStatus} marketCommitInstall={props.marketCommitInstall} marketRehearseSupport={props.marketRehearseSupport} restartHarness={props.restartHarness} busy={busy !== null} t={t} entries={entries}
 						addActionsToggle={addActionsEnabled ? (
@@ -4743,7 +4766,7 @@ function PluginManagerProPage(props) {
 					{segmented([{ id: "history", label: t("history") }, { id: "scenarios", label: t("scenarios") }], opsTab, setOpsTab)}
 					{opsTab === "history"
 						? <HistoryPanel operationHistory={props.operationHistory} undoOperation={props.undoOperation} onSnapshot={setSnapshot} t={t} />
-						: <ScenarioPanel
+						: policy && !policy.capabilities.scenarios.allow ? <p>{policy.capabilities.scenarios.reason}</p> : <ScenarioPanel
 							scenarioList={props.scenarioList}
 							scenarioSave={props.scenarioSave}
 							scenarioUpdate={props.scenarioUpdate}
@@ -4802,7 +4825,7 @@ function PluginManagerProPage(props) {
 						</div>
 					) : maintTab === "sources"
 						? <SourcesPanel sources={snapshot !== null ? snapshot.sources : []} save={saveSources} busy={busy !== null} t={t} />
-						: <RescuePanel
+						: policy && !policy.capabilities.repair.allow ? <PolicyStatus policy={policy} api={props}/> : <RescuePanel
 							diagnose={props.diagnose}
 							quarantine={props.quarantine}
 							repairHarness={props.repairHarness}
@@ -5805,6 +5828,7 @@ function installRescueDock(scope, api, t, hostForm) {
 
 /** 官方右侧栏卡片：复用维护页同一个 RescuePanel；managed 按需取用户来源插件（与维护页过滤一致）。 */
 function RescueDockPanel({ api, t, hostForm }) {
+	const [policy,setPolicy] = useState(null);
 	const [managed, setManaged] = useState(null);
 	useEffect(() => {
 		let alive = true;
@@ -5813,6 +5837,9 @@ function RescueDockPanel({ api, t, hostForm }) {
 			if (!alive) return;
 			const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
 			setManaged(entries.filter((entry) => entry.origin === "user"));
+			setPolicy(snapshot?.policy ?? null);
+			// 1.3.1：慢探针 pending 时再取一次 policyStatus（宿主侧 await ready，回来后是终态）。
+			if (snapshot?.policy?.probe?.phase === "pending") api.policyStatus().then(p=>{if(alive)setPolicy(p)},()=>{});
 		}, () => {
 			if (alive) setManaged([]);
 		});
@@ -5820,6 +5847,8 @@ function RescueDockPanel({ api, t, hostForm }) {
 	}, [api]);
 	return (
 		<div data-drydock-rescue-dock="1" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", padding: "12px 14px 24px" }}>
+			{policy ? <PolicyStatus policy={policy} api={api} /> : null}
+			{policy && (!policy.capabilities.local.allow || !policy.capabilities.repair.allow) ? null : (
 			<RescuePanel
 				diagnose={api.diagnose}
 				quarantine={api.quarantine}
@@ -5837,6 +5866,7 @@ function RescueDockPanel({ api, t, hostForm }) {
 				hostForm={hostForm}
 				t={t}
 			/>
+			)}
 		</div>
 	);
 }
@@ -5908,12 +5938,17 @@ async function apply(ctx) {
 			if (result.ok) return result.value;
 			throw new Error(`${result.error.code}: ${result.error.message}`);
 		};
-		// 远程调用超时：连接异常时给出明确错误而不是永久转圈
-		const withTimeout = (promise, label, ms = 30000) => Promise.race([
-			promise,
-			new Promise((_, reject) => setTimeout(() => reject(new Error(`${label}：操作超时（${Math.round(ms / 1000)} 秒）`)), ms))
-		]);
+		// 远程调用超时：连接异常时给出明确错误而不是永久转圈。
+		// 1.3.1：成功的调用也要清掉定时器（之前每次调用都留一根 30s~5min 的悬空 timer）。
+		const withTimeout = (promise, label, ms = 30000) => {
+			let timer;
+			const expired = new Promise((_,reject)=>{
+				timer = setTimeout(()=>reject(new Error(label+"：操作超时（"+Math.round(ms/1000)+" 秒）")),ms);
+			});
+			return Promise.race([promise,expired]).finally(()=>clearTimeout(timer));
+		};
 		const api = {
+			policyStatus: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.policyStatus(), "读取策略")),
 			list: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.list(), "读取插件列表")),
 			// 全量刷新 = 165 包 × 所有源，放宽到 4 分钟（网络正常约 20-30s）
 			refresh: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.refresh(), "检查更新", 120000)),

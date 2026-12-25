@@ -1,3 +1,4 @@
+import {listenTest} from "./dd13-loopback.mjs";
 // test/test-desktop-console.mjs — 1.3.0 P5 桌面控制面（desktop profile 引擎托管 + 运行中/持锁只读）
 //
 // 覆盖：
@@ -26,16 +27,11 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = mkdtempSync(join(tmpdir(), "drydock-desktop-console-"));
 
-function freePort() {
-	return new Promise((resolvePort, reject) => {
-		const server = createServer();
-		server.unref();
-		server.on("error", reject);
-		server.listen(0, "127.0.0.1", () => {
-			const { port } = server.address();
-			server.close(() => resolvePort(port));
-		});
-	});
+async function freePort() {
+	const server = createServer();
+	const port = await listenTest(server);
+	await new Promise(done => server.close(done));
+	return port;
 }
 
 // 隔离环境（必须在动态 import 之前设置：open-boot / rescue-daemon 在模块加载时读端口）
@@ -674,6 +670,16 @@ try {
 		const manifest = JSON.parse(readFileSync(join(webDir, "package.json"), "utf8"));
 		assert.equal((manifest?.dsh?.profile?.bundles ?? []).includes("other-plugin"), false);
 		return "已禁用 other-plugin";
+	});
+
+	await check("DD13 控制台热重读策略，令牌通过后仍拒绝写入",async()=>{
+		const dd=join(webDir,".drydock");
+		mkdirSync(dd,{recursive:true});
+		writeFileSync(join(dd,"drydock.ini"),"[drydock]\nmode=safe\n");
+		const r=await api(webBase,"/plugins/api/bundles",{method:"POST",token:webToken,body:{action:"enable",name:"other-plugin"}});
+		assert.equal(r.status,409);
+		assert.equal(r.json.code,"forced-safe");
+		writeFileSync(join(dd,"drydock.ini"),"[drydock]\nmode=auto\n");
 	});
 
 	await check("§4-04 web POST /preview/api/start → 409 preview-noop（演习语义未变）", async () => {

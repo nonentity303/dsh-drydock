@@ -179,7 +179,8 @@ try {
 	});
 
 	check("E5-11 3081 兜底页 setBundleEnabled 写前确实留快照（同配置重复启停不新增）", () => {
-		const dir = join(root, "p11");
+		// 1.3.1：3081 写入口按 INI 策略判形态，临时 profile 需为 <home>/profiles/web。
+		const dir = join(root, "p11-home", "profiles", "web");
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, "package.json"), JSON.stringify({
 			name: "demo",

@@ -12,6 +12,40 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.1-rc.1] - 2026-12-25（预发布）
+
+> 通道：`next`（web 预发布，只发 next）；`latest` 保持 `1.3.0`、`desktop` 保持 `1.2.3-desktop.1`，本版不动。 引擎范围不变：`>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`。本版不做 1.3.x 桌面适配（桌面官方 pluginManager 委托留到 1.3.2）。
+
+### Added · 新增
+
+- **分层 INI 策略**（`lib/dd13-policy.mjs`、`lib/dd13-config.mjs`）：内置 → 全局 `<DSH_HOME>/.drydock/drydock.ini` → profile `<profile>/.drydock/drydock.ini` → env → CLI；每项带来源（provenance）。支持 `mode`（auto/safe/web/desktop）、`adapter`、`label`、`controlPort`/`rescuePort`、`packages`/`rescue`/`selfUpdate`/`market`/`scenarios`（仅 auto/off）。未知键与外来节保留并告警；一层有错整层作废，任何错误回落只读基线。写盘走 `.writing` 锁 + 临时文件 + fsync + rename + 校验（API 目前只供内部/测试调用，尚无 Web 设置向导）。
+- **能力表与统一门禁**（`lib/dd13-runtime.mjs`）：`inspect/local/engine/repair/delegate/selfUpdate/quarantine/market/scenarios` 九项能力；真实 `PluginManagerPro` 构造时对当前 profile 做宿主核对（realpath、profile 名与目录、安装锚点版本、清单）；48 个远程 RPC **逐个归类**为只读（18）或受保护写（31），未分类测试直接失败。写入前 `await` 最新探针并 `assertCapability`，队列中的请求在真正执行前再次复核（`checkQueued`），避免排队期间策略被改后被旧请求绕过。
+- **运行期指纹探测**：构造后快探测 + 后台完整校验（≤1.4s 默认）；缓存只记录「指纹摘要」不授予权限——每次判定都重新核对 host facts，引擎版本/Node/锚点与 profile 的 size/mtime/ctime/ino/startedBundles 任一变化 → 立刻 `pending`/只读并完整重探（`probe.full=true`）；超时/拒绝一律 `probe-failed`/只读。
+- **新增只读 RPC `policyStatus`**：无参数返回与 `snapshot().policy` 相同的视图（form/adapter/mode/code/reason、values+source、issues、probe、capabilities）；`snapshot.policy` 也随插件列表下发（旧宿主缺字段时客户端按旧行为兼容）。`drydock-policy` CLI（`--home [--profile] [--list] [--mode safe]`）输出离线只读预览；npm script `test:13` / `doctor:13`。
+- **管理台策略块**：显示 adapter/mode/code/探针/来源/问题/9 项能力及「只读诊断」「验证 profile」两个只读按钮；只读形态下只渲染策略视图与「刷新策略」，不再展示写入按钮；自更新按钮、市场、场景、维护（救援）各页也按能力禁用或显示原因。
+- **3081/3082 控制面接入策略**：`open-boot` / `rescue-daemon` 各写入口在原有桌面锁/引擎托管检查之后追加 `consolePolicy`（拒绝时返回 409 + code），并让 `[drydock]` 的 `controlPort`/`rescuePort` 生效（env / `--port` 仍更优先）。desktop 仅在应用已确认退出且无锁时允许离线修复，引擎启停始终拒绝。
+- **文档**：新增 [docs/策略与配置.md](../策略与配置.md)（字段、优先级、能力表、CLI、边界）；README/README.en/版本与轨道更新到候选口径（只升 next，不升 latest）。
+
+### Changed · 变更
+
+- 引擎区间不变；web 合法宿主在默认 INI 下能力与 1.3.0 一致（本版不改变默认日常路径）。
+- **1.3.1 桌面仍是只读基线**：`official-desktop` 的 `delegate/market/scenarios/selfUpdate/local/quarantine/repair` 为 `later`（当前批次未开放），只有 `inspect` 始终可用；不要用 `mode=desktop` 或 `adapter=official-desktop` 企图解锁。给真实桌面宿主使用的官方委托留到 1.3.2；第三方 adapter 文档、向导、场景市场留到 1.3.3。
+- 第三方只读 registry 仅保留一个静态示例（`studio-v1`，profile `studio`，包 `@sample/studio-shell@1.0.0`），不能放宽写策略；没有在线注册 adapter 的入口。
+- 采样范围沿用上一版：web 实测 0.3.0-rc.2 与 0.3.0-rc.5；0.1.7-rc.2 ~ 0.2.2-rc.x 历史实测、0.3.0-rc.1 / rc.3 / rc.4 未单独实测；**DSH Electron 桌面与 0.3 桌面形态未测**（也不在本版适配范围）。
+- `drydock-policy` 离线输出带 `verified:false`，**永不代表可写**；生效能力以运行中宿主的 `policyStatus` 为准。
+- 已知保守点：未知的 `.writing`/锁标记不会被自动回收（避免误删正在进行的写）；需要人工确认后清理。
+
+### Fixed · 修复
+
+- **运行期指纹变化后的 re-probe 竞态**：`ready` 以前可能返回上一轮已完成的探针，写入口 `await` 旧 Promise 后 `current()` 才发现指纹变化并以 `pending` 拒绝（真实可写被拒）。现在 `await ready` 先核对指纹、等待变化后新起的那一轮；`pending` 期间快照仍如实显示只读。
+- **慢探针首屏卡在只读壳**：`pending` 时客户端管理台每 500ms 轮询 `list()` 直到出终态；右侧栏卡片在 `pending` 时再取一次 `policyStatus`（宿主 await ready 后返回终态）。
+- **官方插件缓存时间戳不能过线格式编解码**（1.3.0 遗留）：`officialBundles` / `officialBundlesRefresh` 的缓存时间由数字改为 ISO 字符串（或 `null`），冷读、命中、强刷、降级读均可通过 Typert codec。
+- **客户端远程调用定时器泄漏**：成功返回也 `finally` 清理超时 timer（原实现每次调用留 30s～5min 的悬空定时器）。
+- **策略读取与写入口热更新**：每次状态查询/写入都重新读取两级 INI 并在队列执行前复核；配置改为 `safe`、只读锁出现或指纹变化后，无需重启即可拒绝下一次写入。
+- 部署接线补齐了 1.3.0 decorator 名单中缺席的 12 个 Remote（如 `selfUpdatePrepare/Decide`、`officialBundles*`、`updateProgress`、`modShadowTest*`），使它们真正被门禁覆盖。
+
+> 完整发布说明：[`docs/releases/1.3.1-rc.1.md`](docs/releases/1.3.1-rc.1.md)
+
 ## [1.3.0] - 2026-12-24
 
 > 通道：`latest` = 1.3.0（web 正式版，含 DSH 0.3 适配）；`next` 仍为 `1.3.0-rc.3`、`desktop` 仍为 `1.2.3-desktop.1`，本版不动它们。 引擎范围：`engines.dsh = >=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`；0.3 适配实测 web 形态 0.3.0-rc.2 与 0.3.0-rc.5（0.3.0-rc.1 未单独实测；0.3 桌面形态未测）。 合并口径：1.3.0 是 `r…

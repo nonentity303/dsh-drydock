@@ -122,6 +122,8 @@ import { collectUninstallBaseline, evaluateUninstall, formatUninstallOutcome, pn
 // 1.3.0（P5 桌面控制面）：desktop profile 的引擎生命周期由桌面应用托管，持锁时 profile 只读。
 // 判定集中在 lib/desktop-console.mjs，与 3082 rescue-daemon 共用同一套口径与响应体。
 import { desktopConsoleStatus, engineManagementBlock, isDesktopLocked, isDesktopProfile, profileWriteBlock } from "../lib/desktop-console.mjs";
+// 1.3.1（P2/P3）：INI 策略。consolePolicy 在 console 入口给出策略拒绝（如 forced-safe→409）；configuredPort 让 [drydock] 的端口配置生效（env/--port 优先）。
+import {configuredPort, consolePolicy} from "../lib/dd13-runtime.mjs";
 
 const PROFILE_DEFAULT = join(homedir(), ".dsh", "profiles", "web");
 const SELF = fileURLToPath(import.meta.url);
@@ -495,6 +497,7 @@ function parseArgs(argv) {
 	if (args.profileName !== null && args.profileExplicit === true) {
 		return fail("--profile 与 --profile-name 互斥（--profile-name 是「<DSH_HOME>/profiles/<名>」的 ASCII 简写，外置自启用它；二者只能选一个）");
 	}
+	if (!process.env.DSH_LAUNCHER_PORT && !argv.some(v=>/^--port(?:=|$)/.test(v))) args.port = configuredPort(args.profile,"controlPort",args.port);
 	return args;
 }
 
@@ -2679,7 +2682,7 @@ function listBundles(profile) {
 /** 启用/禁用一个 bundle：写前备份 → 改 dsh.profile.bundles → 原子写回（写失败时备份还在）。 */
 function setBundleEnabled(profile, name, enabled) {
 	// 1.3.0 P5：desktop profile 持锁期间拒绝写 package.json（函数级兜底，路由层也会先拦）。
-	const writeBlock = profileWriteBlock(profile, "启用/禁用插件");
+	const writeBlock = profileWriteBlock(profile, "启用/禁用插件") ?? consolePolicy(profile,"packages");
 	if (writeBlock !== null) return writeBlock;
 	if (typeof name !== "string" || !name.trim()) return { ok: false, error: "bundle 名缺失" };
 	name = name.trim();
@@ -2900,7 +2903,7 @@ async function uninstallPackageTransactional(args, pkgName) {
 	const steps = [];
 	const step = (action, status, detail, rollback = null) => steps.push({ action, status, detail, rollback });
 	// 1.3.0 P5：desktop profile 持锁期间拒绝卸载（不 spawn pnpm、不写备份/清单/patch）。
-	const writeBlock = profileWriteBlock(profile, "卸载插件");
+	const writeBlock = profileWriteBlock(profile, "卸载插件") ?? consolePolicy(profile,"packages");
 	if (writeBlock !== null) return { ...writeBlock, steps };
 	if (!PKG_NAME_RE.test(pkgName)) return { ok: false, error: `非法包名：${pkgName}`, steps };
 	if (isCoreBundle(pkgName)) return { ok: false, error: `${pkgName} 是引擎必需的核心组件，不允许卸载。`, steps };
@@ -3081,7 +3084,7 @@ async function checkUpdates(args, { run = runPnpm, now = Date.now } = {}) {
 async function updatePackage(args, pkgName) {
 	const profile = args.profile;
 	// 1.3.0 P5：desktop profile 持锁期间拒绝更新（不 spawn pnpm、不写 lockfile/node_modules）。
-	const writeBlock = profileWriteBlock(profile, "更新插件");
+	const writeBlock = profileWriteBlock(profile, "更新插件") ?? consolePolicy(profile,"packages");
 	if (writeBlock !== null) return writeBlock;
 	if (!PKG_NAME_RE.test(pkgName)) return { ok: false, error: `非法包名：${pkgName}` };
 	if (isCoreBundle(pkgName)) return { ok: false, error: `${pkgName} 是引擎必需的核心组件，更新请走引擎侧（主界面 → 插件管理）。` };
@@ -3169,7 +3172,7 @@ async function restartEngine(args, flight, entered) {
 	try {
 		// 1.3.0 P5：desktop profile 的引擎由桌面应用托管——不写 intent、不停旧引擎、不拉新引擎。
 		// 重启语义 = 引导用户关闭并重新启动桌面应用。
-		const managed = engineManagementBlock(args.profile, "重启引擎");
+		const managed = engineManagementBlock(args.profile, "重启引擎") ?? consolePolicy(args.profile,"engine");
 		if (managed !== null) {
 			return { ok: false, code: managed.code, message: managed.error, error: managed.error };
 		}
@@ -4257,7 +4260,7 @@ function startServer(args) {
 			// 不 spawn/kill、不写 engine-intent，返回 409 + desktop-managed 中文说明。
 			if (req.method === "POST" && (sub === "/api/start" || sub === "/api/stop" || sub === "/api/restart")) {
 				const action = sub === "/api/stop" ? "停止引擎" : sub === "/api/restart" ? "重启引擎" : "启动引擎";
-				const managed = engineManagementBlock(args.profile, action);
+				const managed = engineManagementBlock(args.profile, action) ?? consolePolicy(args.profile,"engine");
 				if (managed !== null) {
 					sendJson(res, managed.status, managed);
 					return;
@@ -4289,7 +4292,7 @@ function startServer(args) {
 		if (pathname === "/plugins/api/bundles" && req.method === "POST") {
 			if (rejectWrite(req, res)) return;
 			// 1.3.0 P5：desktop profile 持锁时只读——在解析请求体/触碰 profile 之前拒绝。
-			const writeBlock = profileWriteBlock(args.profile, "启用/禁用插件");
+			const writeBlock = profileWriteBlock(args.profile, "启用/禁用插件") ?? consolePolicy(args.profile,"packages");
 			if (writeBlock !== null) { sendJson(res, writeBlock.status, writeBlock); return; }
 			const body = await readJsonBody(req);
 			if (body && body.timeout === true) { sendJson(res, 408, { ok: false, code: 408, error: "请求体读取超时（10s）：连接已断开。" }); return; }
@@ -4312,7 +4315,7 @@ function startServer(args) {
 		if (pathname === "/plugins/api/update" && req.method === "POST") {
 			if (rejectWrite(req, res)) return;
 			// 1.3.0 P5：desktop profile 持锁时只读（不进入单飞/pnpm 更新）。
-			const writeBlock = profileWriteBlock(args.profile, "更新插件");
+			const writeBlock = profileWriteBlock(args.profile, "更新插件") ?? consolePolicy(args.profile,"packages");
 			if (writeBlock !== null) { sendJson(res, writeBlock.status, writeBlock); return; }
 			const body = await readJsonBody(req);
 			if (body && body.timeout === true) { sendJson(res, 408, { ok: false, code: 408, error: "请求体读取超时（10s）：连接已断开。" }); return; }
@@ -4335,7 +4338,7 @@ function startServer(args) {
 		if (pathname === "/plugins/api/uninstall" && req.method === "POST") {
 			if (rejectWrite(req, res)) return;
 			// 1.3.0 P5：desktop profile 持锁时只读（不进入单飞/pnpm 卸载事务）。
-			const writeBlock = profileWriteBlock(args.profile, "卸载插件");
+			const writeBlock = profileWriteBlock(args.profile, "卸载插件") ?? consolePolicy(args.profile,"packages");
 			if (writeBlock !== null) { sendJson(res, writeBlock.status, writeBlock); return; }
 			const body = await readJsonBody(req);
 			if (body && body.timeout === true) { sendJson(res, 408, { ok: false, code: 408, error: "请求体读取超时（10s）：连接已断开。" }); return; }
@@ -4365,7 +4368,7 @@ function startServer(args) {
 		if (pathname === "/plugins/api/engine/restart" && req.method === "POST") {
 			if (rejectWrite(req, res)) return;
 			// 1.3.0 P5：desktop profile 不代管引擎重启（不占用单飞、不停旧引擎、不拉新引擎）。
-			const managedRestart = engineManagementBlock(args.profile, "重启引擎");
+			const managedRestart = engineManagementBlock(args.profile, "重启引擎") ?? consolePolicy(args.profile,"engine");
 			if (managedRestart !== null) { sendJson(res, managedRestart.status, managedRestart); return; }
 			const enteredRestart = flight.tryEnter("open-boot:restart");
 			if (!enteredRestart.ok) {

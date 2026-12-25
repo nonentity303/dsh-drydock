@@ -1,6 +1,6 @@
 # 环境要求与兼容矩阵（docs/COMPATIBILITY.md）
 
-> 适用版本：**dsh-drydock 1.3.0**（web 正式版 / `latest` 通道；桌面通道预览 **1.2.3-desktop.1**，不含 0.3）。口径以 `package.json` 的 `version`、`engines.node`、`engines.dsh` 为准；本文是便于阅读的说明。
+> 适用版本：**dsh-drydock 1.3.0**（web 正式版 / `latest` 通道；桌面通道预览 **1.2.3-desktop.1**，不含 0.3）。口径以 `package.json` 的 `version`、`engines.node`、`engines.dsh` 为准；本文是便于阅读的说明。**1.3.1-rc.1 预发布**只增加 INI 策略/能力分流（见 [策略与配置.md](策略与配置.md)），引擎区间不变，桌面仍未适配/只读；在它发布前 `next` 仍是 1.3.0-rc.3。
 
 ## 一、环境要求
 

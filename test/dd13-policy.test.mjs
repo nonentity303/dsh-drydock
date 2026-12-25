@@ -1,0 +1,171 @@
+// 1.3.1: INI policy, capability table, atomic committed writes, and the live host probe.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {join,dirname} from 'node:path'
+import {writeFileSync,readFileSync,readdirSync,mkdirSync,rmSync} from 'node:fs'
+import {parseIni,editIni,resolvePolicy,decide,assertCapability,port,isName} from '../lib/dd13-policy.mjs'
+import {getPolicy,paths,savePolicy,profiles} from '../lib/dd13-config.mjs'
+import {createRuntime,consolePolicy} from '../lib/dd13-runtime.mjs'
+import {profile} from './dd13-fixture.mjs'
+const ini = s=>'[drydock]\n'+s+'\n'
+function layout(t,form='web') {
+  const dir=profile('dd13 测试 ',form),home=dirname(dirname(dir))
+  const pc={name:form,dir,home,startedBundles:[],installAnchor:join(home,'package.json')}
+  writeFileSync(join(dir,'package.json'),'{}')
+  t.after(()=>rmSync(home,{recursive:true,force:true}))
+  return {ctx:{profileContext:pc},pc,dir,home,loc:paths(home,form)}
+}
+test('CLI > env > profile > global > default with field provenance',()=>{
+  const p=resolvePolicy({global:ini('controlPort=4111\npackages=off'),profile:ini('label=edit\ncontrolPort=5111'),
+    env:{controlPort:7111,rescuePort:8222},cli:{controlPort:9111}})
+  assert.deepEqual([p.values.controlPort,p.values.label,p.source.controlPort,p.source.rescuePort,
+    p.source.label,p.source.packages,p.source.mode],[9111,'edit','cli','env','profile','global','builtin'])
+})
+test('normalization, round trip and no executable fields',()=>{
+  for(const x of ['-1',0,65536,true,1.2,'1e4',' 123','NaN',null]) assert.equal(port(x),null)
+  for(const x of ['..','.bin','node_modules','NUL','x/../../','CON.txt','test.']) assert.equal(isName(x),false)
+  const p=parseIni(ini('controlPort=01234\nlabel=desk-1\nhook=throw bad'))
+  assert.equal(p.ok,true)
+  assert.equal(p.values.controlPort,1234)
+  assert.equal(p.values.hook,undefined)
+  assert.deepEqual(parseIni(editIni('',p.values)).values,p.values)
+  assert.deepEqual(JSON.parse(JSON.stringify(p.values)),p.values)
+})
+test('preserve comments, foreign sections and unowned keys',()=>{
+  const next=editIni(ini('mode=web\n; keep\nextra=x')+'[other]\nmode=y\n',{mode:'safe',controlPort:4567})
+  assert.ok(next.includes('; keep\nextra=x\ncontrolPort=4567\n[other]\nmode=y'))
+  assert.equal(parseIni(next).values.mode,'safe')
+})
+for (const s of ['controlPort=70000','mode=web\nmode=desktop','rescue=on','packages=__proto__','a\0b',
+  'label=../x','controlPort=22\nrescuePort=22','mode=bad','adapter=file:///x']) {
+  test('reject dirty layer '+JSON.stringify(s),()=>{
+    const p=resolvePolicy({global:ini('packages=off'),profile:ini(s)})
+    assert.equal(p.valid,false)
+    assert.equal(p.values.packages,'off')
+    assert.equal(decide(p,{verified:true,form:'web',probe:'ok',locked:false}).mode,'read-only')
+  })
+}
+test('known official profiles only, no INI override of facts',()=>{
+  const base={verified:true,probe:'ok',locked:false,form:'web'}
+  const d=(over={},s='mode=auto')=>decide(resolvePolicy({global:ini(s)}),{...base,...over})
+  assertCapability(d(),'local')
+  assert.throws(()=>assertCapability(d(),'__proto__'))
+  for(const form of ['unknown','community','toString','desktop','web-copy']) assert.equal(d({form}).capabilities.local.allow,false)
+  for(const bad of [{locked:null},{verified:false},{probe:'pending'},{probe:'timeout'}])
+    assert.equal(d(bad,'mode=web').mode,'read-only')
+  assert.equal(d({},'mode=desktop').code,'mismatch')
+  for(const running of [true,false,null]) {
+    const view=d({surface:'console',form:'desktop',running})
+    assert.equal(view.capabilities.repair.allow,running===false)
+    assert.equal(view.capabilities.engine.allow,false)
+  }
+})
+test('1.3.1 release keeps official desktop delegated capability closed (later), never AUTO',()=>{
+  const base={verified:true,probe:'ok',locked:false,form:'desktop',manager:true}
+  const view=decide(resolvePolicy({global:ini('mode=auto')}),base)
+  assert.equal(view.mode,'read-only')
+  assert.equal(view.adapter,'official-desktop')
+  assert.equal(view.capabilities.delegate.allow,false)
+  assert.equal(view.capabilities.delegate.code,'later')
+  for(const k of ['local','repair','quarantine','selfUpdate','market','scenarios']) {
+    assert.equal(view.capabilities[k].allow,false,k)
+  }
+  assert.equal(view.capabilities.inspect.allow,true)
+  // 外部控制器（console）上的 desktop 也不能借 consolePolicy 写入；只有 repair 在已停机时才放行。
+  const offline=decide(resolvePolicy({global:ini('mode=auto')}),{...base,surface:'console',running:false})
+  assert.equal(offline.capabilities.repair.allow,true)
+  assert.equal(offline.capabilities.engine.allow,false)
+})
+test('failed commit leaves original intact, stale writes and accidental overwrite refused',t=>{
+  const {loc}=layout(t)
+  savePolicy(loc,'profile',{mode:'safe'})
+  const before=readFileSync(loc.profile,'utf8')
+  assert.throws(()=>savePolicy(loc,'profile',{mode:'web'}),/EXISTS/)
+  assert.throws(()=>savePolicy(loc,'profile',{mode:'auto'},{replace:true,commit(){throw new Error('full')}}),/full/)
+  assert.equal(readFileSync(loc.profile,'utf8'),before)
+  assert.deepEqual(readdirSync(dirname(loc.profile)),['drydock.ini'])
+  writeFileSync(loc.profile,Buffer.from([255,254]))
+  assert.equal(getPolicy(loc).valid,false)
+  assert.throws(()=>savePolicy(loc,'profile',{mode:'auto'},{replace:true}))
+})
+test('profile discovery filters package-manager directories',t=>{
+  const {home}=layout(t)
+  for(const n of ['desktop','other','node_modules','.pnpm','empty']){
+    const dir=join(home,'profiles',n)
+    mkdirSync(dir)
+    if(n!=='empty')writeFileSync(join(dir,'package.json'),'{}')
+  }
+  assert.deepEqual(profiles(home),['web','desktop','other'])
+  assert.deepEqual(profiles(join(home,'absent')),['web','desktop'])
+})
+test('service uses real path, anchor, install fingerprint and hot read on each write',async t=>{
+  const {dir,ctx,loc,pc}=layout(t)
+  const first=createRuntime(ctx,dir)
+  assert.equal(first.current().mode,'read-only')
+  await first.ready
+  assert.equal(first.current().mode,'local')
+  assert.equal(first.snapshot().probe.full,true)
+  const next=createRuntime(ctx,dir)
+  await next.ready
+  assert.equal(next.snapshot().probe.full,false)
+  pc.startedBundles.push('demo')
+  const third=createRuntime(ctx,dir)
+  await third.ready
+  assert.equal(third.snapshot().probe.full,true)
+  savePolicy(loc,'global',{mode:'safe'})
+  assert.equal(third.current().code,'forced-safe')
+  assert.equal(consolePolicy(dir,'engine').status,409)
+  pc.name='desktop'
+  assert.equal(third.current().mode,'read-only')
+})
+// 1.3.1 运行期重探：1.3.0 的首次探针只在构造时做，之后 profile/启动清单/引擎变了仍会沿用旧的 local 判定。
+// 现由 current() 每次核对指纹；变化则立刻降为 pending/read-only，等完整重探 ok 才恢复。
+test('runtime re-probes when fingerprint facts change after an ok probe',async t=>{
+  const {dir,ctx}=layout(t)
+  const rt=createRuntime(ctx,dir)
+  await rt.ready
+  assert.equal(rt.current().mode,'local')
+  const before=rt.snapshot().probe
+  assert.equal(before.phase,'ok')
+  writeFileSync(join(dir,'package.json'),JSON.stringify({name:'changed',private:true,dependencies:{}}))
+  const hot=rt.current()
+  assert.equal(hot.mode,'read-only')
+  assert.equal(hot.code,'pending')
+  assert.equal(rt.snapshot().probe.phase,'pending')
+  await rt.ready
+  assert.equal(rt.current().mode,'local')
+  assert.equal(rt.snapshot().probe.phase,'ok')
+  assert.equal(rt.snapshot().probe.full,true)
+  assert.notEqual(rt.snapshot().probe.fingerprint,before.fingerprint)
+})
+test('runtime re-probes when startedBundles changes and refuses stale-ok access until settled',async t=>{
+  const {dir,ctx,pc}=layout(t)
+  const rt=createRuntime(ctx,dir)
+  await rt.ready
+  assert.equal(rt.current().mode,'local')
+  pc.startedBundles.push('added-plugin')
+  assert.equal(rt.current().mode,'read-only')
+  assert.equal(rt.current().code,'pending')
+  await rt.ready
+  assert.equal(rt.current().code,'ok')
+  assert.equal(rt.snapshot().probe.full,true)
+})
+test('timeout is bounded and late evidence cannot grant access',async t=>{
+  const {ctx,dir}=layout(t)
+  let finish
+  const rt=createRuntime(ctx,dir,{slow:()=>new Promise(r=>{finish=r}),timeout:15})
+  await rt.ready
+  finish(true)
+  await new Promise(r=>setImmediate(r))
+  assert.equal(rt.current().code,'probe-failed')
+})
+test('rejection and unavailable loader degrade without throwing',async t=>{
+  const {ctx,dir,pc}=layout(t)
+  for(const c of [ctx,{get(){throw new Error('missing')}}]){
+    const rt=createRuntime(c,dir,{slow:async()=>{throw new Error('error')}})
+    await rt.ready
+    assert.equal(rt.current().mode,'read-only')
+  }
+  writeFileSync(pc.installAnchor,JSON.stringify({name:'@deepseek-ai/dsh',version:'0.4.0'}))
+  assert.equal(createRuntime(ctx,dir).current().mode,'read-only')
+})

@@ -291,6 +291,16 @@ function tempDir(prefix) {
 	return dir;
 }
 
+// 1.3.1：3081/3082 console 写入口现在按 INI 策略判定形态（basename 必须是 web/desktop）。
+// 临时 profile 仍各自独立，但目录名为 web，代表「官方 web profile」。
+function consoleProfile(prefix) {
+	// 布局必须是 <home>/profiles/web —— dd13-config 的 forDirectory 只认这种 profile 根（防伪路径）。
+	const home = tempDir(prefix);
+	const dir = join(home, "profiles", "web");
+	mkdirSync(dir, { recursive: true });
+	return dir;
+}
+
 /**
  * 取一个"应当空闲"的端口。
  *
@@ -1690,7 +1700,7 @@ try {
 
 // ---------------------------------------------------------------- 9. L11 本地 API 防护
 console.log("== 9. L11 本地写接口防护（Origin / 一次性令牌 / 单飞）==");
-const l11Profile = writeProfile(tempDir("pm-launcher-l11-"), ["@deepseek-ai/dsh-base"]);
+const l11Profile = writeProfile(consoleProfile("pm-launcher-l11-"), ["@deepseek-ai/dsh-base"]);
 const l11Port = await freePort();
 const l11EnginePort = await freePort(); // 空闲端口 = 假引擎端口（测试不碰真机 3080）
 const l11 = spawnNode([openBootBin, "--profile", l11Profile, "--port", String(l11Port), "--no-window", "--dsh", "pm-launcher-not-a-real-dsh", "--wait-ms", "600"],
@@ -1915,12 +1925,12 @@ console.log("== 11. R7 救援入口（3081）与端口分工（rescue-daemon →
 	ok("R7: open-boot 默认端口仍是 3081（唯一网页入口不变）", openBoot.parseArgs([]).port === 3081);
 
 	// 11.2 open-boot 的端口上救援页面 + API 全可达（3081 同一套代码路径；测试用临时端口）
-	const r7Profile = writeProfile(tempDir("pm-launcher-r7-"), ["@deepseek-ai/dsh-base"]);
+	const r7Profile = writeProfile(consoleProfile("pm-launcher-r7-"), ["@deepseek-ai/dsh-base"]);
 	const r7Port = await freePort();
 	const r7EnginePort = await freePort();
 	const r7 = spawnNode([openBootBin, "--profile", r7Profile, "--port", String(r7Port), "--no-window", "--dsh", "pm-launcher-not-a-real-dsh", "--wait-ms", "600"],
 		{ logName: "r7", env: { DSH_ENGINE_PORT: String(r7EnginePort) } });
-	const r7RescueProfile = writeProfile(tempDir("pm-launcher-r7-rescue-"), ["@deepseek-ai/dsh-base"]);
+	const r7RescueProfile = writeProfile(consoleProfile("pm-launcher-r7-rescue-"), ["@deepseek-ai/dsh-base"]);
 	const r7RescuePort = await freePort();
 	const r7Rescue = spawnNode([rescueBin, "--profile", r7RescueProfile, "--port", String(r7RescuePort)], { logName: "r7rescue", env: { DSH_ENGINE_PORT: String(r7EnginePort) } });
 	try {

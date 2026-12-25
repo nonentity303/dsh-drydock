@@ -1,3 +1,4 @@
+import {profile as ddProfile, inProfile} from "./dd13-fixture.mjs";
 // W14（1.2.4）：市场安装预演 —— 宿主状态机（prepareMarketTarget → 隔离预演 → 通过才 commit）
 // 纯本地测试：不碰外网/pnpm，用注入桩驱动生产方法路径。
 import assert from "node:assert/strict";
@@ -14,7 +15,7 @@ const ok = (value, label) => {
 	checks += 1;
 };
 
-const profileDir = mkdtempSync(join(tmpdir(), "pm-w14-"));
+const profileDir = ddProfile("pm-w14-");
 writeFileSync(join(profileDir, "package.json"), JSON.stringify({ name: "pm-w14-profile", private: true, dependencies: {} }, null, 2), "utf8");
 const ctx = {
 	loader: {
@@ -27,7 +28,7 @@ const ctx = {
 	logger: { info: () => {} },
 	reflect: { provide: () => {} }
 };
-const svc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+const svc = new PluginManagerPro(inProfile(ctx), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
 
 // —— 1. 描述符：三个新 RPC 已在宿主 schema 里 ——
 const descriptorNames = TYPERT_REMOTE.descriptors.map((d) => d.method);
@@ -140,7 +141,7 @@ const failCommit = await svc.marketCommitInstall(failStart.key);
 ok(failCommit.status === "failed" && failCommit.code === "rehearsal-stale", "failed rehearsal cannot be committed");
 
 // —— 7. 隔离预演失败：fail 透传原因；超时归类 rehearsal-timeout ——
-const failBootSvc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+const failBootSvc = new PluginManagerPro(inProfile(ctx), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
 failBootSvc.prepareMarketTarget = async (target) => ({ ok: true, prepared: fakePrepared(target) });
 failBootSvc.cleanupPreparedMarketTarget = async () => {};
 failBootSvc.installPreparedMarketTarget = async () => { throw new Error("must not install"); };
@@ -173,7 +174,7 @@ const timeoutStatus = await failBootSvc.marketRehearseStatus(timeoutR.key);
 ok(timeoutStatus.state === "fail" && timeoutStatus.code === "rehearsal-timeout", "timeout classified as rehearsal-timeout");
 
 // —— 8. 单飞：已有预演 running 时新请求返回 rehearsal-busy（key:null）——
-const busySvc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+const busySvc = new PluginManagerPro(inProfile(ctx), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
 busySvc.prepareMarketTarget = async (target) => ({ ok: true, prepared: fakePrepared(target) });
 busySvc.cleanupPreparedMarketTarget = async () => {};
 busySvc.runShadowBootTest = () => new Promise(() => {});
@@ -184,7 +185,7 @@ ok(busy.state === "fail" && busy.ok === false, "second rehearsal refused while r
 ok(busy.code === "rehearsal-busy" && busy.key === null, "busy response has key:null + rehearsal-busy");
 
 // —— 9. 1.2.5（P1-3/HS-15）：全环境上限 200（组合仍 20）；P1-4：跨入口单飞 + 释放 ——
-const flightSvc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+const flightSvc = new PluginManagerPro(inProfile(ctx), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
 flightSvc.shadowPreflightRefusals = async () => ({ refusals: [], warnings: [] });
 flightSvc.buildFullEnvDeps = (names) => ({ deps: Object.fromEntries(names.map((n) => [n, "1.0.0"])), skipped: [] });
 flightSvc.runShadowBootTest = () => new Promise(() => {});
@@ -210,7 +211,7 @@ const marketBusy = await flightSvc.marketRehearse({ name: "pkg-m", npm: "pkg-m",
 ok(marketBusy.state === "fail" && marketBusy.code === "rehearsal-busy" && marketBusy.key === null, "marketRehearse refused while another rehearsal runs");
 
 // 释放：预演结束后单飞槽归还，别的入口可再开
-const releaseSvc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
+const releaseSvc = new PluginManagerPro(inProfile(ctx), { protectedEntries: [], settleTimeoutMs: 100, preheat: false });
 releaseSvc.shadowPreflightRefusals = async () => ({ refusals: [], warnings: [] });
 releaseSvc.prepareMarketTarget = async (target) => ({ ok: true, prepared: fakePrepared(target) });
 releaseSvc.cleanupPreparedMarketTarget = async () => {};

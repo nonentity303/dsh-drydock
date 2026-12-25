@@ -34,6 +34,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
  * 现状依据：lib/index.js 的 7 个本地依赖全是纯计算/资源模块。
  */
 const HOST_ALLOWED_LOCAL = new Set([
+	// 1.3.1 顶层无 I/O，无子进程。构造时核对当前 profile，快照和写入口复用。
+	"./dd13-runtime.mjs",
 	"./rescue.js",
 	"./ports.mjs",
 	"./readme-intro.js",

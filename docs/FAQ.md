@@ -1,6 +1,6 @@
 # 常见问题与排错（docs/FAQ.md）
 
-> 适用版本：**dsh-drydock 1.3.0（web 正式版 / `latest` 通道；实测宿主 0.2.2-rc.5 与 0.3.0-rc.2 / 0.3.0-rc.5 web）**。通道口径：`latest` = **1.3.0**（含 0.3 适配）、`next` = **1.3.0-rc.3**（含 0.3 适配，0.3.0-rc.1 起（实测 0.3.0-rc.2））、桌面通道 `desktop` = **1.2.3-desktop.1**（不含 0.3）。安装细节见 [INSTALL.md](INSTALL.md)；升级 0.3 先看下方「0.3 升级前检查清单」；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用版本：**dsh-drydock 1.3.0（web 正式版 / `latest` 通道；实测宿主 0.2.2-rc.5 与 0.3.0-rc.2 / 0.3.0-rc.5 web）**。通道口径：`latest` = **1.3.0**（含 0.3 适配）、`next` 候选 = **1.3.1-rc.1**（未发布前线上仍 `1.3.0-rc.3`，含 0.3 适配，0.3.0-rc.1 起（实测 0.3.0-rc.2））、桌面通道 `desktop` = **1.2.3-desktop.1**（不含 0.3）。安装细节见 [INSTALL.md](INSTALL.md)；升级 0.3 先看下方「0.3 升级前检查清单」；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。**1.3.1-rc.1 的 INI 策略、只读基线与诊断 CLI 见 [策略与配置.md](策略与配置.md)。**
 
 ## 一、安装与升级
 
