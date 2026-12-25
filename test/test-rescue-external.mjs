@@ -419,6 +419,7 @@ await check("uninstallLauncher：从没装过自启的 profile → 只做清理�
 	assert(!existsSync(join(profile, ".drydock")), "不该新建 .drydock/");
 });
 await check("自愈接线（E2 真实 repair）：删掉 .vbs 后 1 个心跳内重建（重建动作 = installAutostart，注册表注入）", async () => {
+	if (process.platform !== "win32") return "[SKIP] E2 自愈依赖 Windows .vbs/注册表语义（开机自启仅 Windows；POSIX 使用 --supervise）";
 	const home = tempDir();
 	const profile = writeProfile(join(home, "profiles", "web"));
 	const ext = join(tempDir(), "ext");

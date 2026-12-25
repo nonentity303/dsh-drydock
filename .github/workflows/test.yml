@@ -215,6 +215,13 @@ jobs:
             console.log(`[audit-gate] PASS：运行时依赖 high/critical = 0（moderate=${counts.moderate ?? 0}, low=${counts.low ?? 0}）`);
             process.exit(0);
           }
+          // 实测 ubuntu-24.04 / npm 11 在无 high/critical 时偶发返回空 stdout 且 exit 0
+          // （Windows 同版本正常输出 JSON）。exit 0 表示 --audit-level=high 没有拦到问题；
+          // 明确记录为「按退出码通过」，不当成有报告；data.error 的情况仍走重试。
+          if (process.env.AUDIT_EXIT === "0" && !(data && data.error)) {
+            console.log(`[audit-gate] PASS：npm audit 退出码 0（stdout ${text.trim() === "" ? "为空" : "无 metadata"}；按退出码判定无 high/critical）`);
+            process.exit(0);
+          }
           const errCode = data && data.error ? String(data.error.code || data.error.summary || "unknown") : "no-json";
           console.log(`[audit-gate] UNAVAILABLE：npm audit 未返回有效报告（${errCode}，exit=${process.env.AUDIT_EXIT ?? "?"}）`);
           process.exit(2);

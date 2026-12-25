@@ -279,7 +279,6 @@ function runPackStep(step) {
 	const problems = [];
 	const pkg = JSON.parse(readFileSync(PACKAGE_JSON, "utf8"));
 	const filesSpecs = Array.isArray(pkg.files) ? pkg.files : [];
-	const allow = expandFilesSpecs(filesSpecs);
 	let mode = "npm-pack";
 	let tarball = null; // { bytes, entries: Map<rel, size>, name, version }
 	let tmpDir = null;
@@ -360,6 +359,10 @@ function runPackStep(step) {
 		details.push(`本地等价清单：${entries.size} 个文件（files 白名单 + npm 永远附带项）`);
 	}
 
+	// allow 必须在 npm pack / fallback build 之后计算：lib/client.js 是 prepack 生成物，
+	// 干净 checkout（CI）里打包前不存在；若过早展开 files 白名单，会把刚生成并进包的
+	// lib/client.js 误报成「不在白名单」（本地有旧构建产物时永不触发）。
+	const allow = expandFilesSpecs(filesSpecs);
 	// ── 断言：清单 ⊆ 允许清单；无红线内容；白名单每条都能匹配到文件；关键文件在位 ──
 	if (tarball !== null) {
 		for (const rel of tarball.entries.keys()) {
