@@ -25,7 +25,10 @@ name: Test
 #   engine-smoke       真 @deepseek-ai/dsh 运行时 smoke 矩阵（三 OS、两种 mac 架构、
 #                      DSH 0.2.2-rc.5 / 0.3.0-rc.2 / 0.3.0-rc.4 / 0.3.0-rc.5）
 #   desktop-contract   显式 "desktop 形态契约（非真实 Electron）"：test-desktop / dd13-host /
-#                      preflight-desktop，在 Windows 2025 + macOS 26 上跑
+#                      preflight-desktop，在 Windows 2025 + macOS 15 Intel 上跑
+#                      （macOS 26 arm64 的同一批契约仍由 unit/engine-smoke 的 macos-26 腿覆盖；
+#                       2026-12-25 两轮 hosted macos-26 desktop-contract 排队 12–16 分钟始终不分到
+#                       runner（cancelled、steps=[]），改由可用的 Intel 池承载，避免矩阵只等一个标签）
 #   report             needs 全部 job、if: always()，下载全部 ci-evidence-* 交给 ci-report.mjs；
 #                      零有效证据时 ci-report 以非 0 退出（不掩盖 smoke 自己的失败）
 #
@@ -405,7 +408,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-26]
+        os: [windows-2025, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
 

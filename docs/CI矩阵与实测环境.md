@@ -44,7 +44,7 @@
 | `audit` | 1 | ubuntu-24.04，Node 24.22.3 | C-07 运行时依赖审计 `npm audit --omit=dev --json --audit-level=high`（重试 + 网络不可用放行；见 §6） |
 | `pack` | 1 | ubuntu-24.04，Node 24.22.3 | `npm pack` 一份候选 tgz → artifact `drydock-candidate-tgz`，所有 smoke 共用、校验同一字节 |
 | `engine-smoke` | 12 | 6 个固定 OS 标签 × 代表 DSH 版本 | 安装隔离 `@deepseek-ai/dsh@<ver>` → `verify-isolated-engine`；见下表 |
-| `desktop-contract` | 2 | win2025 + macos-26，Node 24.22.3 | build + `test-desktop` + `test-dd13-host` + `test-preflight-desktop`；job 名明确 **not real Electron** |
+| `desktop-contract` | 2 | win2025 + macos-15-intel，Node 24.22.3 | build + `test-desktop` + `test-dd13-host` + `test-preflight-desktop`；job 名明确 **not real Electron**（macos-26 arm64 的同批契约由 unit/engine-smoke 的 macos-26 腿覆盖；hosted macos-26 该 job 排队 12–16 分钟仍被 cancelled 无 steps，故换可用 Intel 池） |
 | `report` | 1 | ubuntu-24.04，Node 24.22.3 | `if: always()`、`needs` 全部 → 下载 `ci-evidence-*` → `ci-report --dir --out` 写 Markdown + `GITHUB_STEP_SUMMARY` → 上传 `ci-matrix-report` |
 
 ### 3.1 engine-smoke 矩阵（12 条代表抽样，不是笛卡尔积）
@@ -129,7 +129,7 @@ GitHub-hosted runner 没有官方 DSH Desktop 安装源 / GUI 会话；因此自
 
 - `test-desktop.mjs`（`cordis.patch.yml` 条件 `disabled`、`hostForm`、引擎区间等纯逻辑）；
 - `test-dd13-host.mjs`（真实 PluginManagerPro + Typert codec 的 web/desktop/community 三表单、31 个写入口拒绝、队列再验、指纹重探；desktop 为只读 `official-desktop`）；
-- `test-preflight-desktop.mjs`（Windows/macOS 安装目录、app.asar、asar.unpacked、资源目录 fixture 语义）。
+- `test-preflight-desktop.mjs`（Windows/macOS 安装目录、app.asar、asar.unpacked、资源目录 fixture 语义；在 Windows 2025 + macOS 15 Intel 上跑）。
 
 真实桌面发布前的手动清单（在对应机器执行，不写入自动绿灯）：
 
