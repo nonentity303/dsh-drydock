@@ -149,6 +149,11 @@ GitHub-hosted runner 没有官方 DSH Desktop 安装源 / GUI 会话；因此自
 
 ## 9. 2026-12-25 实跑记录
 
-PR：<https://github.com/nonentity303/dsh-drydock/pull/27>（草稿，分支 `ci/real-environment-matrix-2026-12-25`；未合并、未发布）。最终提交 `0e0bd12` 的 CI run：`51805783661` —— 结果以该 run 的 checks 为准，回填见本地复核包 `dev-docs/drydock-1.3.1-rc.1-复核包-2026-12-25.md` 后附「CI 矩阵实跑」节。
+PR：<https://github.com/nonentity303/dsh-drydock/pull/27>（草稿，分支 `ci/real-environment-matrix-2026-12-25`；未合并、未发布）。**最新远端提交 `f1cec43`**（desktop-contract 的 mac 腿改为 `macos-15-intel`）。
+
+- **run `51810114229`（`60a352a`）**：30 个 job 成功 —— `unit` **11/11**（Win2025/2022、Ubuntu24.04/26.04、macOS 26 arm64 + macOS 15 Intel；Node 22.24.0/24.22.3/26.15.0）、`min-node` 2/2、`gate-check`、`audit`、`pack`、**`engine-smoke` 12/12（各 26 PASS / 0 FAIL / 0 SKIP）**、`desktop-contract` Windows、`report`（ci-report 报告 artifact：**12 valid / 12 PASS / 0 FAIL**，Windows 4 + macOS 4 + Linux 4）。唯一非成功项：`desktop-contract / macos-26` 连续两轮排队 12–16 分钟未分到 hosted runner，GitHub 标 `cancelled`、`steps=[]`（不是测试失败）；故把该腿改到 `macos-15-intel`，macOS 26 arm64 的同批契约仍由 unit/engine-smoke 的 macos-26 腿覆盖。
+- **当前 run `51812391358`（`f1cec43`）**：截至 2026-12-26 00:20 为 **27 成功 / 0 失败 / 3 个 macOS 作业排队中**（`unit / macos-26 / node 26.15.0`、`engine-smoke / macos26-n24-dsh030rc4`、`engine-smoke / macos15intel-n24-dsh030rc5`）；`report` 尚未触发。此轮不再在排队期间继续改 CI；结果以该 run 的 checks 为准，后续回填见本地复核包后附。
+
+本轮真跑曾观察到一次 **macOS-15-Intel + DSH 0.2.2-rc.5 的 `policyStatus` 返回 `web/safe/read-only/probe-failed`**（旧 smoke 对 0.2 RPC 的可用形状误走 SKIP）；下一轮同一 lane 在收紧断言后得到 local（26/0/0），说明该次是慢启动/探查超时类瞬时失败，仍应作为 flaky 风险观察。CI 现在只要 RPC 返回可识别策略对象而 web profile 非 local，就明确 FAIL `policy-not-local`，不再静默 SKIP。
 
 本机全量 `npm test`（最终 CI 改动后）：`E:\harness\.dsh-tmp\ci-lead-npm-test.log`，exit 0。33080 真引擎 0.3.0-rc.5 / 0.2.2-rc.5 均 26 PASS / 0 FAIL / 0 SKIP（见 §4）。

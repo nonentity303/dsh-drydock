@@ -4,7 +4,7 @@
 
 ## 一、环境要求
 
-- **平台**：Windows 10/11（已实测）· macOS / Linux（仅 Node 层实验性 CI，全局根路径与开机自启未实测；`/rescue` 与三个 bin 工具设计上跨平台，macOS / Linux 请用 `--supervise` 配合 systemd / launchd）。
+- **平台**：Windows 10/11（真机已实测；GitHub CI 以 windows-2022/2025 近似）· macOS / Linux：Node 全量矩阵与真实引擎 smoke 已于 2026-12-25 GitHub CI 实跑（Windows 2025/2022、Ubuntu 24.04/26.04、macOS 26 arm64/macOS 15 Intel × DSH 0.2.2-rc.5 / 0.3.0-rc.2/rc.4/rc.5；详见 [CI矩阵与实测环境.md](CI矩阵与实测环境.md)）。真实 Electron 桌面宿主 / GUI 人工验收与开机自启仍只 Windows 或手动复核；macOS / Linux 的 `--supervise` 请配合 launchd / systemd。
 - **Node.js**：`engines.node` 声明 **`>=22.12.0`**（1.1.0 起收紧；`build.mjs` 在 `npm test` / `prepack` 里做同口径门禁，低于下限直接拒绝构建/打包）。Node 18 已 EOL、pnpm 11 也不再支持 18/20/21；DSH 0.2.x 本体要求 Node ≥24.9，DSH 0.3 要求 Node `^24.22.3 || >=26.13.1`，**实际请用 Node 24.x**。
 - **DeepSeek Harness**：`dsh`（全局安装或 npx），引擎版本要求见下方矩阵。
 - **pnpm**：`dsh plugin` 与更新功能依赖 pnpm（`dsh plugin add` 底层即 pnpm）。
