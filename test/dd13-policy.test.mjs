@@ -169,3 +169,20 @@ test('rejection and unavailable loader degrade without throwing',async t=>{
   writeFileSync(pc.installAnchor,JSON.stringify({name:'@deepseek-ai/dsh',version:'0.4.0'}))
   assert.equal(createRuntime(ctx,dir).current().mode,'read-only')
 })
+test('cold-start probe timeout retries with backoff and recovers only after a real ok',async t=>{
+  const {ctx,dir}=layout(t)
+  let calls=0
+  const rt=createRuntime(ctx,dir,{
+    timeout:15,retryDelays:[20,30],
+    slow:async()=>{calls++;if(calls===1)return new Promise(()=>{});return true}
+  })
+  await rt.ready
+  assert.equal(rt.current().code,'probe-failed')
+  assert.equal(calls,1)
+  for(let i=0;i<100&&rt.current().mode!=='local';i++)await new Promise(r=>setTimeout(r,5))
+  await rt.ready
+  assert.ok(calls>=2,'定时器应在超时后重新探测')
+  assert.equal(rt.snapshot().probe.phase,'ok')
+  assert.equal(rt.current().adapter,'official-web')
+  assert.equal(rt.current().capabilities.local.allow,true)
+})

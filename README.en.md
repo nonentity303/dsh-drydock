@@ -11,7 +11,7 @@
 
 > Community plugin — not an official DSH package. npm: `dsh-drydock` (formerly `dsh-plugin-manager-pro`, deprecated on npm but not deleted) · GitHub: [nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · Cross-platform (Windows tested; macOS / Linux have experimental Node-layer CI only — global root paths and autostart are untested).
 >
-> **Current version: 1.3.1-rc.1** (published to `next` prerelease only — **does not move `latest`**); web stable (`latest`) = **1.3.0** (includes DSH 0.3 support; web form measured on 0.3.0-rc.2 and 0.3.0-rc.5, isolated, incl. read-only snapshot/RPC calls; rc.1 not tested separately), web preview (`next`) = **1.3.1-rc.1** (published 2026-12-26) (INI policy + probe/adapter capability routing; desktop write capability stays closed — see [docs/策略与配置.md](docs/策略与配置.md)), desktop channel preview remains `1.2.3-desktop.1` (no 0.3). Trust the badges: they show the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
+> **Current version: 1.3.1-rc.2** (local candidate, not published yet; when confirmed it will go to the `next` prerelease only — **does not move `latest`**); web stable (`latest`) = **1.3.0** (includes DSH 0.3 support; web form measured on 0.3.0-rc.2 and 0.3.0-rc.5, isolated, incl. read-only snapshot/RPC calls; rc.1 not tested separately), web preview (`next`) is still **1.3.1-rc.1** (published 2026-12-26; INI policy + probe/adapter capability routing; desktop write capability stays closed — see [docs/策略与配置.md](docs/策略与配置.md)). 1.3.1-rc.2 adds the browser auto-translation `removeChild` fix and optional wait / forced interruption for live Agent sessions before updates, uninstalls, restarts, and other writes. The desktop channel preview remains `1.2.3-desktop.1` (no 0.3). Trust the badges: they show the live `latest` / `desktop` / `next` versions; npm snapshots and third-party catalogs (ADP) may lag. A brand-new release is blocked by pnpm's **24 h cool-down** (`minimumReleaseAge`) — pin the version explicitly (or pass `--config.minimumReleaseAge=0`). Channels: `-desktop.N` = desktop, `-rc.N` = web preview, no suffix = stable.
 >
 > ⚠️ **DSH 0.3.0-rc.1 ~ 0.3.0-rc.5 is supported by drydock 1.3.0 (`latest`, introduced in `1.3.0-rc.3`)** — install 1.3.0 before upgrading the engine (web form tested on 0.3.0-rc.2 and 0.3.0-rc.5, rc.1 not tested separately; checklist in [docs/FAQ.md](docs/FAQ.md)). 1.2.x (incl. 1.2.6) does not include 0.3 (its `engines.dsh` upper bound is still `<0.3.0-0`), and DSH 0.3 skips the whole bundle; the 0.3 desktop form is untested. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
@@ -20,7 +20,7 @@
 ```sh
 # Web (stable = npm dist-tag latest; includes DSH 0.3 support, 0.3.0-rc.1+) — pin the version to bypass the 24 h cool-down
 dsh plugin --profile web add dsh-drydock@1.3.0
-dsh plugin --profile web add dsh-drydock@1.3.1-rc.1   # 1.3.1 preview candidate (next only; latest unchanged; pin explicitly)
+dsh plugin --profile web add dsh-drydock@1.3.1-rc.1   # current next preview; rc.2 is a local candidate not published yet, see docs/releases/1.3.1-rc.2.md
 
 # Desktop (official DSH Desktop, separate desktop profile; desktop channel = npm dist-tag desktop, currently 1.2.3-desktop.1)
 #   Launch the desktop app once (initializes the desktop profile) → fully quit from the tray → use the desktop-bundled CLI → reopen
@@ -71,7 +71,7 @@ dsh plugin --profile web add dsh-drydock@1.3.0           # the only recommended 
 dsh web                                                   # restart to apply
 ```
 
-Rollback inside 1.x uses the same name; engine `>=0.1.7-rc.2 <0.3.0-0` or `>=0.3.0-rc.1 <0.4.0-0` uses latest 1.3.0 (0.3.0-rc.2 and 0.3.0-rc.5 web tested, rc.1 not tested separately; 0.3 desktop untested); `next` is 1.3.1-rc.1 (published). See [docs/INSTALL.md](docs/INSTALL.md) · [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+Rollback inside 1.x uses the same name; engine `>=0.1.7-rc.2 <0.3.0-0` or `>=0.3.0-rc.1 <0.4.0-0` uses latest 1.3.0 (0.3.0-rc.2 and 0.3.0-rc.5 web tested, rc.1 not tested separately; 0.3 desktop untested); `next` is currently 1.3.1-rc.1 (published), while 1.3.1-rc.2 is a local candidate. See [docs/INSTALL.md](docs/INSTALL.md) · [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## Entries
 

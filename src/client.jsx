@@ -2,6 +2,7 @@ import { PolicyStatus } from "./dd13-status.jsx";
 // namespace import：shell 的 react 是 CJS（module.exports = React，无 default），
 // default 导入会被 esbuild 生成 .default 引用导致运行时崩溃（TabBoundary extends undefined）。
 import * as React from "react";
+import { createAgentSessionGate, runWithAgentSessionGate } from "./agent-session-gate.mjs";
 import { DRYDOCK_README_URL, DRYDOCK_REPO_URL, MARKET_PROMO_DISMISSED, MARKET_PROMO_STORAGE_KEY, marketLinkForItem } from "../lib/market-links.mjs";
 const { useEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
 
@@ -1287,11 +1288,11 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	};
 
 	if (state.status === "loading") {
-		return <p style={{ color: "var(--dsw-alias-label-tertiary)", fontSize: 13 }}>{t("loading")}</p>;
+		return <p translate="no" className="notranslate" style={{ color: "var(--dsw-alias-label-tertiary)", fontSize: 13 }}>{t("loading")}</p>;
 	}
 	if (state.status === "error") {
 		return (
-			<div role="alert" style={{ display: "flex", gap: 10, alignItems: "center", color: "var(--dsw-alias-state-error-primary)", fontSize: 13 }}>
+			<div role="alert" translate="no" className="notranslate" style={{ display: "flex", gap: 10, alignItems: "center", color: "var(--dsw-alias-state-error-primary)", fontSize: 13 }}>
 				<span>{t("error")} <small>{state.message}</small></span>
 				<button type="button" onClick={() => setRequest((value) => value + 1)} style={buttonStyle}>{t("retry")}</button>
 			</div>
@@ -1301,7 +1302,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	const snapshot = state.snapshot;
 
 	return (
-		<section ref={panelRef} data-panel-layout={narrow ? "narrow" : "wide"} aria-label={t("title")} style={{ width: "100%", maxWidth: embedded ? "none" : 880, display: "flex", flexDirection: "column", gap: 10, color: "var(--dsw-alias-label-primary)" }}>
+		<section ref={panelRef} data-panel-layout={narrow ? "narrow" : "wide"} aria-label={t("title")} translate="no" className="notranslate" style={{ width: "100%", maxWidth: embedded ? "none" : 880, display: "flex", flexDirection: "column", gap: 10, color: "var(--dsw-alias-label-primary)" }}>
 			<header style={{ display: "flex", flexDirection: "column", gap: 8 }}>
 				{embedded ? null : (
 				<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -3757,7 +3758,7 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, m
 function SettingsEntryPanel({ t, openSidebar }) {
 	const canJump = typeof openSidebar === "function";
 	return (
-		<div style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 560 }}>
+		<div translate="no" className="notranslate" style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 560 }}>
 			<div style={{ fontSize: 14, fontWeight: 600 }}>{t("settingsEntryTitle")}</div>
 			<p style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "19px" }}>
 				{t("settingsEntryBody")}
@@ -4686,7 +4687,7 @@ function PluginManagerProPage(props) {
 	// 不渲染任何写按钮。首屏 snapshot 为 null 时不走这里：等 effect 拉回带 policy 的快照再决定。
 	const policy = snapshot?.policy;
 	if (policy?.mode === "read-only" || (policy && !policy.capabilities.local.allow)) {
-		return <div style={{ padding: 22 }}>
+		return <div translate="no" className="notranslate" style={{ padding: 22 }}>
 			<PolicyStatus policy={policy} api={props} />
 			<button type="button" onClick={() => props.list().then(setSnapshot)} style={{ marginTop: 10 }}>刷新策略</button>
 			{entries.map((entry) => <p key={entry.entryId}>{entry.packageName} · {entry.phase}</p>)}
@@ -4711,9 +4712,8 @@ function PluginManagerProPage(props) {
 		// 关键：main 面板不会替本页滚动，页面自己必须是滚动容器
 		// （内置页同款 height:100% + overflow:auto）；内层再限宽居中，
 		// 否则内容超出视口后下面的插件永远看不到。
-		<section data-plugin-panel="drydock" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", overflowX: "hidden", padding: "22px 26px 44px", color: "var(--dsw-alias-label-primary)" }}>
+		<section data-plugin-panel="drydock" translate="no" className="notranslate" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", overflowX: "hidden", padding: "22px 26px 44px", color: "var(--dsw-alias-label-primary)" }}>
 			<div style={{ maxWidth: 960, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
-			<PolicyStatus policy={policy}/>
 			<header data-window-drag="true">
 				<div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
 					<h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}><DrydockLogoMark size={20} /> {t("title")}</h1>
@@ -5265,7 +5265,23 @@ const zh = {
 	dlHint: "用浏览器 / NDM / aria2 等任意方式把插件包（.tgz）下载到该目录，点击「检查下载」或重启后自动安装。NDM 扩展可直接捕获下载到此目录。",
 	dlInstalled: "已安装：",
 	dlFailed: "失败：",
-	dlEmpty: "目录中没有待安装的新插件包。"
+	dlEmpty: "目录中没有待安装的新插件包。",
+	agentGateTitle: "仍有 Agent 会话在运行",
+	agentGateIntro: "为避免更新、卸载或重启打断正在进行的工作，请先等待这些会话结束，或确认强制打断。",
+	agentGateRunning: "正在运行中的会话：",
+	agentGateWait: "等待会话结束",
+	agentGateWaitHint: "正在等待会话全部结束；结束后会自动继续刚才的操作。",
+	agentGateForce: "强制打断",
+	agentGateCancel: "取消本次操作",
+	agentGateUnknownTitle: "无法确认 Agent 会话状态",
+	agentGateUnknown: "宿主没有给出可确认的空闲状态。为避免误打断，操作已暂缓；可重试检查或取消。",
+	agentGateRetry: "重试检查",
+	agentGateCancelled: "已取消：本次操作没有执行。",
+	agentGateWaiting: "正在等待会话结束",
+	agentGateInterruptingTitle: "正在强制打断 Agent 会话",
+	agentGateInterrupting: "正在取消运行中的会话并等待它们停止，请稍候…",
+	agentGateStillRunning: "仍有会话尚未结束；可以继续等待，或再次强制打断。",
+	agentGateInterruptFailed: "强制打断未完成："
 };
 
 const en = {
@@ -5668,7 +5684,23 @@ const en = {
 	dlHint: "Download plugin packages (.tgz) into this folder with any tool (browser / NDM / aria2), then click \"Check folder\" or restart — they are installed automatically. The NDM extension can capture downloads there.",
 	dlInstalled: "Installed:",
 	dlFailed: "Failed:",
-	dlEmpty: "No new packages waiting in the download folder."
+	dlEmpty: "No new packages waiting in the download folder.",
+	agentGateTitle: "Agent sessions are still running",
+	agentGateIntro: "To keep an update, uninstall, or restart from interrupting work in progress, wait for these sessions to finish or confirm an immediate interruption.",
+	agentGateRunning: "Running sessions:",
+	agentGateWait: "Wait for sessions to finish",
+	agentGateWaitHint: "Waiting for all sessions to finish. The operation will continue automatically once they are done.",
+	agentGateForce: "Interrupt now",
+	agentGateCancel: "Cancel this operation",
+	agentGateUnknownTitle: "Cannot confirm agent session state",
+	agentGateUnknown: "The host did not report a confirmed idle state. The operation is paused to avoid interrupting something unexpectedly; retry the check or cancel.",
+	agentGateRetry: "Retry check",
+	agentGateCancelled: "Cancelled: the operation was not performed.",
+	agentGateWaiting: "Waiting for sessions to finish",
+	agentGateInterruptingTitle: "Interrupting agent sessions",
+	agentGateInterrupting: "Cancelling running sessions and waiting for them to stop…",
+	agentGateStillRunning: "Some sessions are still running; you can keep waiting or try interrupting again.",
+	agentGateInterruptFailed: "The interruption could not be completed:"
 };
 
 const inject = [
@@ -5713,6 +5745,8 @@ function showRescueFallbackHint(message) {
 		const hint = document.createElement("div");
 		hint.setAttribute("role", "status");
 		hint.setAttribute("data-drydock-rescue-hint", "1");
+		hint.setAttribute("translate", "no");
+		hint.classList.add("notranslate");
 		hint.textContent = message;
 		hint.style.cssText = "position:fixed;right:14px;bottom:64px;z-index:2147483001;box-sizing:border-box;max-width:340px;padding:8px 12px;border:1px solid #d64541;border-radius:8px;background:#1f1f1f;color:#fff;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all;box-shadow:0 2px 10px rgba(0,0,0,.45);";
 		document.body.appendChild(hint);
@@ -5845,10 +5879,12 @@ function RescueDockPanel({ api, t, hostForm }) {
 		});
 		return () => { alive = false; };
 	}, [api]);
+	// 策略卡只在只读/能力受限时承担说明职责；正常救援栏直接从救援面板开始，不常驻调试卡片。
+	const policyBlocked = policy !== null && (!policy.capabilities.local.allow || !policy.capabilities.repair.allow);
 	return (
-		<div data-drydock-rescue-dock="1" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", padding: "12px 14px 24px" }}>
-			{policy ? <PolicyStatus policy={policy} api={api} /> : null}
-			{policy && (!policy.capabilities.local.allow || !policy.capabilities.repair.allow) ? null : (
+		<div data-drydock-rescue-dock="1" translate="no" className="notranslate" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", padding: "12px 14px 24px" }}>
+			{policyBlocked ? <PolicyStatus policy={policy} api={api} /> : null}
+			{policyBlocked ? null : (
 			<RescuePanel
 				diagnose={api.diagnose}
 				quarantine={api.quarantine}
@@ -5871,8 +5907,37 @@ function RescueDockPanel({ api, t, hostForm }) {
 	);
 }
 
+/**
+ * 1.3.1：让整个 DSH 页面退出浏览器自动翻译。
+ *
+ * 为什么：Edge / Chrome 的自动翻译会把 React 管理的文本节点替换成自己的 <font> 节点
+ * （2026-12-26 在 3080 真机页面读到 `<font _mstmutation="1">`，Edge 偏好也记录了 en→zh-CN 翻译）。
+ * React 仍持有旧 TextNode；之后某个条件渲染的文本消失时（例如装官方可选包后宿主缓存刷新、
+ * 「缓存已过期」提示消失），React 调 parent.removeChild(旧 TextNode) → NotFoundError，
+ * TabBoundary 就显示「插件管理器渲染出错：…请刷新页面后重试」。
+ * 与 DSH Discussion #5502 是同一根因。页面级 opt-out 按该讨论建议；drydock 自有根元素另带
+ * translate="no" + class="notranslate" 作兜底（翻译器晚到或只认元素级声明时仍能挡住）。
+ * 不随 dispose 撤销：页面存活期间保持退出翻译才是期望状态；HMR 新旧实例也不会互拆，刷新即恢复。
+ */
+function optOutBrowserTranslation() {
+	const doc = typeof document !== "undefined" ? document : (typeof window !== "undefined" && window.document ? window.document : null);
+	if (!doc || !doc.documentElement) return;
+	try { doc.documentElement.setAttribute("translate", "no"); } catch { /* 忽略 */ }
+	try { doc.documentElement.classList.add("notranslate"); } catch { /* 忽略 */ }
+	try {
+		if (doc.head && doc.querySelector('meta[name="google"][content="notranslate"]') === null) {
+			const meta = doc.createElement("meta");
+			meta.setAttribute("name", "google");
+			meta.setAttribute("content", "notranslate");
+			doc.head.appendChild(meta);
+		}
+	} catch { /* 忽略 */ }
+}
+
 /** 挂载远程面并注册「插件管理」tab（替换只读清单页）。 */
 async function apply(ctx) {
+	// 1.3.1：先于任何渲染退出浏览器自动翻译（详见 optOutBrowserTranslation）。
+	optOutBrowserTranslation();
 	// W3（1.2.4）：客户端只挂载线格式描述符（不依赖 zod）；宿主侧校验仍走 lib/remote.js 的 TYPERT。
 	const TYPERT_REMOTE = (await import("../lib/remote-wire.mjs")).TYPERT_REMOTE;
 	const disposeRemote = await ctx.remote.$mount(TYPERT_REMOTE);
@@ -5931,12 +5996,15 @@ async function apply(ctx) {
 	// 1.3.0-rc.3：官方右侧栏「快速检查与修复」的安装句柄与打开函数（feature 回调内赋值，apply cleanup 释放）。
 	let openRescueDock = null;
 	let rescueDock = null;
+	let disposeSessionGate = null;
 	const tRoot = ctx.locale.bind(NS); // 悬浮球回退提示用（不随 feature 拆除失效）
 	const feature = ctx.inject(["remote.pluginManagerPro"], async (scope) => {
 		const t = scope.locale.bind(NS);
 		const unwrap = (result) => {
 			if (result.ok) return result.value;
-			throw new Error(`${result.error.code}: ${result.error.message}`);
+			const error = new Error(`${result.error.code}: ${result.error.message}`);
+			if (typeof result.error?.code === "string") error.code = result.error.code;
+			throw error;
 		};
 		// 远程调用超时：连接异常时给出明确错误而不是永久转圈。
 		// 1.3.1：成功的调用也要清掉定时器（之前每次调用都留一根 30s~5min 的悬空 timer）。
@@ -6037,6 +6105,29 @@ async function apply(ctx) {
 				? { available: true, reason: null }
 				: { available: false, reason: "当前宿主没有预演 RPC（modShadowTest），已跳过预演直接更新；升级宿主后可用「预演并更新」。" })
 		};
+		// 1.3.1-rc.2：只在宿主以 agent-sessions-* 拒绝真正写入后弹出选择，纯读/预览不打扰用户。
+		const sessionGate = createAgentSessionGate({
+			t,
+			invoke: async (method) => {
+				const remote = scope.remote?.pluginManagerPro;
+				if (typeof remote?.[method] !== "function") throw new Error(`当前宿主没有 Agent 会话 RPC（${method}）。`);
+				return unwrap(await withTimeout(remote[method](), method === "agentSessionStatus" ? "读取 Agent 会话状态" : "强制打断 Agent 会话", 20000));
+			}
+		});
+		disposeSessionGate = () => sessionGate.dispose();
+		const guardMutation = (call) => async (...args) => {
+			// 旧宿主没有这两个 RPC，也不会返回门禁 code；维持原来的直接调用。
+			if (typeof scope.remote?.pluginManagerPro?.agentSessionStatus !== "function") return call(...args);
+			return runWithAgentSessionGate(() => call(...args), () => sessionGate.request());
+		};
+		for (const name of [
+			"setEnabled", "resetToggles", "update", "quarantine", "repairHarness", "restartHarness",
+			"uninstallPackages", "undoOperation", "scenarioApply", "checkDownloads", "fixProfile",
+			"updateBrowser", "marketInstall", "marketCommitInstall", "officialSetBundleEnabled",
+			"officialSetVersionExemption", "selfUpdateDecide"
+		]) {
+			if (typeof api[name] === "function") api[name] = guardMutation(api[name]);
+		}
 		// C3：旧的 `settings.plugin.item`（旧设置页插件配置卡片）在 0.1.7 已无声明者 —— 整段读取与渲染均已删除，
 		// 第三方配置改由下面两个 0.1.7 现役槽位承担（键规则见 configSurfacesFor）。
 
@@ -6339,6 +6430,8 @@ async function apply(ctx) {
 		rescueBall.textContent = "🛟";
 		rescueBall.title = "DSH 救援中心（可拖动换位；单击打开。设置页不可用时的救援入口）";
 		rescueBall.setAttribute("aria-label", "DSH 救援中心");
+		rescueBall.setAttribute("translate", "no");
+		rescueBall.classList.add("notranslate");
 		rescueBall.style.cssText = "position:fixed;right:14px;bottom:14px;width:40px;height:40px;border-radius:50%;border:1px solid #d64541;background:#d64541;color:#fff;font-size:18px;cursor:pointer;z-index:2147483000;box-shadow:0 2px 10px rgba(0,0,0,.45);display:grid;place-items:center;touch-action:none;user-select:none;";
 		// 恢复记忆位置（存在有效 left/top 时覆盖默认 right/bottom）
 		try {
@@ -6421,6 +6514,10 @@ async function apply(ctx) {
 		if (rescueDock !== null) {
 			try { rescueDock.dispose(); } catch { /* 忽略 */ }
 			rescueDock = null;
+		}
+		if (disposeSessionGate !== null) {
+			try { disposeSessionGate(); } catch { /* 忽略 */ }
+			disposeSessionGate = null;
 		}
 		openRescueDock = null;
 		// 回退提示是即时反馈：插件卸载时一并清理，并取消自动移除定时器

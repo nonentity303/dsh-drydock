@@ -8,7 +8,7 @@ import {TYPERT} from '../lib/remote.js'
 import {profile,inProfile} from './dd13-fixture.mjs'
 
 export const contracts = new Map(TYPERT.invocations.map(x=>[x.method,x]))
-export function openHost(form='web',serviceFactory) {
+export function openHost(form='web',serviceFactory,options={}) {
   const dir=profile('drydock demo ',form),home=dirname(dirname(dir))
   writeFileSync(join(dir,'package.json'),JSON.stringify({name:'dd-sample',private:true,dependencies:{},dsh:{profile:{bundles:[]}}}))
   writeFileSync(join(dir,'cordis.patch.yml'),'[]\n')
@@ -19,7 +19,7 @@ export function openHost(form='web',serviceFactory) {
     reflect:{provide(){}}, logger:{info(){}},
     on:(event,fn)=>callbacks.set(event,fn),
     inject:(names,ok,fail)=>names.includes('pluginManager') && manager ? ok(ctx) : fail?.(),
-    get:key=>key==='profileContext'?ctx.profileContext:key==='pluginManager'?manager:undefined,
+    get:key=>key==='profileContext'?ctx.profileContext:key==='pluginManager'?manager:key==='agents'?options.agents:undefined,
     get pluginManager(){return manager}
   })
   manager=serviceFactory?.(ctx.profileContext)
