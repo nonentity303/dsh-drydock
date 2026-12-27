@@ -2054,7 +2054,7 @@ async function resolveLauncherHealthUrl() {
 }
 
 /** 救援面板：诊断 → 隔离/卸载问题插件 → 修复/重启引擎 → 自动隔离配置 → 启动前自检 → 下载目录。 */
-function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, verifyProfile, fixProfile, managed, t, hostForm }) {
+function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, verifyProfile, fixProfile, managed, t, hostForm, delegated = false }) {
 	// 1.3.0：桌面形态（页面协议 dsh-app: 或宿主 hostForm==="desktop"，与 shouldTakeOverPluginPage 同口径）
 	// 不启动 3081 体检页：隐藏「🩺 mod 体检」按钮与说明，文案改为提示用启动前自检/诊断。
 	const desktopHost = hostForm === "desktop"
@@ -2069,12 +2069,16 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 
 	useEffect(() => {
 		let current = true;
-		getRescueConfig().then((config) => {
-			if (current) setAuto(config.autoQuarantine === true);
-		}, () => {});
-		getDownloadConfig().then((config) => {
-			if (current) setDlDir(config.dir ?? null);
-		}, () => {});
+		// 1.3.2：桌面委托模式下 getRescueConfig / getDownloadConfig 不在委托清单（策略关闭维修能力），
+		// 不发起注定被拒的调用；一键救援/自动隔离/下载目录也一并隐藏。
+		if (!delegated) {
+			getRescueConfig().then((config) => {
+				if (current) setAuto(config.autoQuarantine === true);
+			}, () => {});
+			getDownloadConfig().then((config) => {
+				if (current) setDlDir(config.dir ?? null);
+			}, () => {});
+		}
 		runDiagnose();
 		return () => {
 			current = false;
@@ -2221,7 +2225,9 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 				</span>
 			</div>
 			{desktopHost ? null : <p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>{t("rescueModHealthHint")}</p>}
-			<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>{t(desktopHost ? "rescueHintDesktop" : "rescueHint")}</p>
+			{delegated ? (
+				<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>{t("rescueHintDelegated")}</p>
+			) : <p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>{t(desktopHost ? "rescueHintDesktop" : "rescueHint")}</p>}
 
 			{uninstallTarget !== null ? (
 				<UninstallFlow
@@ -2263,21 +2269,23 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 				</div>
 			)}
 
-			<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-				<button type="button" onClick={runRepair} disabled={busy} style={{ ...buttonStyle, background: "var(--dsw-alias-state-error-primary)", color: "#fff", fontWeight: 600 }}>{t("rescueRepair")}</button>
-				<button type="button" onClick={runRestart} disabled={busy} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t("rescueRestart")}</button>
-				<label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, cursor: "pointer", marginLeft: 8 }}>
-					<input type="checkbox" checked={auto} disabled={busy} onChange={(e) => saveAuto(e.currentTarget.checked)} />
-					{t("rescueAuto")}
-				</label>
-			</div>
+			{delegated ? null : (
+				<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+					<button type="button" onClick={runRepair} disabled={busy} style={{ ...buttonStyle, background: "var(--dsw-alias-state-error-primary)", color: "#fff", fontWeight: 600 }}>{t("rescueRepair")}</button>
+					<button type="button" onClick={runRestart} disabled={busy} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t("rescueRestart")}</button>
+					<label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, cursor: "pointer", marginLeft: 8 }}>
+						<input type="checkbox" checked={auto} disabled={busy} onChange={(e) => saveAuto(e.currentTarget.checked)} />
+						{t("rescueAuto")}
+					</label>
+				</div>
+			)}
 
 			{/* 启动前自检（坏 bundle 会让引擎起不来 —— 自动化救援） */}
 			<div style={{ borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
 				<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 					<span style={{ fontSize: 12, fontWeight: 600 }}>{t("verifyTitle")}</span>
 					<button type="button" onClick={runVerify} disabled={busy} style={buttonStyle}>{t("verifyRun")}</button>
-					<button type="button" onClick={runFixProfile} disabled={busy} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t("fixProfile")}</button>
+					{delegated ? null : <button type="button" onClick={runFixProfile} disabled={busy} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t("fixProfile")}</button>}
 				</div>
 				{verify !== null && !verify.ok ? (
 					<div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -2292,7 +2300,7 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 			</div>
 
 			{/* 下载目录（浏览器/NDM/aria2 下载到该目录后自动安装） */}
-			<div style={{ borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+			{delegated ? null : (<div style={{ borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
 				<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 					<span style={{ fontSize: 12, fontWeight: 600 }}>{t("dlTitle")}</span>
 					<button type="button" onClick={runCheckDownloads} disabled={busy} style={buttonStyle}>{t("dlCheck")}</button>
@@ -2301,7 +2309,7 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 					{t("dlDir")}: <code style={{ fontFamily: "var(--ds-font-family-code)", fontSize: 11 }}>{dlDir ?? "…"}</code>
 				</p>
 				<p style={{ margin: 0, fontSize: 11, color: "var(--dsw-alias-label-tertiary)", lineHeight: "16px" }}>{t("dlHint")}</p>
-			</div>
+			</div>)}
 
 			{managed.length > 0 ? (
 				<div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -4686,6 +4694,12 @@ function PluginManagerProPage(props) {
 	// 1.3.1：策略把写能力关掉（safe / pending / probe-failed / locked / 非 web）时只显示只读策略视图，
 	// 不渲染任何写按钮。首屏 snapshot 为 null 时不走这里：等 effect 拉回带 policy 的快照再决定。
 	const policy = snapshot?.policy;
+	// 1.3.2（P7）：桌面委托模式 —— 只渲染已接通的启停/更新/卸载；其余入口（市场、场景、自更新、修复）不提供。
+	if (policy?.mode === "delegated") {
+		return <div translate="no" className="notranslate" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", overflowX: "hidden", padding: "22px 26px 44px", color: "var(--dsw-alias-label-primary)" }}>
+			<DesktopDelegatedPanel api={props} t={t} />
+		</div>;
+	}
 	if (policy?.mode === "read-only" || (policy && !policy.capabilities.local.allow)) {
 		return <div translate="no" className="notranslate" style={{ padding: 22 }}>
 			<PolicyStatus policy={policy} api={props} />
@@ -5116,6 +5130,23 @@ const zh = {
 	rescueModHealth: "🩺 mod 体检",
 	rescueModHealthHint: "mod 体检（preflight 只读校验 + 引擎日志错误聚合）由启动器兜底页提供，点击「mod 体检」在启动器兜底页查看；救援诊断与本面板共用救援球入口。",
 	rescueHintDesktop: "桌面形态不启动 3081 启动器的 mod 体检页；请使用本面板的「启动前自检」或「运行诊断」等动作（诊断加载失败的插件；启动前自检校验 profile 配置）。",
+	rescueHintDelegated: "桌面形态（委托模式）：可以诊断加载失败的插件，并对问题条目停用、对用户插件卸载；停用与卸载由官方插件管理器执行。一键救援、重启、自动隔离、修复配置与下载目录未开放，请使用官方插件页或重启应用。",
+	// 1.3.2（P7）：桌面委托模式主页面
+	delegatedBadge: "桌面 · 委托模式",
+	delegatedIntro: "桌面形态下启停、更新与卸载全部交给官方插件管理器执行，drydock 不直接改写 profile。这里只列出你安装的插件；官方插件页仍然可用。",
+	delegatedCheck: "检查更新",
+	delegatedChecking: "检查中…",
+	delegatedCount: "已安装插件包",
+	delegatedEmpty: "没有发现你安装的插件包。",
+	delegatedEnable: "启用",
+	delegatedDisable: "停用",
+	delegatedUpdateTo: "更新",
+	delegatedUpdating: "更新中…",
+	delegatedSaved: "已保存。",
+	delegatedFailed: "操作失败。",
+	delegatedUpdated: "已更新。",
+	delegatedNoResult: "官方插件管理器没有返回结果。",
+	delegatedHint: "本版本桌面端已开放：条目启停、插件更新、卸载。尚未开放：市场安装、场景应用、插件自更新、一键救援/修复/重启/自动隔离、换源与下载目录。",
 	rescueClean: "✓ 未发现加载失败或运行期错误。",
 	rescueDisable: "禁用此插件",
 	rescueUninstall: "卸载",
@@ -5535,6 +5566,23 @@ const en = {
 	rescueModHealth: "Mod health check",
 	rescueModHealthHint: "Mod health (preflight read-only check + engine log error aggregation) is served by the launcher fallback page; open it from the launcher page.",
 	rescueHintDesktop: "The desktop build does not open the launcher mod-health page on port 3081; use \"Pre-boot check\" or \"Diagnose\" in this panel instead (Diagnose finds failing plugins; Pre-boot check validates the profile).",
+	rescueHintDelegated: "Desktop (delegated mode): Diagnose failing plugins, disable problematic entries and uninstall your plugins; enabling, disabling and uninstalling are executed by the official plugin manager. One-click repair, restart, auto-quarantine, profile fix and download folder are not available here — use the official plugins page or restart the app.",
+	// 1.3.2 (P7): desktop delegated main page
+	delegatedBadge: "Desktop · Delegated",
+	delegatedIntro: "On desktop, enabling, updating and uninstalling are executed by the official plugin manager; drydock never rewrites the profile directly. Only the plugins you installed are listed here; the official plugins page remains available.",
+	delegatedCheck: "Check for updates",
+	delegatedChecking: "Checking…",
+	delegatedCount: "Installed plugin packages",
+	delegatedEmpty: "No plugin packages installed by you were found.",
+	delegatedEnable: "Enable",
+	delegatedDisable: "Disable",
+	delegatedUpdateTo: "Update",
+	delegatedUpdating: "Updating…",
+	delegatedSaved: "Saved.",
+	delegatedFailed: "Operation failed.",
+	delegatedUpdated: "Updated.",
+	delegatedNoResult: "The official plugin manager returned no result.",
+	delegatedHint: "Available on desktop in this version: entry enable/disable, plugin updates, uninstall. Not yet available: market install, scenario presets, plugin self-update, one-click repair/restart/auto-quarantine, sources and download folder.",
 	rescueClean: "✓ No failing plugins found.",
 	rescueDisable: "Disable",
 	rescueUninstall: "Uninstall",
@@ -5880,7 +5928,10 @@ function RescueDockPanel({ api, t, hostForm }) {
 		return () => { alive = false; };
 	}, [api]);
 	// 策略卡只在只读/能力受限时承担说明职责；正常救援栏直接从救援面板开始，不常驻调试卡片。
-	const policyBlocked = policy !== null && (!policy.capabilities.local.allow || !policy.capabilities.repair.allow);
+	// 1.3.2：桌面委托模式下 local/repair 被策略关闭，但 quarantine / uninstallPackages（经官方委托）仍可用 →
+	// 放行救援面板，由面板自己隐藏未委托的动作（一键救援、重启、自动隔离、修复配置、下载目录）。
+	const delegated = policy !== null && policy.mode === "delegated";
+	const policyBlocked = policy !== null && !delegated && (!policy.capabilities.local.allow || !policy.capabilities.repair.allow);
 	return (
 		<div data-drydock-rescue-dock="1" translate="no" className="notranslate" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", padding: "12px 14px 24px" }}>
 			{policyBlocked ? <PolicyStatus policy={policy} api={api} /> : null}
@@ -5900,9 +5951,170 @@ function RescueDockPanel({ api, t, hostForm }) {
 				fixProfile={api.fixProfile}
 				managed={managed ?? []}
 				hostForm={hostForm}
+				delegated={delegated}
 				t={t}
 			/>
 			)}
+		</div>
+	);
+}
+
+/**
+ * 1.3.2（P7）：桌面委托模式的侧边栏主页。
+ * 桌面（Electron）形态下 drydock 不再用 pnpm 改 profile —— 启停 / 更新 / 卸载都委托给官方 pluginManager 服务，
+ * 宿主（lib/index.js 的 desktop* 方法）把官方结果翻译成客户端认识的条目形状，这里只提供已接通的三类动作：
+ * 条目启停、包更新（有可更新版本时才出现按钮）、离线预览后的卸载。市场 / 场景 / 自更新 / 修复 / 换源在桌面端仍未开放。
+ */
+function DesktopDelegatedPanel({ api, t }) {
+	const [snapshot, setSnapshot] = useState(null);
+	const [busy, setBusy] = useState(null);
+	const [feedback, setFeedback] = useState(null);
+	const [uninstallTarget, setUninstallTarget] = useState(null);
+	const aliveRef = useRef(true);
+	const reload = () => api.list().then((value) => {
+		if (aliveRef.current && value) setSnapshot(value);
+	}, () => {});
+	useEffect(() => {
+		aliveRef.current = true;
+		let timer = null;
+		const load = () => {
+			if (typeof api.list !== "function") return;
+			api.list().then((value) => {
+				if (!aliveRef.current) return;
+				setSnapshot(value);
+				// 策略快探针 pending 时（冷启动/清单刚变）每 900ms 再取一次；拿到终态后停止轮询。
+				if (value?.policy?.probe?.phase === "pending" && timer === null) {
+					timer = setTimeout(() => { timer = null; load(); }, 900);
+				}
+			}, (error) => {
+				if (aliveRef.current) setFeedback({ severity: "error", message: error instanceof Error ? error.message : String(error) });
+			});
+		};
+		load();
+		return () => {
+			aliveRef.current = false;
+			if (timer !== null) clearTimeout(timer);
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [api]);
+	const run = (key, action) => {
+		setBusy(key);
+		setFeedback(null);
+		return Promise.resolve().then(action).then((value) => {
+			if (aliveRef.current && value) setFeedback(value);
+			return value;
+		}, (error) => {
+			if (aliveRef.current) setFeedback({ severity: "error", message: error instanceof Error ? error.message : String(error) });
+		}).finally(() => {
+			if (aliveRef.current) setBusy(null);
+		});
+	};
+	const checkUpdates = () => run("refresh", async () => {
+		const value = await api.refresh();
+		if (value) setSnapshot(value);
+		const info = value?.lastRefresh ?? null;
+		if (info === null) return { severity: "success", message: t("refreshDone") };
+		const seconds = Math.max(1, Math.round((info?.durationMs ?? 0) / 1000));
+		if (info.aborted) {
+			return { severity: "warning", message: `${t("refreshAborted")}（${seconds}s，${info.checked ?? 0}/${info.total ?? 0}）${t("refreshAbortedHint")}` };
+		}
+		return { severity: "success", message: `${t("refreshDone")}（${seconds}s，${info.checked ?? 0}/${info.total ?? 0}）` };
+	});
+	const toggle = (entry) => run(`entry:${entry.entryId}`, async () => {
+		const receipt = await api.setEnabled(entry.entryId, !entry.enabled);
+		if (receipt?.snapshot) setSnapshot(receipt.snapshot);
+		const item = Array.isArray(receipt?.items) ? receipt.items[0] : null;
+		if (item === null) return { severity: "warning", message: t("delegatedNoResult") };
+		if (item.status === "failed") return { severity: "error", message: item.message ?? t("delegatedFailed") };
+		if (item.status === "restart-required") return { severity: "warning", message: item.message ?? t("rescueRestartHint") };
+		return { severity: "success", message: item.message ?? t("delegatedSaved") };
+	});
+	const updateOne = (group) => run(`update:${group.packageName}`, async () => {
+		const receipt = await api.update([group.packageName]);
+		if (receipt?.snapshot) setSnapshot(receipt.snapshot);
+		const item = Array.isArray(receipt?.items) ? receipt.items[0] : null;
+		if (item === null) return { severity: "warning", message: t("delegatedNoResult") };
+		if (item.status === "updated") return { severity: "success", message: `${item.packageName}: ${item.message ?? t("delegatedUpdated")}` };
+		if (item.status === "failed") return { severity: "error", message: `${item.packageName}: ${item.message ?? t("delegatedFailed")}` };
+		return { severity: "warning", message: `${item.packageName}: ${item.message ?? item.status}` };
+	});
+	const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
+	const groups = new Map();
+	for (const entry of entries) {
+		if (entry?.origin !== "user" || typeof entry.packageName !== "string" || entry.packageName === "") continue;
+		let group = groups.get(entry.packageName);
+		if (group === undefined) {
+			group = {
+				packageName: entry.packageName,
+				installedVersion: entry.installedVersion ?? null,
+				latestVersion: entry.latestVersion ?? null,
+				needsUpdate: false,
+				entries: []
+			};
+			groups.set(entry.packageName, group);
+		}
+		group.entries.push(entry);
+		if (entry.needsUpdate === true) group.needsUpdate = true;
+		if (typeof entry.latestVersion === "string" && group.latestVersion === null) group.latestVersion = entry.latestVersion;
+	}
+	const list = [...groups.values()].sort((a, b) => a.packageName.localeCompare(b.packageName));
+	return (
+		<div data-drydock-delegated="1" style={{ maxWidth: 960, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
+			<header>
+				<div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+					<h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}><DrydockLogoMark size={20} /> {t("title")}</h1>
+					<span style={{ fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999, border: "1px solid var(--dsw-alias-border-l2)", color: "var(--dsw-alias-label-secondary)" }}>{t("delegatedBadge")}</span>
+				</div>
+				<p style={{ margin: "6px 0 0", fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "19px" }}>{t("delegatedIntro")}</p>
+			</header>
+			<div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+				<button type="button" data-delegated-refresh="true" onClick={checkUpdates} disabled={busy !== null} style={buttonStyle}>{busy === "refresh" ? t("delegatedChecking") : t("delegatedCheck")}</button>
+				<span style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{snapshot === null ? "…" : `${t("delegatedCount")}: ${list.length}`}</span>
+			</div>
+			{feedback ? (
+				<p role="alert" data-delegated-feedback={feedback.severity} style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap", lineHeight: "18px", color: feedback.severity === "error" ? "var(--dsw-alias-state-error-primary)" : feedback.severity === "warning" ? "var(--dsw-alias-state-warning-primary, #f59e0b)" : "var(--dsw-alias-state-success-primary, #22c55e)" }}>{feedback.message}</p>
+			) : null}
+			{uninstallTarget !== null ? (
+				<UninstallFlow
+					packageName={uninstallTarget}
+					preview={api.uninstallPreview}
+					uninstall={api.uninstallPackages}
+					t={t}
+					onDone={(changed) => {
+						setUninstallTarget(null);
+						if (changed) reload();
+					}}
+				/>
+			) : null}
+			{snapshot !== null && list.length === 0 ? (
+				<p className="ok-note" style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("delegatedEmpty")}</p>
+			) : null}
+			<div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+				{list.map((group) => (
+					<div key={group.packageName} data-delegated-package={group.packageName} style={{ border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
+						<div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+							<b style={{ fontSize: 13 }}>{group.packageName}</b>
+							<span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{group.installedVersion ?? "?"}{group.needsUpdate && group.latestVersion ? ` → ${group.latestVersion}` : ""}</span>
+							<span style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
+								{group.needsUpdate ? (
+									<button type="button" data-delegated-update={group.packageName} onClick={() => updateOne(group)} disabled={busy !== null} style={{ ...buttonStyle, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)" }}>{busy === `update:${group.packageName}` ? t("delegatedUpdating") : t("delegatedUpdateTo")}</button>
+								) : null}
+								<button type="button" data-delegated-uninstall={group.packageName} onClick={() => setUninstallTarget(group.packageName)} disabled={busy !== null} style={buttonStyle}>{t("rescueUninstall")}</button>
+							</span>
+						</div>
+						<div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+							{group.entries.map((entry) => (
+								<div key={entry.entryId} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+									<span style={{ color: "var(--dsw-alias-label-secondary)" }}>{entry.configId}</span>
+									<span style={{ fontSize: 11, color: entry.phase === "failed" ? "var(--dsw-alias-state-error-primary)" : entry.enabled ? "var(--dsw-alias-state-success-primary, #22c55e)" : "var(--dsw-alias-label-tertiary)" }}>{entry.phase ?? (entry.enabled ? "enabled" : "disabled")}</span>
+									<button type="button" data-delegated-toggle={entry.entryId} onClick={() => toggle(entry)} disabled={busy !== null} style={{ ...buttonStyle, marginLeft: "auto" }}>{busy === `entry:${entry.entryId}` ? "…" : entry.enabled ? t("delegatedDisable") : t("delegatedEnable")}</button>
+								</div>
+							))}
+						</div>
+					</div>
+				))}
+			</div>
+			<p style={{ margin: 0, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "17px" }}>{t("delegatedHint")}</p>
 		</div>
 	);
 }
@@ -6538,4 +6750,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, PluginManagerProPage, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, shouldTakeOverPluginPage, detectModernPluginSlots, pluginSlotChildren, safeSlotInject, safeRenderSlot, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT };
+export { PluginManagerTab, PluginManagerProPage, DesktopDelegatedPanel, RescueDockPanel, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, shouldTakeOverPluginPage, detectModernPluginSlots, pluginSlotChildren, safeSlotInject, safeRenderSlot, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT };

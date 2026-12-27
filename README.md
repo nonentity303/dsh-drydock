@@ -9,16 +9,16 @@
 
 > 社区/本地插件，非 DSH 官方包。npm：`dsh-drydock`（原名 `dsh-plugin-manager-pro`，旧包已挂弃用提示、不删包）· GitHub：[nonentity303/dsh-drydock](https://github.com/nonentity303/dsh-drydock) · 跨平台（Windows 已实测；macOS / Linux 仅 Node 层实验性 CI，全局根路径与开机自启未实测）
 >
-> **本页对应版本：1.3.1-rc.2**（本地候选，尚未发布；确认后只投 `next` 预发布，**不升 `latest`**）；网页正式版 `latest` = **1.3.0**（含 DSH 0.3 适配，web 实测 0.3.0-rc.2 与 0.3.0-rc.5（隔离，含 snapshot/RPC 只读实调），rc.1 未单独实测），网页预发布 `next` 仍为 **1.3.1-rc.1**（2026-12-26 已发布；INI 策略 + 探测/adapter 能力分流，桌面写能力仍未开放，见 [docs/策略与配置.md](docs/策略与配置.md)）。1.3.1-rc.2 在 rc.1 上补浏览器自动翻译导致 `removeChild` 的修复，以及更新、卸载、重启等写入前的 Agent 会话等待/强打断；桌面通道预览仍为 `1.2.3-desktop.1`（不含 0.3）。线上 `latest` / `desktop` / `next` 的当前版本以三个实时徽章为准（npm 页面或第三方目录（ADP 等）里的文档快照可能滞后）。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
+> **本页对应版本：1.3.1**（本地候选，尚未发布；按正式版口径投 `latest` 通道，发布后成为 `latest`）；当前线上网页 `latest` = **1.3.0**（含 DSH 0.3 适配，web 实测 0.3.0-rc.2 与 0.3.0-rc.5（隔离，含 snapshot/RPC 只读实调），rc.1 未单独实测），网页预发布 `next` = **1.3.1-rc.2**（2026-12-26 已发布），桌面通道预览仍为 **1.2.3-desktop.1**（不含 0.3）。1.3.1 在 1.3.0 的 0.3 适配与 1.3.1-rc 的 INI 策略/探测/adapter 能力分流（见 [docs/策略与配置.md](docs/策略与配置.md)）之上开放**桌面委托**：桌面形态的条目启停/插件更新/用户插件卸载交给官方 `pluginManager` 执行（不跑 pnpm、不改写 profile 清单），0.3.0-rc.5 桌面实测；市场、场景、自更新与一键修复仍未开放。线上 `latest` / `desktop` / `next` 的当前版本以三个实时徽章为准（npm 页面或第三方目录（ADP 等）里的文档快照可能滞后）。刚发布的版本会被 pnpm 的 **24 小时冷静期**（`minimumReleaseAge`）挡住，装不到时请**显式写版本号**（或 `--config.minimumReleaseAge=0`）。通道口径见 [docs/版本与轨道.md](docs/版本与轨道.md)。
 >
-> ⚠️ **DSH 0.3.0-rc.1 ~ 0.3.0-rc.5 由 1.3.0（`latest`，`1.3.0-rc.3` 起引入）适配**（web 形态实测 0.3.0-rc.2 与 0.3.0-rc.5，rc.1 未单独实测；先装 1.3.0 再升引擎，检查清单见 [docs/FAQ.md](docs/FAQ.md)「0.3 升级前检查清单」）。1.2.x（含 1.2.6）不含 0.3（`engines.dsh` 上界仍 `<0.3.0-0`），0.3 宿主会跳过整个 bundle；0.3 桌面形态未测。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) §六。
+> ⚠️ **DSH 0.3.0-rc.1 ~ 0.3.0-rc.5 由 1.3.0（`latest`，`1.3.0-rc.3` 起引入）适配**（web 形态实测 0.3.0-rc.2 与 0.3.0-rc.5，rc.1 未单独实测；先装 1.3.0 再升引擎，检查清单见 [docs/FAQ.md](docs/FAQ.md)「0.3 升级前检查清单」）。1.2.x（含 1.2.6）不含 0.3（`engines.dsh` 上界仍 `<0.3.0-0`），0.3 宿主会跳过整个 bundle；0.3 桌面形态自 1.3.1 起经官方 `pluginManager` 委托适配（0.3.0-rc.5 实测）。详见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) §六。
 
 ## 安装（30 秒）
 
 ```sh
 # 网页版（正式通道 = npm dist-tag latest；含 DSH 0.3 适配，0.3.0-rc.1 起）——显式版本号不受 24h 冷静期影响
 dsh plugin --profile web add dsh-drydock@1.3.0
-dsh plugin --profile web add dsh-drydock@1.3.1-rc.1   # 当前 next 预发布；rc.2 本地候选尚未发布，见 docs/releases/1.3.1-rc.2.md
+dsh plugin --profile web add dsh-drydock@1.3.1-rc.2   # 当前 next 预发布；1.3.1 本地候选尚未发布（发布后进 latest），见 docs/releases/1.3.1.md
 
 # 桌面版（官方 DSH Desktop，独立 desktop profile；桌面通道 = npm dist-tag desktop，当前 1.2.3-desktop.1）
 #   先启动一次桌面版（初始化 desktop profile）→ 从系统托盘完全退出 → 用桌面版自带 CLI 执行 → 重开
@@ -36,9 +36,9 @@ dsh plugin --profile web add dsh-drydock@1.2.6
 dsh web
 ```
 
-离线包下载页：[Releases](https://github.com/nonentity303/dsh-drydock/releases) —— 网页正式版选 `v1.3.0` 的 `dsh-drydock-1.3.0.tgz`（预发布 `v1.3.1-rc.1` / `v1.3.0-rc.3` 的 rc 资产仍可下载；rc.2 尚未发布，没有 Release 资产）；桌面通道选 Pre-release `v1.2.3-desktop.1` 的 `dsh-drydock-1.2.3-desktop.1.tgz`。
+离线包下载页：[Releases](https://github.com/nonentity303/dsh-drydock/releases) —— 网页正式版选 `v1.3.0` 的 `dsh-drydock-1.3.0.tgz`（预发布 `v1.3.1-rc.2` / `v1.3.1-rc.1` / `v1.3.0-rc.3` 的 rc 资产仍可下载；1.3.1 候选发布后才有 `v1.3.1` 资产）；桌面通道选 Pre-release `v1.2.3-desktop.1` 的 `dsh-drydock-1.2.3-desktop.1.tgz`。
 
-网页版装好后两个入口：**3080 侧边栏「插件管理」**（接管引擎内置插件页）与 **3081 兜底页** `http://127.0.0.1:3081/plugins`（主页设 `http://127.0.0.1:3081/` = 打开即自检 → 修复 → 启动）；桌面版装好后 **官方插件页保留**（drydock 以插件行显示），不再注册侧边栏「插件管理」入口；救援球 🛟 与诊断/救援后端仍在，**点击救援球打开官方右侧栏「快速检查与修复」卡片**（右侧栏不可用时回退 3081 外部控制台）；桌面 profile 下 3081/3082 控制面只读（不启停引擎，应用运行期写操作 409；运行中按进程探测并辅以写锁，探测失败时保守只读），应用完全退出后可离线修复与改插件。桌面入口与命令见 [docs/能力总览.md](docs/能力总览.md) §七。
+网页版装好后两个入口：**3080 侧边栏「插件管理」**（接管引擎内置插件页）与 **3081 兜底页** `http://127.0.0.1:3081/plugins`（主页设 `http://127.0.0.1:3081/` = 打开即自检 → 修复 → 启动）；桌面版装好后 **官方插件页保留**（drydock 以插件行显示），不再注册侧边栏「插件管理」入口；救援球 🛟 与诊断/救援后端仍在，**点击救援球打开官方右侧栏「快速检查与修复」卡片**（右侧栏不可用时回退 3081 外部控制台）；桌面 profile 下 3081/3082 控制面只读（不启停引擎，应用运行期写操作 409；运行中按进程探测并辅以写锁，探测失败时保守只读），应用完全退出后可离线修复与改插件。1.3.1 起桌面形态的侧边栏「插件管理」显示委托面板：可对已安装条目启停、更新与卸载用户插件（委托官方插件管理器），市场/场景/自更新/一键修复等仍未开放。桌面入口与命令见 [docs/能力总览.md](docs/能力总览.md) §七。
 
 - **不想装进 profile？** `npx dsh-drydock` 起 3081 启动器 · `npx dsh-drydock-boot --repair-only` 命令行自检修复 · `npx dsh-drydock-rescue` 起 3082 备份救援。**它自己怎么升级？** 管理台「预演并更新」先在隔离环境预演、通过才装；或 `npx dsh-drydock-update --check | --fetch | --now | --later`（只认 https + SRI，失败自动回滚）→ [docs/自更新.md](docs/自更新.md)。
 

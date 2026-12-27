@@ -61,6 +61,9 @@ const HOST_ALLOWED_LOCAL = new Set([
 	// （无网络、无进程、无写盘）；web 进程没有桌面 resources 候选时恒返回 false。host 的
 	// verifyProfileNow / fixProfile 与 preflight 必须用同一份实现，避免桌面官方 bundle 被误隔离。
 	"./bundle-scan.mjs",
+	// 1.3.2（P7）：桌面官方委托的回执翻译 —— 纯函数（ChangeResult / PluginUpdateResult → 客户端既有 item 形状），
+	// 无 import、无 I/O、无网络、无进程、无环境探测；真正的官方 manager 调用留在 host 的 desktop* 方法里。
+	"./dd13-desktop.mjs",
 ]);
 
 /** 桌面专用（或进程专用）模块：绝不允许进入网页宿主运行时。 */

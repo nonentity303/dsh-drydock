@@ -60,21 +60,51 @@ test('known official profiles only, no INI override of facts',()=>{
     assert.equal(view.capabilities.engine.allow,false)
   }
 })
-test('1.3.1 release keeps official desktop delegated capability closed (later), never AUTO',()=>{
+test('1.3.1 desktop delegation opens only with a verified manager contract; optional batches stay later',()=>{
   const base={verified:true,probe:'ok',locked:false,form:'desktop',manager:true}
-  const view=decide(resolvePolicy({global:ini('mode=auto')}),base)
-  assert.equal(view.mode,'read-only')
+  const policy=resolvePolicy({global:ini('mode=auto')})
+  const view=decide(policy,base)
+  assert.equal(view.mode,'delegated')
   assert.equal(view.adapter,'official-desktop')
-  assert.equal(view.capabilities.delegate.allow,false)
-  assert.equal(view.capabilities.delegate.code,'later')
-  for(const k of ['local','repair','quarantine','selfUpdate','market','scenarios']) {
+  for(const k of ['delegate','quarantine']) assert.equal(view.capabilities[k].allow,true,k)
+  for(const k of ['local','repair','selfUpdate','market','scenarios']) {
     assert.equal(view.capabilities[k].allow,false,k)
   }
+  assert.equal(view.capabilities.selfUpdate.code,'later')
+  assert.equal(view.capabilities.market.code,'later')
+  assert.equal(view.capabilities.scenarios.code,'later')
   assert.equal(view.capabilities.inspect.allow,true)
-  // 外部控制器（console）上的 desktop 也不能借 consolePolicy 写入；只有 repair 在已停机时才放行。
-  const offline=decide(resolvePolicy({global:ini('mode=auto')}),{...base,surface:'console',running:false})
+  // 没有官方管理器 / 契约不符 → 仍只读，绝不 AUTO 放行委托。
+  for(const manager of [false,undefined]) {
+    const missing=decide(policy,{...base,manager})
+    assert.equal(missing.mode,'read-only')
+    assert.equal(missing.capabilities.delegate.code,'manager')
+    assert.equal(missing.capabilities.quarantine.allow,false)
+  }
+  // safe / bad-config / pending / failed / unverified / locked 都不能被委托绕过。
+  for(const bad of [{mode:'safe'},{probe:'pending'},{probe:'failed'},{verified:false},{locked:true}]) {
+    const v=decide(resolvePolicy({global:ini(bad.mode?`mode=${bad.mode}`:'mode=auto')}),{...base,...bad})
+    assert.equal(v.capabilities.delegate.allow,false,JSON.stringify(bad))
+    assert.equal(v.capabilities.quarantine.allow,false,JSON.stringify(bad))
+    assert.equal(v.mode,'read-only',JSON.stringify(bad))
+  }
+  const mismatch=decide(resolvePolicy({global:ini('mode=web')}),base)
+  assert.equal(mismatch.capabilities.delegate.allow,false)
+  // packages=off 关闭委托动作；rescue=off 只关闭隔离，不关掉普通包操作。
+  const packagesOff=decide(resolvePolicy({global:ini('packages=off')}),base)
+  assert.equal(packagesOff.capabilities.delegate.code,'disabled')
+  assert.equal(packagesOff.capabilities.quarantine.allow,false)
+  const rescueOff=decide(resolvePolicy({global:ini('rescue=off')}),base)
+  assert.equal(rescueOff.capabilities.quarantine.code,'disabled')
+  assert.equal(rescueOff.capabilities.delegate.allow,true)
+  // 外部控制器（console）上的 desktop 不能借 consolePolicy 连运行中的桌面服务；只有 repair 在已停机时才放行。
+  const offline=decide(policy,{...base,surface:'console',running:false})
   assert.equal(offline.capabilities.repair.allow,true)
   assert.equal(offline.capabilities.engine.allow,false)
+  assert.equal(offline.capabilities.delegate.allow,false)
+  const online=decide(policy,{...base,surface:'console',running:true})
+  assert.equal(online.capabilities.repair.allow,false)
+  assert.equal(online.capabilities.delegate.allow,false)
 })
 test('failed commit leaves original intact, stale writes and accidental overwrite refused',t=>{
   const {loc}=layout(t)

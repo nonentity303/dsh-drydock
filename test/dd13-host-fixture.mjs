@@ -14,8 +14,9 @@ export function openHost(form='web',serviceFactory,options={}) {
   writeFileSync(join(dir,'cordis.patch.yml'),'[]\n')
   const callbacks = new Map()
   let manager
+  const extraEntries = options.entries ?? []
   const ctx=inProfile({
-    loader:{ctx:{baseUrl:pathToFileURL(dir+'/').href},entries:()=>[],resolve:id=>id==='plugin-manager'?{options:{name:'@deepseek-ai/dsh-plugin-manager'}}:undefined},
+    loader:{ctx:{baseUrl:pathToFileURL(dir+'/').href},entries:()=>extraEntries,resolve:id=>id==='plugin-manager'?{options:{name:'@deepseek-ai/dsh-plugin-manager'}}:extraEntries.find(e=>e.id===id)},
     reflect:{provide(){}}, logger:{info(){}},
     on:(event,fn)=>callbacks.set(event,fn),
     inject:(names,ok,fail)=>names.includes('pluginManager') && manager ? ok(ctx) : fail?.(),

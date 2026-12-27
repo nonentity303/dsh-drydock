@@ -12,6 +12,28 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.1] - 2026-12-27
+
+> 通道：正式版，发布时投 npm `latest`；`desktop` 通道保持 `1.2.3-desktop.1`。引擎范围不变：`>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`。本版汇总 1.3.1-rc.1 / 1.3.1-rc.2 的全部 1.3.1 策略与能力分流改动。 装法：`dsh plugin --profile web add dsh-drydock@latest`（或显式 `dsh-drydock@1.3.1` / 离线 tgz `dsh-dr…
+
+### Added · 新增
+
+- **桌面委托模式（`mode=delegated`，adapter `official-desktop`）**：`dd13-runtime.mjs` 识别官方 `pluginManager` 服务，只有宿主归属（`@deepseek-ai/dsh`）、profileContext 与目录一致、profile 名与目录名一致、安装锚点合法、官方服务满足最小契约时才返回该服务；否则桌面仍为 `mode=read-only`、`code=manager`，所有写入拒绝。`delegate` 与 `quarantine` 能力随委托开放，`local` / `repair` / `selfUpdate` / `market` / `scenarios` 仍为 `later`。
+- **委托的 7 个 RPC**：`setEnabled`、`quarantine`、`uninstallPackages`、`update`、`officialSetBundleEnabled`、`officialSetVersionExemption`、`refresh`。桌面 `setEnabled`/`quarantine`/`officialSetBundleEnabled`/`officialSetVersionExemption` 转调官方 `setPluginEnabled` / `setBundleEnabled` / `setVersionExemption`；`update` 的每个包走官方 `updateBundle`（不在官方纳管范围或已是最新的包给明确 `not-managed` / `up-to-date` 提示）；`uninstallPackages` 走官方 `removeBundle`（`cascade` 时先卸载依赖方再卸载目标，报告仍按 drydock 客户端已有形状返回）。官方返回 `restart-required` 时如实提示重启；失败码（`management-required`、`unknown-plugin`、`not-removable`、`invalid-spec`、`bundle-in-use` 等）翻译成可读文案。
+- **桌面侧边栏「插件管理」委托主页面**：`PluginManagerProPage` 在 `delegated` 模式下只渲染用户安装的插件包，提供「检查更新 / 启停 / 更新（仅可更新时）/ 卸载（离线预览后确认）」，不渲染市场、场景、维护页签，也不接管官方插件页。右侧栏「快速检查与修复」（`RescueDockPanel`）在委托模式下保留只读诊断、启动前自检、问题条目停用与用户插件卸载，隐藏未委托的一键救援、重启、自动隔离、修复配置与下载目录。
+- **桌面策略卡说明**：`PolicyStatus` 在 `delegated` 模式顶部说明委托范围（启停 / 更新 / 卸载）与仍未开放的项。
+
+### Changed · 变更
+
+- `dd13-policy.mjs` 的 `release` 口径为 `1.3.1`：桌面且有合格官方管理器 → `delegated`；桌面但无管理器 → `read-only`（`manager`）；桌面 `selfUpdate` 固定 `later`（即使 `delegate` 开放），`market` / `scenarios` 仍 `later`。`packages=off` / `rescue=off` 仍可收紧委托能力。
+- 桌面形态的其它写入口仍被拒绝：`resetToggles`、`undoOperation`、`setSources`、`setSourceOverride`、`setUpdateConfig`、`setRescueConfig`、`fixProfile`、`repairHarness`、`restartHarness`、`checkDownloads` 返回 `desktop`；`selfUpdatePrepare`、`scenarioSave`、`marketSearch` 等返回 `later`。
+- **本版桌面开放范围**：条目启停、插件更新、用户插件卸载（经官方 `pluginManager` 委托）。**尚未开放**：市场安装、场景应用、管理器自更新、一键救援/修复/重启/自动隔离、更新源编辑、下载目录。
+- 桌面委托依赖 DSH 0.3 官方 `pluginManager` 服务；没有该服务（或契约不完整/来源不可信）的桌面宿主保持只读基线并显示原因，不降级成直接改写 profile。
+- 旧宿主客户端不认识的 `policy.mode=delegated` 会按原只读逻辑处理（不会被误判为可写）。
+- 实测范围：DSH 0.3.0-rc.5 桌面（Electron 应用，独立 `desktop` profile）。DSH 0.2.x 桌面、0.3.0-rc.1 桌面、macOS / Linux 桌面未在本轮实测。
+
+> 完整发布说明：[`docs/releases/1.3.1.md`](docs/releases/1.3.1.md)
+
 ## [1.3.1-rc.2] - 2026-12-26（预发布）
 
 > 通道：只投 `next`（web 预发布）；`latest` 保持 `1.3.0`、`desktop` 保持 `1.2.3-desktop.1`。引擎范围不变：`>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`，桌面适配仍留到 1.3.2。
