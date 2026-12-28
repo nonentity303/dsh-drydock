@@ -347,11 +347,21 @@ ok(sidebarFailed.registrations.some((r) => r.name === "settings.section"), "缺�
 ok(sidebarFailed.main !== undefined, "缺失 sidebar.panellist：main 仍注册");
 ok(sidebarFailed.warnings.some((w) => w.includes("sidebar.panellist")), "缺失 sidebar.panellist：应记日志");
 
-// 4e) 桌面门控不变
+// 4e) 桌面形态（1.3.2-rc.1）：不接管官方 plugins，追加 drydock 自有 sidebar id + main key 的委托入口；仍只有右侧救援 tab
+const desktopSlotNames = sorted(["sidebar.panellist", "main", "sidebar.right.pane.tab"]);
+const assertDesktopEntry = (result, label) => {
+	const sidebar = result.registrations.find((r) => r.name === "sidebar.panellist");
+	ok(JSON.stringify(sorted(result.injected)) === JSON.stringify(desktopSlotNames), `${label}：只注入自有 sidebar/main + 右侧救援入口（实际 ${JSON.stringify(sorted(result.injected))}）`);
+	ok(result.layout === false && result.provided === null, `${label}：不接管 layout/pluginNavigation`);
+	ok(sidebar !== undefined && typeof sidebar.id === "string" && sidebar.id !== "plugins", `${label}：sidebar 应为 drydock 自有 id（不是官方 plugins）`);
+	ok(result.main !== undefined && result.main.key === sidebar.id, `${label}：main key 应等于 drydock 自有 sidebar id`);
+	ok(result.settings === undefined && !result.registrations.some((r) => r.name === "settings.section"), `${label}：不得注册 settings.section`);
+	ok(!result.registrations.some((r) => r.id === "plugins" || r.key === "plugins"), `${label}：不得占官方 plugins 的 id/key`);
+};
 const desk = await runApply({ version: "0.3.0-rc.2", slotsSpec: { "settings.section": {} }, hostForm: "desktop" });
-ok(JSON.stringify(sorted(desk.injected)) === JSON.stringify(["sidebar.right.pane.tab"]) && desk.layout === false && desk.registrations.length === 0, "hostForm=desktop 时只保留救援入口，不得注册插件页槽位");
+assertDesktopEntry(desk, "hostForm=desktop");
 const appProto = await runApply({ version: "0.3.0-rc.2", slotsSpec: { "settings.section": {} }, pid: "dsh-app:" });
-ok(JSON.stringify(sorted(appProto.injected)) === JSON.stringify(["sidebar.right.pane.tab"]) && appProto.layout === false, "dsh-app: 协议时只保留救援入口，不得注册插件页槽位");
+assertDesktopEntry(appProto, "dsh-app: 协议");
 
 // ---- 5. 渲染位（jsdom + React）：三处新槽位按 0.3 语义出槽 ----
 const { JSDOM } = await import("jsdom");

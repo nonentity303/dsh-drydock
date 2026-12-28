@@ -15,6 +15,10 @@ const { useEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
  */
 
 const NS = "settings.pluginManagerPro";
+// 1.3.2-rc.1：桌面委托主页面的自有侧边栏入口（id 与 main key 相同）。
+// 官方契约：sidebar.panellist 的新 id 会追加在官方「插件」旁；main 用自定 key，不占官方 `plugins`。
+const DELEGATED_PANEL_ID = "drydock-plugins";
+const DELEGATED_PANEL_ORDER = 100;
 
 const COLORS = {
 	red: "#ef4444",
@@ -4694,6 +4698,11 @@ function PluginManagerProPage(props) {
 	// 1.3.1：策略把写能力关掉（safe / pending / probe-failed / locked / 非 web）时只显示只读策略视图，
 	// 不渲染任何写按钮。首屏 snapshot 为 null 时不走这里：等 effect 拉回带 policy 的快照再决定。
 	const policy = snapshot?.policy;
+	// 1.3.2-rc.1：桌面首帧 list() 还没回来时不渲染网页版管理台（它会调 props.officialApi / 子槽位，
+	// 而桌面委托入口不托管 plugins.* children）。先显示加载占位，带 policy 的快照回来后再分流。
+	if (snapshot === null && props.hostForm === "desktop") {
+		return <p translate="no" className="notranslate" style={{ padding: 22, color: "var(--dsw-alias-label-tertiary)", fontSize: 13 }}>{t("loading")}</p>;
+	}
 	// 1.3.2（P7）：桌面委托模式 —— 只渲染已接通的启停/更新/卸载；其余入口（市场、场景、自更新、修复）不提供。
 	if (policy?.mode === "delegated") {
 		return <div translate="no" className="notranslate" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", overflowX: "hidden", padding: "22px 26px 44px", color: "var(--dsw-alias-label-primary)" }}>
@@ -6538,6 +6547,27 @@ async function apply(ctx) {
 			label: () => t("tab"),
 			locale: NS
 		}, PanelIcon));
+
+		// ②' 1.3.2-rc.1：桌面官方形态 —— 不接管官方「插件」页，改用自有 sidebar id + main key 追加 drydock 委托入口。
+		// 之前只注册了右侧「快速检查与修复」tab，主页面组件从未进槽位，桌面用户实际看不到委托页。
+		// 官方插件页（plugins id/key）不在本分支触碰，保持共存。
+		if (hostForm === "desktop" && !takeoverOfficialPage) {
+			safeSlotInject(scope, "sidebar.panellist", () => scope.slots.register({
+				name: "sidebar.panellist",
+				id: DELEGATED_PANEL_ID,
+				order: DELEGATED_PANEL_ORDER,
+				label: () => t("tab"),
+				locale: NS
+			}, PanelIcon));
+			safeSlotInject(scope, "main", function* () {
+				yield scope.slots.register({
+					name: "main",
+					key: DELEGATED_PANEL_ID,
+					locale: NS,
+					inject: pagePropsInjected
+				}, PluginManagerProPage);
+			});
+		}
 
 		// ③ 主面板 + 声明并托管内置页原来的 plugins.* 子槽位（第三方配置出口落到本页）
 		// W4：0.3+ 声明 10 个（含新增 add.actions/tab/item.control），0.2.x 保持 7 个。

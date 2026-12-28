@@ -189,12 +189,14 @@ ok(clientSrc.includes("shouldTakeOverPluginPage(pageProtocol, hostForm)"), "clie
 ok(clientSrc.includes("scope.remote.pluginManagerPro.list()"), "client 未读取 snapshot");
 
 // ---- 6) apply(ctx) 行为级门控：真实调用导出的 apply（mock 宿主服务），看三处槽位是否注册 ----
-// 这是 P2 的运行时断言：不只看纯函数，还看 apply 是否真的在 desktop 跳过三个 slots.inject。
+// P2：web 形态接管官方 plugins（settings.section + sidebar + main）；desktop 不接管官方插件页。
+// 1.3.2-rc.1：desktop 改用 drydock 自有 sidebar id + main key 注册委托主页面（不占官方 plugins）。
 const runApply = async (protocol, hostForm, { failList = false } = {}) => {
 	sandbox.window.location = { protocol };
 	const injected = [];
 	const injectCalls = [];
 	const pending = [];
+	const registrations = [];
 	const remote = {
 		$mount: async () => async () => {},
 		pluginManagerPro: {
@@ -217,11 +219,18 @@ const runApply = async (protocol, hostForm, { failList = false } = {}) => {
 		inject: (name, callback) => {
 			injected.push(name);
 			try {
-				callback();
-			} catch { /* 只记录注册名；渲染组件不是本测试的职责 */ }
+				const r = callback();
+				if (r !== null && r !== undefined && typeof r.next === "function") {
+					const step = r.next();
+					if (step !== null && step !== undefined && step.value !== null && step.value !== undefined && typeof step.value.then === "function") step.value.catch(() => {});
+				}
+			} catch { /* 只记录注册项；渲染组件不是本测试的职责（见 test-desktop-delegated-entry.mjs） */ }
 			return () => {};
 		},
-		register: () => () => {},
+		register: (options) => {
+			registrations.push(options);
+			return () => {};
+		},
 		entriesOfSlot: () => [],
 		getVersion: () => 0,
 		subscribe: () => () => {}
@@ -257,21 +266,31 @@ const runApply = async (protocol, hostForm, { failList = false } = {}) => {
 	await Promise.all(pending);
 	await new Promise((resolve) => setTimeout(resolve, 20));
 	await dispose();
-	return { slots: injected.sort(), layout: injectCalls.includes("layout") };
+	return { slots: injected.sort(), layout: injectCalls.includes("layout"), registrations };
 };
 const webSlots = ["settings.section", "sidebar.panellist", "main", "sidebar.right.pane.tab"].sort();
-const desktopSlots = ["sidebar.right.pane.tab"];
+const desktopSlots = ["sidebar.panellist", "main", "sidebar.right.pane.tab"].sort();
 const expectApply = (result, takeover, label) => {
 	ok(JSON.stringify(result.slots) === JSON.stringify(takeover ? webSlots : desktopSlots), `${label}（槽位）`);
 	ok(result.layout === takeover, `${label}（layout 互操作）`);
+	const sidebar = result.registrations.find((r) => r.name === "sidebar.panellist");
+	const main = result.registrations.find((r) => r.name === "main");
+	if (takeover) {
+		ok(sidebar?.id === "plugins" && main?.key === "plugins", `${label}（网页应接管官方 plugins id/key）`);
+		ok(result.registrations.some((r) => r.name === "settings.section"), `${label}（网页应注册 settings.section）`);
+	} else {
+		ok(sidebar !== undefined && main !== undefined, `${label}（桌面应注册自有 sidebar + main）`);
+		ok(sidebar.id !== "plugins" && sidebar.id === main.key, `${label}（桌面入口 id/key 相同且不占官方 plugins）`);
+		ok(!result.registrations.some((r) => r.name === "settings.section" || r.name === "sidebar.panellist" && r.id === "plugins" || r.name === "main" && r.key === "plugins"), `${label}（桌面不得接管官方插件页槽位）`);
+	}
 };
 expectApply(await runApply("http:", "web"), true, "apply：web 形态应注册三处插件页槽位");
 expectApply(await runApply("http:", undefined), true, "apply：旧宿主无 hostForm 应照旧接管");
 expectApply(await runApply("http:", "unknown"), true, "apply：unknown 按 web 表回落并接管");
 expectApply(await runApply("http:", "web", { failList: true }), true, "apply：list 失败时网页形态应回退注册");
-expectApply(await runApply("dsh-app:", "desktop"), false, "apply：dsh-app 桌面形态不得注册插件页槽位");
-expectApply(await runApply("http:", "desktop"), false, "apply：hostForm=desktop 不得注册插件页槽位");
-expectApply(await runApply("dsh-app:", "web"), false, "apply：dsh-app 协议优先，不得注册插件页槽位");
+expectApply(await runApply("dsh-app:", "desktop"), false, "apply：dsh-app 桌面形态注册自有委托入口");
+expectApply(await runApply("http:", "desktop"), false, "apply：hostForm=desktop 注册自有委托入口");
+expectApply(await runApply("dsh-app:", "web"), false, "apply：dsh-app 协议优先，注册自有委托入口");
 
 console.log(`ALL DESKTOP TESTS PASSED (${checks} checks)`);
 process.exit(0);
