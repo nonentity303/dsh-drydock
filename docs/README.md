@@ -77,9 +77,9 @@ node test/test-bundle.mjs   # 构建产物契约
 npm test               # 全量契约/单元/集成（离线）
 ```
 
-## 1.3.2-rc.2（本地候选，未发布）
+## 1.3.2-rc.2（预发布，已发布 npm `next`）
 
-[变更](releases/1.3.2-rc.2.md) —— 1.3.2 桌面功能主干（P7 核心）补齐：桌面包安装委托（`inspectInstall` / `installBundle` / `cancelInstall`，构建脚本待批准须显式确认后重试）、桌面自更新委托（`selfUpdate` 开放；桌面跟核心 `latest`；「现在」走官方 `updateBundle('dsh-drydock', version)`，仅 registry 来源；失败由官方恢复旧版）、桌面安全救援（`repair` 开放；`fixProfile` / `repairHarness` 只经官方停用坏 bundle / 失败条目，`restartHarness` 只给手动重启指引；不写文件、不 spawn pnpm、不杀/拉 Electron）。本地候选，未发布；待用户复核。市场 / 场景属 1.3.3。
+[变更](releases/1.3.2-rc.2.md) —— 1.3.2 桌面功能主干（P7 核心）补齐：桌面包安装委托（`inspectInstall` / `installBundle` / `cancelInstall`，构建脚本待批准须显式确认后重试）、桌面自更新委托（`selfUpdate` 开放；桌面跟核心 `latest`；「现在」走官方 `updateBundle('dsh-drydock', version)`，仅 registry 来源；失败由官方恢复旧版）、桌面安全救援（`repair` 开放；`fixProfile` / `repairHarness` 只经官方停用坏 bundle / 失败条目，`restartHarness` 只给手动重启指引；不写文件、不 spawn pnpm、不杀/拉 Electron）。已发布 npm `next`（预发布；`latest` 仍为 1.3.1），GitHub Release `v1.3.2-rc.2` 附同字节 tgz。市场 / 场景属 1.3.3。
 
 ## 1.3.2-rc.1（预发布候选，只投 `next`）
 
