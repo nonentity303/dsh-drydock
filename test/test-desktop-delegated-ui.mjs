@@ -3,10 +3,12 @@
 // 只跑构建产物，不 spawn、不触网。覆盖：
 //   1) delegated 快照下 PluginManagerProPage 走委托主页面：只列 origin==="user" 的包；不出现市场/场景/自更新页签；
 //   2) 条目启停按钮 → api.setEnabled(entryId, !enabled)；
-//   3) 只有 needsUpdate === true 的包才出现「更新」按钮 → api.update([packageName])；
+//   3) 只有 needsUpdate === true 的包才出现「预演并更新」按钮 → 先 modShadowTest（隔离预演对话框）→
+//      通过后才出现「立即更新」→ api.update([packageName])；预演通过前不得调 update；
 //   4) 卸载先走 UninstallFlow 的离线预览 → 确认后才调 api.uninstallPackages([pkg], { cascade }) → 完成后 reload；
 //   5) 「检查更新」→ api.refresh()；
-//   6) 右侧栏 RescueDockPanel 在 delegated 模式下仍渲染救援面板（诊断/启动前自检/卸载清单），但隐藏一键救援/重启/自动隔离/修复配置/下载目录；
+//   6) 右侧栏 RescueDockPanel 在 delegated 模式下渲染救援面板（诊断/启动前自检/卸载清单），1.3.2-rc.2 起放开
+//      安全救援动作（隔离失败条目 repairHarness / 重启指引 restartHarness / 安全修复 fixProfile），仍隐藏自动隔离、下载目录；
 //   7) 没有官方 manager（read-only 'manager'）时 PluginManagerProPage 仍走只读策略视图，不渲染委托面板。
 // 用法：node test/test-desktop-delegated-ui.mjs（先 node build.mjs）
 import { existsSync, readFileSync } from "node:fs";
@@ -18,7 +20,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 
 const require = createRequire(import.meta.url);
-const dom = new JSDOM("<!doctype html><html><body><div id='root'></div><div id='root2'></div><div id='root3'></div></body></html>", { url: "http://127.0.0.1:3080/" });
+const dom = new JSDOM("<!doctype html><html><body><div id='root'></div><div id='root2'></div><div id='root3'></div><div id='root4'></div><div id='root5'></div></body></html>", { url: "http://127.0.0.1:3080/" });
 global.window = dom.window;
 global.document = dom.window.document;
 Object.defineProperty(global, "navigator", { value: dom.window.navigator, configurable: true });
@@ -73,13 +75,13 @@ const delegatedPolicy = {
 	issues: [],
 	capabilities: {
 		local: { allow: false, code: "desktop", reason: "桌面形态不直接改 profile" },
-		repair: { allow: false, code: "desktop", reason: "桌面形态未委托维修" },
+		repair: { allow: true, code: "ok", reason: "桌面安全救援委托给官方插件管理器" },
 		service: { allow: false, code: "desktop", reason: "桌面形态不拉启动器服务" },
 		rescueConsole: { allow: false, code: "desktop", reason: "" },
 		packages: { allow: false, code: "later", reason: "" },
 		delegate: { allow: true, code: "ok", reason: "启停/更新/卸载委托给官方插件管理器" },
 		quarantine: { allow: true, code: "ok", reason: "委托给官方插件管理器" },
-		selfUpdate: { allow: false, code: "later", reason: "" },
+		selfUpdate: { allow: true, code: "ok", reason: "桌面自更新委托给官方插件管理器" },
 		market: { allow: false, code: "later", reason: "" },
 		scenarios: { allow: false, code: "later", reason: "" }
 	}
@@ -98,7 +100,12 @@ function btnByText(rootEl, text) { return Array.from(rootEl.querySelectorAll("bu
 
 // ---- 1) 委托主页面
 let current = makeSnapshot();
-const calls = { list: 0, setEnabled: [], update: [], refresh: 0, uninstallPreview: [], uninstall: [], getUpdateConfig: 0 };
+const calls = { list: 0, setEnabled: [], update: [], refresh: 0, uninstallPreview: [], uninstall: [], getUpdateConfig: 0, repair: 0, restart: 0, fixProfile: 0, verifyProfile: 0, shadowTest: [], shadowStatus: 0 };
+const shadowPassFor = (packageName) => ({
+	packageName, state: "pass", ok: true, phase: "cleanup", ms: 4200, port: 33091, profile: "shadow-test",
+	spec: `${packageName}@1.2.0`, targets: [packageName], reason: null, logTail: "",
+	startedAt: null, finishedAt: null, steps: []
+});
 const api = {
 	list: async () => { calls.list += 1; return current; },
 	policyStatus: async () => delegatedPolicy,
@@ -116,6 +123,15 @@ const api = {
 		current = makeSnapshot(next);
 		return { items: names.map((n) => ({ packageName: n, status: "updated", message: "已更新。" })), snapshot: current };
 	},
+	// 1.3.2-rc.2（delegated 预演）：桌面委托页的「预演并更新」先调 modShadowTest，通过后才 api.update。
+	modShadowTest: async (packageName, options) => {
+		calls.shadowTest.push([packageName, options]);
+		return shadowPassFor(packageName);
+	},
+	modShadowTestStatus: async (packageName) => {
+		calls.shadowStatus += 1;
+		return shadowPassFor(packageName);
+	},
 	uninstallPreview: async (names) => {
 		calls.uninstallPreview.push(names);
 		return { packages: names.map((n) => ({ packageName: n, spec: "file:/x.tgz", canUninstall: true, verdict: "safe", verdictReason: "仅影响该插件自身", affectedEntries: [{ configId: n }], inBundles: false, patchRows: 0, checks: [], dependents: [], isSelf: false })) };
@@ -126,10 +142,23 @@ const api = {
 		return { items: names.map((n) => ({ packageName: n, status: "removed", message: `已由官方插件管理器卸载 ${n}。`, verifyOk: true, removedPatchRows: 0, dependentPackages: [], residuals: [], isSelf: false, autostartCleanup: null })), snapshot: current };
 	},
 	diagnose: async () => ({ issues: [] }),
-	verifyProfile: async () => ({ ok: true, issues: [] }),
+	verifyProfile: async () => { calls.verifyProfile += 1; return { ok: true, issues: [] }; },
 	getRescueConfig: async () => ({ autoQuarantine: false }),
 	getDownloadConfig: async () => ({ dir: null }),
-	quarantine: async (ids) => ({ items: ids.map((entryId) => ({ entryId, status: "disabled", message: null })), snapshot: current })
+	quarantine: async (ids) => ({ items: ids.map((entryId) => ({ entryId, status: "disabled", message: null })), snapshot: current }),
+	// 1.3.2-rc.2：委托安全救援的三个 host 方法桩（客户端只按返回形状渲染）
+	repairHarness: async () => {
+		calls.repair += 1;
+		return { actions: [{ action: "disable-entry", detail: "alpha：已由官方插件管理器停用（委托）" }], restartCommand: "请从系统托盘退出后重新打开 DSH 桌面版", snapshot: current };
+	},
+	restartHarness: async () => {
+		calls.restart += 1;
+		return { accepted: false, message: "桌面应用由 DSH 托管：请从系统托盘退出后重新打开 DSH 桌面版（drydock 不会结束或拉起 Electron）。" };
+	},
+	fixProfile: async () => {
+		calls.fixProfile += 1;
+		return { ok: true, actions: [{ action: "disable-bundle", detail: "bad-bundle：已停用（官方委托）" }], message: "安全修复完成" };
+	}
 };
 
 const rootEl = document.getElementById("root");
@@ -152,12 +181,26 @@ await flush();
 ok(calls.setEnabled.length === 1 && calls.setEnabled[0][0] === "e-user-b" && calls.setEnabled[0][1] === true, `启停应调用 setEnabled("e-user-b", true)，实际 ${JSON.stringify(calls.setEnabled)}`);
 ok(find(rootEl, '[data-delegated-toggle="e-user-b"]').textContent.includes("delegatedDisable"), "启停成功后按钮应切换为停用");
 
-// ---- 3) 更新 → api.update([packageName])
+// ---- 3) 预演并更新 → 先 modShadowTest，通过后才 api.update([packageName])
+ok(find(rootEl, '[data-shadow-update-dialog]') === null, "初始不应有预演对话框");
 await act(async () => { find(rootEl, '[data-delegated-update="alpha-plugin"]').dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+await flush();
+ok(find(rootEl, '[data-shadow-update-dialog]') !== null, "点「预演并更新」应先打开隔离预演对话框");
+ok(calls.shadowTest.length === 1 && calls.shadowTest[0][0] === "alpha-plugin" && calls.shadowTest[0][1] === null, `应先调用 modShadowTest("alpha-plugin", null)，实际 ${JSON.stringify(calls.shadowTest)}`);
+ok(calls.update.length === 0, "预演通过前不得调用 api.update（禁止静默直更）");
+const updateNowBtn = find(rootEl, '[data-shadow-update-now]');
+ok(updateNowBtn !== null, "预演通过后应出现「立即更新」按钮");
+await act(async () => { updateNowBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 await flush();
 ok(calls.update.length === 1 && JSON.stringify(calls.update[0]) === JSON.stringify(["alpha-plugin"]), `更新应调用 update(["alpha-plugin"])，实际 ${JSON.stringify(calls.update)}`);
 ok(find(rootEl, '[data-delegated-update="alpha-plugin"]') === null, "更新完成后不应再显示该包的更新按钮");
 ok((find(rootEl, '[data-delegated-feedback="success"]')?.textContent ?? "").includes("alpha-plugin"), "更新成功后应显示成功反馈（带包名）");
+// 关闭预演对话框（完成态关闭按钮文案 selfUpdateClose）
+const closeShadowBtn = Array.from(rootEl.querySelectorAll('[data-shadow-update-dialog] button')).find((b) => b.textContent === "selfUpdateClose");
+ok(closeShadowBtn !== undefined, "预演完成态应有「关闭」按钮");
+await act(async () => { closeShadowBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+await flush();
+ok(find(rootEl, '[data-shadow-update-dialog]') === null, "点关闭后预演对话框应收起");
 
 // ---- 4) 检查更新 → api.refresh()
 const refreshBtn = find(rootEl, '[data-delegated-refresh="true"]');
@@ -187,7 +230,7 @@ await flush();
 ok(calls.list > before, "关闭卸载报告后应重新拉取快照（reload）");
 ok(!rootEl.textContent.includes("beta-plugin"), "卸载完成后列表不应再出现被卸载的包");
 
-// ---- 6) 右侧栏救援面板：delegated 模式下可用但隐藏未委托动作
+// ---- 6) 右侧栏救援面板：delegated 模式下放开安全救援动作，自动隔离/下载目录仍隐藏
 const root2El = document.getElementById("root2");
 const root2 = createRoot(root2El);
 await act(async () => { root2.render(React.createElement(RescueDockPanel, { api, t, hostForm: "desktop" })); });
@@ -198,13 +241,27 @@ ok(root2El.querySelector('[data-drydock-policy]') === null, "delegated 模式下
 ok(dockText.includes("rescueTitle") && dockText.includes("rescueDiagnose"), "应渲染救援面板（标题/诊断按钮）");
 ok(dockText.includes("verifyRun"), "启动前自检按钮保留");
 ok(dockText.includes("rescueUninstall"), "卸载清单保留");
-ok(!dockText.includes("rescueRepair"), "delegated 模式不应渲染一键救援按钮");
-ok(!dockText.includes("rescueRestart"), "delegated 模式不应渲染重启按钮");
-ok(!dockText.includes("rescueAuto"), "delegated 模式不应渲染自动隔离复选框");
-ok(!dockText.includes("fixProfile"), "delegated 模式不应渲染修复配置按钮");
+ok(find(root2El, '[data-rescue-repair="1"]') !== null, "delegated 模式应渲染安全救援按钮（隔离失败条目）");
+ok(find(root2El, '[data-rescue-restart="1"]') !== null, "delegated 模式应渲染重启指引按钮");
+ok(find(root2El, '[data-fix-profile="1"]') !== null, "delegated 模式应渲染安全修复按钮");
+ok(root2El.querySelector('input[type="checkbox"]') === null, "delegated 模式不应渲染自动隔离复选框");
 ok(!dockText.includes("dlCheck"), "delegated 模式不应渲染下载目录区");
 ok(!dockText.includes("rescueModHealth"), "桌面形态不渲染 3081 mod 体检入口");
 ok(dockText.includes("rescueHintDelegated"), "delegated 模式使用 rescueHintDelegated 文案");
+// 1.3.2-rc.2：三个安全动作真的会调用 api，并把宿主返回的 message 显示出来（委托文案、需用户确认）
+sandbox.window.confirm = () => true;
+await act(async () => { find(root2El, '[data-rescue-repair="1"]').dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+await flush();
+ok(calls.repair === 1, `点「隔离失败条目」应调用 repairHarness 一次，实际 ${calls.repair}`);
+ok(root2El.textContent.includes("已由官方插件管理器停用（委托）") && root2El.textContent.includes("请从系统托盘退出后重新打开 DSH 桌面版"), "安全救援完成后应显示 actions 与重启指引");
+await act(async () => { find(root2El, '[data-rescue-restart="1"]').dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+await flush();
+ok(calls.restart === 1, `点「重启指引」应调用 restartHarness 一次，实际 ${calls.restart}`);
+ok(root2El.textContent.includes("请从系统托盘退出后重新打开 DSH 桌面版（drydock 不会结束或拉起 Electron）"), "重启指引应显示宿主返回的 message（不假装已重启）");
+await act(async () => { find(root2El, '[data-fix-profile="1"]').dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+await flush();
+ok(calls.fixProfile === 1, `点「安全修复」应调用 fixProfile 一次，实际 ${calls.fixProfile}`);
+ok(root2El.textContent.includes("安全修复完成") || root2El.textContent.includes("disable-bundle"), "安全修复完成后应显示结果/动作");
 ok(calls.getUpdateConfig >= 1, "sanity: getUpdateConfig invoked");
 
 // ---- 7) 没有官方 manager → read-only：不渲染委托面板
@@ -216,5 +273,45 @@ await flush();
 ok(find(root3El, '[data-drydock-delegated="1"]') === null, "read-only 模式不得渲染委托面板");
 ok(root3El.textContent.includes("刷新策略"), "read-only 模式仍显示只读策略视图");
 
-await act(async () => { root.unmount(); root2.unmount(); root3.unmount(); });
+// ---- 8) 1.3.2-rc.2（reviewer）：delegated 但 repair.allow=false（如 rescue=off）→ 三个安全救援按钮不得渲染
+const noRepairPolicy = {
+	...delegatedPolicy,
+	capabilities: {
+		...delegatedPolicy.capabilities,
+		repair: { allow: false, code: "disabled", reason: "rescue=off" },
+		quarantine: { allow: false, code: "disabled", reason: "rescue=off" }
+	}
+};
+const root4El = document.getElementById("root4");
+const root4 = createRoot(root4El);
+const apiNoRepair = { ...api, list: async () => makeSnapshot(baseEntries, noRepairPolicy) };
+await act(async () => { root4.render(React.createElement(RescueDockPanel, { api: apiNoRepair, t, hostForm: "desktop" })); });
+await flush();
+ok(find(root4El, '[data-drydock-rescue-dock="1"]') !== null, "repair 关闭时右侧栏仍应渲染（delegated 不退回只读卡）");
+ok(find(root4El, '[data-drydock-policy]') === null, "delegated 且 repair 关闭时仍不显示只读策略卡");
+ok(find(root4El, '[data-rescue-repair="1"]') === null, "repair.allow=false 时不应渲染「隔离失败条目」按钮");
+ok(find(root4El, '[data-rescue-restart="1"]') === null, "repair.allow=false 时不应渲染「重启指引」按钮");
+ok(find(root4El, '[data-fix-profile="1"]') === null, "repair.allow=false 时不应渲染「安全修复」按钮");
+ok(find(root4El, 'input[type="checkbox"]') === null, "delegated 仍不渲染自动隔离复选框");
+ok(root4El.textContent.includes("rescueHintDelegated"), "repair 关闭时仍显示 delegated 提示文案");
+
+// ---- 9) 1.3.2-rc.2（C）：delegated 救援面板里 dshmarket 热挂载的 mkt-* 失败条目：不渲染「停用」按钮（官方无写地址），
+// 改显示「由插件市场托管」+ 指引；不再让用户点了才收 failed unaddressable。
+const root5El = document.getElementById("root5");
+const root5 = createRoot(root5El);
+let quarantineCalls = 0;
+const api5 = {
+	...api,
+	diagnose: async () => ({ issues: [{ entryId: "mkt-dsh-message-ops", configId: "dsh-message-ops", moduleName: "@240xu/dsh-message-ops", phase: "failed", error: "boom", suggestion: "disable", canUninstall: true }] }),
+	quarantine: async (ids) => { quarantineCalls += 1; return { items: ids.map((entryId) => ({ entryId, status: "skipped", message: "无写地址" })), snapshot: current }; }
+};
+await act(async () => { root5.render(React.createElement(RescueDockPanel, { api: api5, t, hostForm: "desktop" })); });
+await flush();
+ok(root5El.textContent.includes("dsh-message-ops") && root5El.textContent.includes("@240xu/dsh-message-ops"), "救援面板应列出失败的 mkt-* 条目");
+ok(find(root5El, '[data-rescue-market-managed="mkt-dsh-message-ops"]') !== null, "mkt-* 条目应显示插件市场托管提示");
+ok(root5El.textContent.includes("delegatedMarketManagedHint"), "应显示市场托管指引文案（请去插件市场停用/卸载）");
+ok(btnByText(root5El, "rescueDisable") === null, "delegated 下 mkt-* 条目不得渲染「停用」按钮（官方 pluginManager 无写地址）");
+ok(quarantineCalls === 0, "渲染阶段不得调用 quarantine");
+
+await act(async () => { root.unmount(); root2.unmount(); root3.unmount(); root4.unmount(); root5.unmount(); });
 console.log(`DESKTOP DELEGATED UI OK: ${checks} checks`);

@@ -11,7 +11,7 @@ export function PolicyStatus({policy,api}) {
   return <section data-drydock-policy={policy.mode} aria-label="运行策略"
     style={{padding:'10px 12px',fontSize:13,border:'1px solid currentColor',borderRadius:8,lineHeight:1.7}}>
     <b>{policy.adapter} · {policy.mode}</b>　{policy.code==='ok' ? '' : policy.reason}
-    {policy.mode==='delegated' ? <div>桌面委托：启停 / 更新 / 卸载交给官方插件管理器执行；修复、市场、场景与本插件自更新在桌面端暂未开放。</div> : null}
+    {policy.mode==='delegated' ? <div>桌面委托：启停 / 更新 / 卸载 / 安装 / 安全救援 / 本插件自更新交给官方插件管理器执行；市场、场景、自动隔离、换源与下载目录暂未开放。</div> : null}
     <details><summary>生效配置与能力</summary>
       <p>DSH {policy.probe.version} · {policy.probe.phase} · {policy.probe.fastMs} ms</p>
       {Object.entries(policy.values).map(([k,v])=><div key={k}>{k} = {String(v)} ({policy.source[k]})</div>)}

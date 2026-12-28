@@ -12,6 +12,33 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.2-rc.2] - 2026-12-28（预发布）
+
+> 预发布候选（本地候选，尚未发布）：工作副本版本为 `1.3.2-rc.2`，计划只投 npm `next`；semver 低于正式版 `1.3.2`。当前 npm：`next` 仍为已发布的 `1.3.2-rc.1`、`latest` 为 `1.3.1`、`desktop` 通道为 `1.2.3-desktop.1`；本候选不改变这些 dist-tag，也不改写 rc.1 已发布的既成事实。引擎范围不变：`>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`。
+
+### Added · 新增
+
+- **桌面包安装委托（`inspectInstall` / `installBundle` / `cancelInstall`）**：委托面板在 `delegated` 模式下新增「安装插件」区，可输入 npm 包名、本地 tgz / 目录路径或 Git 地址 → 先「检查」（`inspectInstall`，只读，不写 profile）→ 仅检查通过（accepted）才可「安装」。`installBundle` 在桌面经官方 `pluginManager.installBundle(spec, options)` 执行（drydock 自己不跑 pnpm、不直接改 profile 清单）；`options` 只透传白名单字段（`requestId` / `approvedBuilds` / `registry` / `saveExact` / `enabled`）。结果区分 installed / restart-required / failed / cancelled；错误码翻译成可读文案；官方返回 `pendingBuilds`（pnpm 构建脚本待批准）时列出脚本，**必须用户显式点「允许这些脚本并重试」**后带 `approvedBuilds` 重试，绝不自动批准。安装中可「取消安装」（`cancelInstall`）。`./`、`../` 与 `file:` / `link:` 后的相对路径相对**当前 profile 目录**（典型 `~/.dsh/profiles/desktop`）解析，建议填写绝对路径；盘符 / 绝对路径原样使用。非桌面形态调用这些入口仍被拒绝；桌面委托写操作沿用活跃 Agent 会话保护与官方写锁（`package.json.lock` 存在 → `locked` 只读）；旧宿主没有这些 RPC 时界面给出中文提示。
+- **桌面自更新委托（`selfUpdate` 能力开放）**：`delegated` 模式下管理台的「预演并更新」仍先走 `selfUpdatePrepare`（CLI `--fetch`：只读网络 + 暂存，不安装）；`selfUpdateTest` 仍在隔离 home / 端口做 shadow-boot（不碰当前 profile），桌面 delegated 下正向可用、受 `selfUpdate` 主题能力约束；「安装并重启」则经 `selfUpdateDecide('now')` 改为调用官方 `pluginManager.updateBundle('dsh-drydock', targetVersion)`，不再在桌面跑 CLI `--now`。仅 `update === 'registry'` 的 bundle 可更新；本地 tgz 来源的 drydock 请到官方插件页重装（官方 `updateBundle` 不管）；失败时由官方自动尝试恢复旧版，drydock 保留待处理状态并如实给出原因；成功后更新本地自更新状态并刷新当前版本。
+- **桌面安全救援（`repair` 能力开放）**：`fixProfile` 在桌面先做只读校验（verify），对解析失败的坏 bundle 经官方 `setBundleEnabled(name, false)` 停用（不是 remove，drydock 不写 `package.json`）；`cordis.patch.yml` 损坏时不做任何文件写，只给出人工/离线修复指引（退出应用后 `dsh-drydock-boot --repair-only`）；最后重新 verify，返回 `ok` 与最终校验一致。`repairHarness` 按诊断出的失败条目，经官方 `setPluginEnabled(name, false)` 停用，保护集（`RESCUE_NEVER`）内条目永不自动停用，不写 reset-toggles / 补丁文件。`restartHarness` 不再返回 `desktop` 拒绝，而是**只给手动重启指引**（从系统托盘退出后重新打开 DSH 桌面版）：不 spawn pnpm、不退出或拉起 Electron，返回 `accepted:false`。右侧栏委托模式开放「安全修复 / 隔离失败条目 / 重启指引」入口；自动隔离开关、下载目录与 `setRescueConfig` 仍不开放。
+
+### Changed · 变更
+
+- **桌面自更新通道口径（1.3.x）**：`DIST_TAG_BY_FORM.desktop` 改为核心 `latest`（即 web / desktop / unknown 都查 `latest`）；桌面用户装核心 1.3.x 包，自更新也跟核心 `latest`。`desktop` dist-tag 停在 `1.2.3-desktop.1`（不含 0.3），只作旧件保留。CLI 的 `canSelfApply('desktop')` 仍为 false，web 的 CLI 自装路径不变。
+- **桌面能力口径**：`delegated` 下 `repair`、`selfUpdate` 由拒绝改为开放（沿用 `delegate` 的 manager 门控）；`local` / `engine` / `market` / `scenarios` 仍不开放（市场与场景属 1.3.3）；外部控制台 / 只读 / 未确认宿主的判定不变。收紧口径：`rescue=off` 时 `repair` 主题关闭（`fixProfile` / `repairHarness` 被拒）且 `quarantine` 关闭，但 `restartHarness` 走 `delegate` 门控、不重复断言 `engine`，**手动重启指引仍可用**；`packages=off` 时 `delegate='disabled'`，`installBundle` / `fixProfile` / `repairHarness` / `restartHarness` 与自更新委托一并被拒；`selfUpdate=off` 仍关自更新主题。
+- **新增的桌面委托 RPC**：`inspectInstall`（只读）、`installBundle`、`cancelInstall`、`selfUpdatePrepare`、`selfUpdateTest`、`selfUpdateDecide`、`fixProfile`、`repairHarness`、`restartHarness`。仍被拒绝的写入口：`resetToggles`、`undoOperation`、`setSources`、`setSourceOverride`、`setUpdateConfig`、`setRescueConfig`、`checkDownloads`（`desktop`）；`scenarioSave`、`marketSearch` 等（`later`）。
+- 版本口径：README / README.en / 策略与配置 / 1.3.x 方针 / 版本与轨道 / 自更新 / RESCUE / 能力总览 / COMPATIBILITY / FAQ / docs 索引与本说明统一到 `1.3.2-rc.2`；`status.json` 的 `working.version` 同步（`generatedAt` 2026-12-28）。
+
+### Fixed · 修复
+
+- **verifyProfile 在真 Electron 误报 4 个官方 bundle「不可解析」**：Electron 的 fs 把 `app.asar` 当虚拟目录（statSync 报目录、openSync ENOENT）。`lib/desktop-runtime.mjs` 新增 `openArchiveFile`（临时 `process.noAsar=true` 再 openSync）与 `statArchiveFile`；`readArchiveEntry` / `resolveBundleFromDesktop` 在真 Electron 下可读 `app.asar` 内官方 bundle。`electron-run-as-node` 只读复验（`evidence-1.3.2-rc.2/smoke-electron-rescue-asar.mjs`）：4 个 bundle resolve 全为 true；`verifyProfile(真 desktop profile) = {ok:true, issues:[]}`；diagnostics 的 app.asar 项由 null 转正常。`verifyProfileNow` 同步 preflight：跳过 patch 中已 `disabled: true` 的 bundle；`resetToggles` 桌面硬拒绝（`code:'desktop'`）；`desktopFixProfile` 对官方 `management-required` 改为 `manual` 指引（不绕过官方锁）。
+- **`mkt-*` 条目停用/隔离报 unaddressable**：`lib/index.js` 新增 `officialReadOnlyReason(manager, entryId)`：先调官方 `listPlugins()` 判 `readOnlyReason`（`management-required` / `unaddressable`）；`setEnabled` / `quarantine` / `repairHarness` 命中则 `skipped` + 中文指引（不调用 `setPluginEnabled`，不再报失败）；`listPlugins` 抛错时 fail-open 交回官方判定。delegated 页与救援卡片里 `entryId` 以 `mkt-` 开头的条目不显示启停按钮，改显示「由插件市场托管（无官方写地址）」（i18n `delegatedMarketManaged` / `delegatedMarketManagedHint`）。
+- **delegated 桌面更新补回隔离预演**（用户反馈「更新隔离预演被阉割了」）：`dd13-runtime.desktopDelegated` 加入 `modShadowTest`（仍走 `delegate` 能力；`packages=off` / 锁 / manager 缺失仍拒）；`shadow-boot.mjs` 认桌面内置引擎（`DSH_INSTALL_DIR` → app.asar 内 `@deepseek-ai/dsh/lib/bin.js`，子进程透传 `ELECTRON_RUN_AS_NODE=1`）。delegated 页「更新」→「预演并更新」→ `modShadowTest` → pass 后才出现「立即更新」。host 侧 `desktopUpdateRehearsalGate`：无「同包 + 同目标版本 + 未过期（10 分钟）」pass 记录 → `status:"failed"`, `code:"rehearsal-required"`，不调官方 `updateBundle`；pass 由 `runShadowBootTest` 在 `state==="pass"` 时登记、更新成功后消耗。`desktopLatestTarget` / `desktopUpdateTarget` 让预演与真正更新共用同一目标版本解析。delegated 页无批量勾选：逐包固定 `single`；web 的 combined/full 不受影响；host `modShadowTest` 本身兼容 desktop combined/full。
+- 事实记录：用户点更新 `@240xu/dsh-message-ops`（0.80.7→0.80.22，当时走的是未修前的官方 `updateBundle` 直更）后出现 `webserver: duplicate exact route "/api/message-ops/messages"`；该包已从真机 profile 的依赖与 bundles 中移除（非本仓库代码）。**1.3.2-rc.2 没有、也不包含这个第三方插件。**
+- 文档：`docs/1.3.x版本目标与大方针.md` §4.5 1.3.3 新增「web UI 管理器多子包聚合成一张卡片」（用户 2026-12-28 要求，1.3.2 不做）；§4.4 记用户 2026-12-29 口径：**1.3.2 还剩下官方可选包管理（变相夺舍官方插件页）、回滚与场景没做，期望 ≥90% 体验和 web 看齐 → 本批只发 1.3.2-rc 预发布（next），不标 latest**。README / `docs/能力总览.md` 补上述委托能力。
+
+> 完整发布说明：[`docs/releases/1.3.2-rc.2.md`](docs/releases/1.3.2-rc.2.md)
+
 ## [1.3.2-rc.1] - 2026-12-28（预发布）
 
 > 预发布：本版只投 npm `next`；semver 低于正式版 `1.3.2`，`latest` 仍为已发布的 `1.3.1`，`desktop` 通道仍为 `1.2.3-desktop.1`。 装法：`dsh plugin --profile web add dsh-drydock@next`（或显式 `dsh-drydock@1.3.2-rc.1` / 离线 tgz `dsh-drydock-1.3.2-rc.1.tgz`）；桌面形态请在应用内插件页安装同一版本，或把 desktop profile 的…

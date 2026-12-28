@@ -75,8 +75,11 @@ const read = (h) => readFileSync(join(h.dir,'package.json'),'utf8')
     assert.equal(view.code,'ok')
     assert.equal(view.capabilities.delegate.allow,true)
     assert.equal(view.capabilities.quarantine.allow,true)
-    for(const k of ['local','repair','selfUpdate','market','scenarios']) assert.equal(view.capabilities[k].allow,false,k)
-    assert.equal(view.capabilities.selfUpdate.code,'later')
+    for(const k of ['local','engine','market','scenarios']) assert.equal(view.capabilities[k].allow,false,k)
+    // 1.3.2-rc.2：桌面 delegated 下安全救援（repair）与自更新（selfUpdate）已开放；engine/local 仍拒绝。
+    assert.equal(view.capabilities.repair.allow,true)
+    assert.equal(view.capabilities.selfUpdate.allow,true)
+    assert.equal(view.capabilities.engine.code,'desktop')
     assert.equal(view.capabilities.market.code,'later')
     // 真实走一遍 Typert 输入/输出 codec：EntryId、boolean 与返回条目形状都必须过线。
     const off=await h.rpc('setEnabled','p1',false)
@@ -169,12 +172,23 @@ const read = (h) => readFileSync(join(h.dir,'package.json'),'utf8')
     for(const [name,code,args] of [
       ['resetToggles','desktop',[]], ['undoOperation','desktop',['id']], ['setSources','desktop',[[null]]],
       ['setSourceOverride','desktop',['demo-a',null]], ['setUpdateConfig','desktop',[{rehearsal:'single'}]],
-      ['setRescueConfig','desktop',[{autoQuarantine:true}]], ['fixProfile','desktop',[]],
-      ['repairHarness','desktop',[]], ['restartHarness','desktop',[]], ['checkDownloads','desktop',[]],
-      ['selfUpdatePrepare','later',[]], ['scenarioSave','later',['工作']], ['marketSearch','later',['q']]
+      ['setRescueConfig','desktop',[{autoQuarantine:true}]], ['checkDownloads','desktop',[]],
+      ['scenarioSave','later',['工作']], ['marketSearch','later',['q']]
     ]) {
       await assert.rejects(async()=>h.host[name](...args), e=>e.code===code, `${name} should be denied with ${code}`)
     }
+    // 1.3.2-rc.2：fixProfile / repairHarness / restartHarness 已加入桌面委托 —— 健康 profile 上走安全分支，不写文件、不 spawn。
+    const restart=await h.rpc('restartHarness')
+    assert.equal(restart.accepted,false)
+    assert.equal(restart.manual,true)
+    assert.match(restart.message,/系统托盘/)
+    const fixed=await h.rpc('fixProfile')
+    assert.equal(fixed.ok,true)
+    assert.equal(fixed.actions[0].action,'none')
+    const repaired=await h.rpc('repairHarness')
+    assert.ok(repaired.actions.some((a)=>a.action==='clear-cache'))
+    assert.equal(typeof repaired.restartCommand,'string')
+    assert.match(repaired.restartCommand,/系统托盘/)
     assert.equal(read(h),before)
     // 只读入口仍可用
     const diag=await h.rpc('diagnose')

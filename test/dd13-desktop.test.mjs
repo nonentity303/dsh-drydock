@@ -3,11 +3,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+	cancelItem,
 	describeChange,
 	describeManagementError,
 	describeThrown,
 	failedChange,
 	hasDesktopManager,
+	installItem,
+	inspectError,
+	inspectItem,
 	quarantineItem,
 	setEnabledItem,
 	uninstallItem,
@@ -172,4 +176,111 @@ test('hasDesktopManager requires the four delegation methods and rejects non-obj
 		assert.equal(hasDesktopManager(partial), false, key)
 	}
 	for (const bad of [null, undefined, 'x', 42, {}]) assert.equal(hasDesktopManager(bad), false)
+})
+
+// ---- 1.3.2-rc.2（A）：安装委托映射（inspectItem / installItem / cancelItem）----
+test('inspectItem maps accepted / refused / malformed inspections without treating unknown as installable', () => {
+	const ok = inspectItem('demo', { status: 'accepted', kind: 'registry', name: 'demo', version: '1.2.3', description: 'desc', bundle: true, registry: null })
+	assert.equal(ok.ok, true)
+	assert.equal(ok.status, 'accepted')
+	assert.equal(ok.spec, 'demo')
+	assert.equal(ok.kind, 'registry')
+	assert.equal(ok.name, 'demo')
+	assert.equal(ok.version, '1.2.3')
+	assert.equal(ok.description, 'desc')
+	assert.equal(ok.bundle, true)
+	assert.equal(ok.problem, null)
+	assert.equal(ok.reason, null)
+	assert.match(ok.message, /demo@1\.2\.3/)
+	// git / tarball：官方只给 form 不给 name/version，bundle=null → 仍 accepted，文案说明安装时才确认。
+	const formOnly = inspectItem('github:owner/repo', { status: 'accepted', kind: 'git', bundle: null, registry: null })
+	assert.equal(formOnly.ok, true)
+	assert.equal(formOnly.kind, 'git')
+	assert.equal(formOnly.name, null)
+	assert.equal(formOnly.version, null)
+	assert.equal(formOnly.bundle, null)
+	assert.match(formOnly.message, /安装时才会确认/)
+	const refused = inspectItem('x', { status: 'refused', problem: 'not-a-bundle', reason: 'no dsh.bundle' })
+	assert.equal(refused.ok, false)
+	assert.equal(refused.status, 'refused')
+	assert.equal(refused.problem, 'not-a-bundle')
+	assert.equal(refused.reason, 'no dsh.bundle')
+	assert.match(refused.message, /不是可安装的 DSH 插件/)
+	assert.match(refused.message, /no dsh\.bundle/)
+	const unknownProblem = inspectItem('x', { status: 'refused', problem: 'brand-new', reason: '' })
+	assert.equal(unknownProblem.ok, false)
+	assert.equal(unknownProblem.problem, 'brand-new')
+	assert.match(unknownProblem.message, /brand-new/)
+	const blank = inspectItem('x', null)
+	assert.equal(blank.ok, false)
+	assert.equal(blank.status, 'error')
+	assert.equal(blank.spec, 'x')
+	const weird = inspectItem('x', { status: 'whatever' })
+	assert.equal(weird.ok, false)
+	assert.equal(weird.status, 'error')
+	const error = inspectError('x', new Error('registry timeout'))
+	assert.equal(error.ok, false)
+	assert.equal(error.status, 'error')
+	assert.match(error.message, /registry timeout/)
+	const coded = inspectError('x', Object.assign(new Error('官方插件管理器不可用'), { code: 'manager' }))
+	assert.equal(coded.status, 'error')
+	assert.match(coded.message, /官方插件管理器不可用/)
+})
+
+test('installItem maps ChangeResult to PluginManagerInstallResult and keeps pendingBuilds guidance', () => {
+	const ok = installItem('demo', { changed: true, application: 'applied', bundle: 'demo-pkg', version: '1.2.3' })
+	assert.deepEqual(ok, { ok: true, status: 'installed', code: 'applied', message: '已安装 demo-pkg@1.2.3。', packageName: 'demo-pkg', version: '1.2.3', pendingBuilds: [] })
+	const restart = installItem('demo', { changed: true, application: 'restart-required', restartReason: 'no-hmr', bundle: 'demo-pkg', version: '1.2.3' })
+	assert.equal(restart.status, 'restart-required')
+	assert.equal(restart.ok, true)
+	assert.equal(restart.code, 'restart-required')
+	assert.match(restart.message, /重启桌面应用后生效/)
+	assert.equal(restart.packageName, 'demo-pkg')
+	assert.equal(restart.version, '1.2.3')
+	const cancelled = installItem('demo', { changed: false, application: 'cancelled' })
+	assert.equal(cancelled.status, 'cancelled')
+	assert.equal(cancelled.ok, false)
+	assert.equal(cancelled.code, 'cancelled')
+	assert.match(cancelled.message, /取消/)
+	const failed = installItem('demo', { changed: false, application: 'failed', error: { code: 'incompatible-version', diagnostic: 'dsh 0.2' } })
+	assert.equal(failed.status, 'failed')
+	assert.equal(failed.ok, false)
+	assert.equal(failed.code, 'incompatible-version')
+	assert.match(failed.message, /不兼容/)
+	assert.match(failed.message, /dsh 0\.2/)
+	const pending = installItem('demo', { changed: false, application: 'failed', error: { code: 'operation-error', diagnostic: 'pnpm exit 1' }, pendingBuilds: ['esbuild', '@scope/native', 42, ''] })
+	assert.equal(pending.status, 'failed')
+	assert.deepEqual(pending.pendingBuilds, ['esbuild', '@scope/native'])
+	assert.match(pending.message, /需要在界面确认允许构建脚本后重试/)
+	assert.match(pending.message, /pnpm exit 1/)
+	const malformed = installItem('demo', undefined)
+	assert.equal(malformed.status, 'failed')
+	assert.equal(malformed.code, 'operation-error')
+	assert.deepEqual(malformed.pendingBuilds, [])
+	// overridden：官方已持久化（可能被更高优先级覆盖）→ 仍算 installed，code 保留 overridden 与提示。
+	const overridden = installItem('demo', { changed: true, application: 'overridden', bundle: 'demo-pkg', version: '1.2.3' })
+	assert.equal(overridden.ok, true)
+	assert.equal(overridden.status, 'installed')
+	assert.equal(overridden.code, 'overridden')
+	assert.match(overridden.message, /覆盖/)
+})
+
+test('cancelItem accepts the official {status} object and legacy strings; maps failed states to ok:false', () => {
+	for (const input of [{ status: 'cancelled' }, 'cancelled']) {
+		const r = cancelItem(input)
+		assert.equal(r.ok, true)
+		assert.equal(r.status, 'cancelled')
+		assert.match(r.message, /取消/)
+	}
+	for (const status of ['too-late', 'not-running']) {
+		for (const input of [{ status }, status]) {
+			const r = cancelItem(input)
+			assert.equal(r.ok, false)
+			assert.equal(r.status, status)
+			assert.ok(typeof r.message === 'string' && r.message.length > 0)
+		}
+	}
+	assert.equal(cancelItem(null).status, 'failed')
+	assert.equal(cancelItem({ status: 'bogus' }).ok, false)
+	assert.equal(cancelItem(undefined).status, 'failed')
 })

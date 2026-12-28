@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {join,dirname} from 'node:path'
 import {writeFileSync,readFileSync,readdirSync,mkdirSync,rmSync} from 'node:fs'
 import {parseIni,editIni,resolvePolicy,decide,assertCapability,port,isName} from '../lib/dd13-policy.mjs'
-import {getPolicy,paths,savePolicy,profiles} from '../lib/dd13-config.mjs'
+import {getPolicy,paths,savePolicy,profiles,identity} from '../lib/dd13-config.mjs'
 import {createRuntime,consolePolicy} from '../lib/dd13-runtime.mjs'
 import {profile} from './dd13-fixture.mjs'
 const ini = s=>'[drydock]\n'+s+'\n'
@@ -60,17 +60,17 @@ test('known official profiles only, no INI override of facts',()=>{
     assert.equal(view.capabilities.engine.allow,false)
   }
 })
-test('1.3.1 desktop delegation opens only with a verified manager contract; optional batches stay later',()=>{
+test('1.3.2 desktop delegation: delegate/quarantine/repair/selfUpdate open only with a verified manager contract; market/scenarios stay later',()=>{
   const base={verified:true,probe:'ok',locked:false,form:'desktop',manager:true}
   const policy=resolvePolicy({global:ini('mode=auto')})
   const view=decide(policy,base)
   assert.equal(view.mode,'delegated')
   assert.equal(view.adapter,'official-desktop')
-  for(const k of ['delegate','quarantine']) assert.equal(view.capabilities[k].allow,true,k)
-  for(const k of ['local','repair','selfUpdate','market','scenarios']) {
+  for(const k of ['delegate','quarantine','repair','selfUpdate']) assert.equal(view.capabilities[k].allow,true,k)
+  for(const k of ['local','engine','market','scenarios']) {
     assert.equal(view.capabilities[k].allow,false,k)
   }
-  assert.equal(view.capabilities.selfUpdate.code,'later')
+  assert.equal(view.capabilities.engine.code,'desktop')
   assert.equal(view.capabilities.market.code,'later')
   assert.equal(view.capabilities.scenarios.code,'later')
   assert.equal(view.capabilities.inspect.allow,true)
@@ -80,31 +80,49 @@ test('1.3.1 desktop delegation opens only with a verified manager contract; opti
     assert.equal(missing.mode,'read-only')
     assert.equal(missing.capabilities.delegate.code,'manager')
     assert.equal(missing.capabilities.quarantine.allow,false)
+    assert.equal(missing.capabilities.repair.code,'manager')
+    assert.equal(missing.capabilities.selfUpdate.code,'manager')
   }
   // safe / bad-config / pending / failed / unverified / locked 都不能被委托绕过。
   for(const bad of [{mode:'safe'},{probe:'pending'},{probe:'failed'},{verified:false},{locked:true}]) {
     const v=decide(resolvePolicy({global:ini(bad.mode?`mode=${bad.mode}`:'mode=auto')}),{...base,...bad})
     assert.equal(v.capabilities.delegate.allow,false,JSON.stringify(bad))
     assert.equal(v.capabilities.quarantine.allow,false,JSON.stringify(bad))
+    assert.equal(v.capabilities.repair.allow,false,JSON.stringify(bad))
+    assert.equal(v.capabilities.selfUpdate.allow,false,JSON.stringify(bad))
     assert.equal(v.mode,'read-only',JSON.stringify(bad))
   }
   const mismatch=decide(resolvePolicy({global:ini('mode=web')}),base)
   assert.equal(mismatch.capabilities.delegate.allow,false)
-  // packages=off 关闭委托动作；rescue=off 只关闭隔离，不关掉普通包操作。
+  assert.equal(mismatch.capabilities.repair.allow,false)
+  assert.equal(mismatch.capabilities.selfUpdate.allow,false)
+  // packages=off 关闭委托动作；rescue=off 关闭隔离与安全救援；selfUpdate=off 只关自更新。
   const packagesOff=decide(resolvePolicy({global:ini('packages=off')}),base)
   assert.equal(packagesOff.capabilities.delegate.code,'disabled')
   assert.equal(packagesOff.capabilities.quarantine.allow,false)
+  // repair 能力本身只看 base/rescue/manager；桌面入口仍要过 delegate 门（packages=off → delegate disabled，调用被拒）。
+  assert.equal(packagesOff.capabilities.delegate.code,'disabled')
+  assert.equal(packagesOff.capabilities.selfUpdate.allow,false)
   const rescueOff=decide(resolvePolicy({global:ini('rescue=off')}),base)
   assert.equal(rescueOff.capabilities.quarantine.code,'disabled')
+  assert.equal(rescueOff.capabilities.repair.code,'disabled')
+  assert.equal(rescueOff.capabilities.selfUpdate.allow,true)
   assert.equal(rescueOff.capabilities.delegate.allow,true)
+  const selfUpdateOff=decide(resolvePolicy({global:ini('selfUpdate=off')}),base)
+  assert.equal(selfUpdateOff.capabilities.selfUpdate.code,'disabled')
+  assert.equal(selfUpdateOff.capabilities.repair.allow,true)
+  assert.equal(selfUpdateOff.capabilities.delegate.allow,true)
   // 外部控制器（console）上的 desktop 不能借 consolePolicy 连运行中的桌面服务；只有 repair 在已停机时才放行。
   const offline=decide(policy,{...base,surface:'console',running:false})
   assert.equal(offline.capabilities.repair.allow,true)
   assert.equal(offline.capabilities.engine.allow,false)
   assert.equal(offline.capabilities.delegate.allow,false)
+  assert.equal(offline.capabilities.selfUpdate.allow,false)
+  assert.equal(offline.capabilities.selfUpdate.code,'outside')
   const online=decide(policy,{...base,surface:'console',running:true})
   assert.equal(online.capabilities.repair.allow,false)
   assert.equal(online.capabilities.delegate.allow,false)
+  assert.equal(online.capabilities.selfUpdate.allow,false)
 })
 test('failed commit leaves original intact, stale writes and accidental overwrite refused',t=>{
   const {loc}=layout(t)
@@ -179,6 +197,18 @@ test('runtime re-probes when startedBundles changes and refuses stale-ok access 
   await rt.ready
   assert.equal(rt.current().code,'ok')
   assert.equal(rt.snapshot().probe.full,true)
+})
+// 1.3.2-rc.2 真机修复：Electron 的 asar 里 stat().ino 每次调用递增 → 若把 ino 放进指纹，
+// 真机 current() 每次都会判「指纹变了」→ pending → 只读，委托页永远起不来。
+// 断言：identity 只由 size/mtime/ctime 组成（无 ino），同文件重复读取稳定，文件变了就变。
+test('identity excludes ino so Electron asar anchors have a stable fingerprint',async t=>{
+  const {dir}=layout(t)
+  const file=join(dir,'package.json')
+  const a=identity(file)
+  assert.equal(a.split(':').length,3)
+  assert.equal(identity(file),a)
+  writeFileSync(file,JSON.stringify({name:'changed',private:true,dependencies:{}}))
+  assert.notEqual(identity(file),a)
 })
 test('timeout is bounded and late evidence cannot grant access',async t=>{
   const {ctx,dir}=layout(t)

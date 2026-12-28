@@ -46,6 +46,15 @@ for(const form of ['web','desktop','community']) {
     }
     for(const method of Object.keys(mutations)){
       assert.equal(typeof h.host[method],'function')
+      if (form === 'desktop' && method === 'cancelInstall') {
+        // 1.3.2-rc.2（B-1）：桌面 cancelInstall 绕过 await ready/总闸（安装持锁时也要能取消）→
+        // 管理器缺失时不 reject，而是方法体内 catch 返回 failed 结果（见 test-desktop-install-delegation）。
+        const cancelled = await h.rpc('cancelInstall', 'probe')
+        assert.equal(cancelled.ok, false)
+        assert.equal(cancelled.status, 'failed')
+        assert.match(cancelled.message, /官方插件管理器不可用/)
+        continue
+      }
       await assert.rejects(async()=>h.host[method](),e=>!!e.code && e.code!=='ERR_ASSERTION',method)
     }
     assert.equal(readFileSync(file,'utf8'),before)

@@ -38,6 +38,7 @@
 | `doctor` 报告、兼容门禁、补丁清点 | [兼容门禁-reviewed-hosts.md](兼容门禁-reviewed-hosts.md) · [补丁清点与升级.md](补丁清点与升级.md) |
 | 桌面形态能力门控 / 模块剥离 | [环境自适应与剥离.md](环境自适应与剥离.md) · [宿主描述与桌面消歧.md](宿主描述与桌面消歧.md) |
 | **1.3.1 策略与能力分流（INI / 探测 / drydock-policy）** | [策略与配置.md](策略与配置.md) |
+| **1.3.2 桌面委托（包安装 / 自更新 / 安全救援）** | [策略与配置.md](策略与配置.md) · [releases/1.3.2-rc.2.md](releases/1.3.2-rc.2.md) |
 
 ## 3. 开发与发布
 
@@ -76,9 +77,13 @@ node test/test-bundle.mjs   # 构建产物契约
 npm test               # 全量契约/单元/集成（离线）
 ```
 
+## 1.3.2-rc.2（本地候选，未发布）
+
+[变更](releases/1.3.2-rc.2.md) —— 1.3.2 桌面功能主干（P7 核心）补齐：桌面包安装委托（`inspectInstall` / `installBundle` / `cancelInstall`，构建脚本待批准须显式确认后重试）、桌面自更新委托（`selfUpdate` 开放；桌面跟核心 `latest`；「现在」走官方 `updateBundle('dsh-drydock', version)`，仅 registry 来源；失败由官方恢复旧版）、桌面安全救援（`repair` 开放；`fixProfile` / `repairHarness` 只经官方停用坏 bundle / 失败条目，`restartHarness` 只给手动重启指引；不写文件、不 spawn pnpm、不杀/拉 Electron）。本地候选，未发布；待用户复核。市场 / 场景属 1.3.3。
+
 ## 1.3.2-rc.1（预发布候选，只投 `next`）
 
-[变更](releases/1.3.2-rc.1.md) —— 1.3.2 桌面功能主干（P7 核心）的首个候选：修复 1.3.1 桌面委托主页面漏注册（侧边栏用自有 `drydock-plugins` id + `main` key 追加「插件管理」，不占官方 `plugins`；首帧加载占位），并恢复版本/文档与方针一致（1.3.1 = 策略与能力分流）。委托范围限启停/更新/卸载/官方 bundle 开关与版本豁免；包安装、自更新、桌面安全救援尚未完成，留给正式 1.3.2。
+[变更](releases/1.3.2-rc.1.md) —— 1.3.2 桌面功能主干（P7 核心）的首个候选：修复 1.3.1 桌面委托主页面漏注册（侧边栏用自有 `drydock-plugins` id + `main` key 追加「插件管理」，不占官方 `plugins`；首帧加载占位），并恢复版本/文档与方针一致（1.3.1 = 策略与能力分流）。委托范围限启停/更新/卸载/官方 bundle 开关与版本豁免（当时尚未包含包安装、自更新、桌面安全救援；三项已在 1.3.2-rc.2 补齐）。
 
 ## 1.3.1（已发布 `latest`，2026-12-27）
 

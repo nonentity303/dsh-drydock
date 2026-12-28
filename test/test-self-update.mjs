@@ -5,7 +5,7 @@
  * 覆盖的"红线"（每条都对应一个真实事故可能性）：
  *   ① 只认 https + SRI 摘要；名字不符 / 无摘要 / http 一律拒（CWE-494 同族）
  *   ② 不做降级（除显式 allowDowngrade）；同版本判 up-to-date，不重复下载
- *   ③ 通道靠 dist-tag 选：web→latest、desktop→desktop（形态未知按 web，宁可不更新）
+ *   ③ 通道靠 dist-tag 选：1.3.x 起 web 与 desktop 都跟核心 latest（desktop 通道是 1.2.x 旧件；形态未知也按 latest）
  *   ④ 本地 tgz 必须显式确认；确认后状态标 source=local-file（明写"未经权威源比对"）
  *   ⑤ 桌面形态**不自己装**（profile 由 Electron 独占）→ 只提示，不给 --now
  *   ⑥ worker 顺序固定：停引擎 → 装 → 健康检查 → 重启；任一步失败必须回滚并落 failed
@@ -105,8 +105,8 @@ const goodPackument = packument(
 );
 
 // ── ① 通道与能力 ──────────────────────────────────────────
-await verify("通道 → dist-tag：web=latest / desktop=desktop / unknown=latest", () => {
-	eq([distTagForForm("web"), distTagForForm("desktop"), distTagForForm("unknown"), distTagForForm("x")], ["latest", "desktop", "latest", "latest"], "映射");
+await verify("通道 → dist-tag：1.3.x 起 web=latest / desktop=latest / unknown=latest（desktop 通道是旧件）", () => {
+	eq([distTagForForm("web"), distTagForForm("desktop"), distTagForForm("unknown"), distTagForForm("x")], ["latest", "latest", "latest", "latest"], "映射");
 });
 
 await verify("只有 web 形态允许自己装（桌面 profile 由 Electron 独占）", () => {
@@ -120,7 +120,7 @@ await verify("名字不符 → name-mismatch（防同名镜像/拼写劫持）",
 });
 
 await verify("通道没有对应 dist-tag → no-channel-version（不猜版本）", () => {
-	const p = packument({ "1.2.0": "https://x/y.tgz" }, { latest: "1.2.0" });
+	const p = packument({ "1.2.0": "https://x/y.tgz" }, { next: "1.2.0" });
 	const r = evaluateCandidate({ name: NAME, currentVersion: "1.0.0", form: "desktop", packument: p });
 	eq(r.code, "no-channel-version", "code");
 });
@@ -141,18 +141,18 @@ await verify("同版本 → up-to-date（不重复下载）", () => {
 });
 
 await verify("降级默认拒绝；allowDowngrade 才放行", () => {
-	const refused = evaluateCandidate({ name: NAME, currentVersion: "1.2.0", form: "desktop", packument: goodPackument });
+	const refused = evaluateCandidate({ name: NAME, currentVersion: "2.0.0", form: "web", packument: goodPackument });
 	eq(refused.code, "downgrade-refused", "code");
-	const allowed = evaluateCandidate({ name: NAME, currentVersion: "1.2.0", form: "desktop", packument: goodPackument, allowDowngrade: true });
+	const allowed = evaluateCandidate({ name: NAME, currentVersion: "2.0.0", form: "web", packument: goodPackument, allowDowngrade: true });
 	eq(allowed.ok, true, "ok");
-	eq(allowed.target.version, "1.1.0-desktop.3", "target");
+	eq(allowed.target.version, "1.2.0", "target");
 });
 
-await verify("正常更新：web 通道取 latest，desktop 通道取 desktop", () => {
+await verify("正常更新：1.3.x 起 web 与 desktop 都取 latest 通道", () => {
 	const web = evaluateCandidate({ name: NAME, currentVersion: "1.1.0-desktop.1", form: "web", packument: goodPackument });
 	eq([web.ok, web.target.version, web.channel], [true, "1.2.0", "latest"], "web");
 	const desk = evaluateCandidate({ name: NAME, currentVersion: "1.1.0-desktop.1", form: "desktop", packument: goodPackument });
-	eq([desk.ok, desk.target.version, desk.channel], [true, "1.1.0-desktop.3", "desktop"], "desktop");
+	eq([desk.ok, desk.target.version, desk.channel], [true, "1.2.0", "latest"], "desktop");
 });
 
 // ── ③ 查源（注入 getJson，断言只走 https + 名字编码）─────

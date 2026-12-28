@@ -1,6 +1,6 @@
 # 常见问题与排错（docs/FAQ.md）
 
-> 适用版本：**dsh-drydock 1.3.0（web 正式版 / `latest` 通道；实测宿主 0.2.2-rc.5 与 0.3.0-rc.2 / 0.3.0-rc.5 web）**。通道口径：`latest` = **1.3.0**（含 0.3 适配）、`next` = **1.3.1-rc.1**（2026-12-26 已发布，含 0.3 适配，0.3.0-rc.1 起（实测 0.3.0-rc.2））、桌面通道 `desktop` = **1.2.3-desktop.1**（不含 0.3）。安装细节见 [INSTALL.md](INSTALL.md)；升级 0.3 先看下方「0.3 升级前检查清单」；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。**1.3.1-rc.1 的 INI 策略、只读基线与诊断 CLI 见 [策略与配置.md](策略与配置.md)。**
+> 适用版本：**dsh-drydock 1.3.2-rc.2**（工作副本 / 本地候选，尚未发布；`latest` 为已发布的 1.3.1；实测宿主 0.2.2-rc.5 与 0.3.0-rc.2 / 0.3.0-rc.5 web）。通道口径：`latest` = **1.3.1**（含 0.3 适配与 INI 策略/能力分流）、`next` = **1.3.2-rc.1**（已发布；委托入口注册修复）、工作副本 **1.3.2-rc.2**（本地候选，新增包安装 / 自更新 / 安全救援委托）、桌面通道 `desktop` = **1.2.3-desktop.1**（不含 0.3；1.3.x 起桌面用户使用核心 `latest` / 显式版本号，自更新也跟核心 `latest`）。安装细节见 [INSTALL.md](INSTALL.md)；升级 0.3 先看下方「0.3 升级前检查清单」；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。**INI 策略、桌面能力分流与诊断 CLI 见 [策略与配置.md](策略与配置.md)。**
 
 ## 一、安装与升级
 
@@ -25,7 +25,7 @@
 3. **装 drydock 的 0.3 适配版**：`dsh plugin --profile web add dsh-drydock@1.3.0`（正式版 `latest` 已含 0.3 适配；显式版本号不受 24 小时冷静期影响；也可用 `dsh-drydock@next`）。**1.2.x（含 1.2.6）不含 0.3**（`engines.dsh` 上界仍 `<0.3.0-0`）；也不要对 1.2.x 用 `compatibility.json` / `dsh plugin --profile web allow-version` 强行豁免当作已适配。
 4. **再升 DSH 引擎**：1.3.0 的 `engines.dsh` 区间为 `>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`，覆盖 0.3.0-rc.1 起。
 
-**实测范围（只写已验证的）**：0.3 适配在 **0.3.0-rc.2 与 0.3.0-rc.5 的 web 形态**做过隔离 canary 实测（rc.5：drydock 1.3.0 候选未豁免 add 成功、动态断言 pass、`/?token` 登录后 200、`/rescue` 未登录 401 → 带 `dsh-auth-*` cookie 200、`client.js` 200；snapshot 与 16 条只读 RPC 全部 `200 ok:true`；rc.5 与 rc.2 的官方 bundle 清单逐项一致）；旧版 **0.2.2-rc.5 web** 仍兼容。0.3.0-rc.1 按用户反馈纳入 `engines.dsh` 与复核行区间（`>=0.3.0-rc.1`），但**未单独实测**。**未覆盖**：0.3 桌面形态（**不写 desktop 0.3 行**）、0.3.0-rc.1、0.3 稳定版、0.3.0-rc.5 之外未逐一实测的 rc。
+**实测范围（只写已验证的）**：0.3 适配在 **0.3.0-rc.2 与 0.3.0-rc.5 的 web 形态**做过隔离 canary 实测（rc.5：drydock 1.3.0 候选未豁免 add 成功、动态断言 pass、`/?token` 登录后 200、`/rescue` 未登录 401 → 带 `dsh-auth-*` cookie 200、`client.js` 200；snapshot 与 16 条只读 RPC 全部 `200 ok:true`；rc.5 与 rc.2 的官方 bundle 清单逐项一致）；旧版 **0.2.2-rc.5 web** 仍兼容。0.3.0-rc.1 按用户反馈纳入 `engines.dsh` 与复核行区间（`>=0.3.0-rc.1`），但**未单独实测**。**未覆盖**：0.2.2-rc.5 桌面、0.3 桌面真实 Electron 窗口、0.3.0-rc.1、0.3 稳定版、0.3.0-rc.5 之外未逐一实测的 rc。0.3 桌面形态自 1.3.2-rc.1 起经官方 `pluginManager` 委托：0.3.0-rc.5 桌面隔离实测覆盖委托后端与 rc.2 的包安装（`inspectInstall` accepted → `installBundle` 真实安装 `dsh-whale-widget@0.4.3` → `uninstallPackages` removed → 恢复逐字节一致）、`fixProfile`（注入不存在的 bundle → verify ok）、`marketSearch`/`scenarioSave` 被拒 `later`、锁文件存在时 `policyStatus` read-only / `locked` 且 `setEnabled` 被拒 `locked`；真实 Electron 人工点击、桌面自更新 `updateBundle` 的正向真实网络路径（仅夹具）、`pendingBuilds` 批准重试与中途取消的真实成功路径（取消链路由夹具补测）未测。
 
 **升级后 drydock 不见了 / 引擎起不来**：先开 **3081** `http://127.0.0.1:3081/`（独立进程，0.3 下仍可用）→ 自检 → 修复 → 启动；0.3 的 3080 `/rescue` 需先登录引擎（未登录 401，带 `dsh-auth-*` cookie 后 200）；看 `<DSH_HOME>/logs/web.log`，或跑 `npx dsh-drydock-doctor` 离线诊断。兼容复核表见 [COMPATIBILITY.md](COMPATIBILITY.md) §二。
 
@@ -37,6 +37,9 @@
 | **3081 禁用/启用后，3080 的列表里找不到/多出来** | 3080 与 3081 兜底页**共用同一个 profile**，而引擎**只在启动时**读配置（dsh 引擎没有文件监听）。所以：① 任何一页的开关都要**重启引擎**才收敛；② 每次启动前会跟"上次成功启动"比对配置，有变化会写进日志并在 3081 兜底页顶部显示「与上次启动相比的配置变更」（区分"管理台改的"与"未经管理台的改动"）；③ 两页的成员与分区现在同源：3080 也会把"装了但没启用"的插件显示成只读行，并指向 3081 去启用 |
 | 列表分区和我认知的不一样 | 1.0 起按来源三分区（核心组件 / 引擎内置组件 / 用户插件）；「推荐」只是行内标签，不再是分区 |
 | 想禁用管理器自己 | 3080 界面内**不可自禁**：去 `http://127.0.0.1:3081/plugins`（独立于引擎存活）或用 `dsh plugin remove`；3080 内允许的是**卸载**（额外警告路径，自动清理自启） |
+| 桌面版（delegated）怎么装插件 | 进桌面侧边栏 drydock 自有的「插件管理」入口 →「安装插件」区：输入 npm 包名 / 本地 tgz 或目录路径 / Git 地址 →「检查」（`inspectInstall`，只读）→ 检查通过才可「安装」。实际由官方 `pluginManager.installBundle` 执行（drydock 不跑 pnpm、不直接改 profile 清单）；`./`、`../` 与 `file:` / `link:` 后的相对路径相对当前 profile 目录（典型 `~/.dsh/profiles/desktop`）解析，建议填写绝对路径；盘符 / 绝对路径原样使用。若官方返回待批准的 pnpm 构建脚本，界面会列出脚本，需你显式点「允许这些脚本并重试」（不会自动批准）；安装中可取消（`cancelInstall`）。官方写锁（`package.json.lock`）存在时只读拒绝；结果可能是 installed / restart-required（需重启）/ failed / cancelled |
+| 桌面版（delegated）自更新怎么走 | 1.3.2-rc.2 起 `selfUpdate` 开放：「预演并更新」仍在隔离环境预演并暂存（`selfUpdatePrepare` → CLI `--fetch`），点「安装并重启」则改走官方 `updateBundle('dsh-drydock', 目标版本)`（不再跑 CLI `--now`）。**仅 registry 来源的 bundle 可更新**；本地 tgz 装的 drydock 请到官方插件页重新安装。失败由官方自动尝试恢复旧版并保留 pending；桌面自更新查核心 `latest`（1.3.x 起），不是旧 `desktop` 通道 |
+| 桌面版点「安全修复 / 隔离失败条目 / 重启」会写文件或重启 Electron 吗 | 不会直接写文件、不 spawn pnpm、不杀/拉 Electron。`fixProfile` 只对坏 bundle 经官方 `setBundleEnabled(name,false)` 停用；`cordis.patch.yml` 损坏时只给人工指引（退出应用后 `dsh-drydock-boot --repair-only`），不改文件。`repairHarness` 只经官方 `setPluginEnabled(name,false)` 停用失败条目（保护集不动）。`restartHarness` 只返回手动重启指引：从系统托盘退出后重开 DSH 桌面版。自动隔离开关、下载目录、`setRescueConfig` 仍不开放 |
 | 第三方插件没有 ⚙ 配置入口 | 它尚未注册 `plugins.row.config` 槽位（或还没适配 0.1.7 的 slots）——请向插件作者反馈；未注册槽位不会出现空按钮 |
 | 浏览器报 `waiting for service: remote.xxx` | inject 只放**本插件依赖的服务**（当前为 `@deepseek-ai/dsh-client-ui-renderer` / `dsh-client-ui-settings` / `dsh-client-locale` / `dsh-api-gateway`）；**不能**把自身挂载的 remote / slot 写进 inject（会死锁在等自己） |
 | 卸载时提示要重启 / 文件被占用（EBUSY） | 引擎运行中且目标启用时拒绝硬删：先禁用 → 重启引擎 → 再操作；Windows 文件锁残留登记 `pendingRemovals`，下次启动自动清理 |
@@ -97,7 +100,7 @@
 | 「官方内置」页以前每次要 ~0.7s，现在呢 | **1.1.5 已修 UI 路径**：清单改由宿主缓存提供（`lib/official-cache.mjs`，TTL 60s + 写操作失效 + 启动预热）。缓存命中读实测 **0.16ms（中位）/ 0.44ms（P95）**，对比引擎 `listBundles()` **~650ms/次**（它每次同步重建 100+ 包清单，引擎侧仍无缓存）。页面上有「宿主缓存 · 更新于 HH:MM:SS」提示与「刷新」按钮；刷新失败会保留上次成功的数据并显示原因。根治（引擎加 TTL 缓存）仍需上游改动 |
 | 「全部插件」页比以前快了吗 | 是。1.1.4 把自更新状态改成**进程内读取**：「全部插件」→「管理器自身」卡片从 **253–305ms 降到 60–68ms** |
 | 展开列表后为什么每个分区只显示 80 行 / 行数比条目总数少 | 1.1.4 的分区渐进渲染（A4）：每区首屏 80 行，滚动到接近底部自动续 80 行，或点「显示更多（剩余 N）」；搜索 / 来源筛选变化会重置窗口。收益：344 行全展开的 DOM 从 7,355 节点降到约 1,700（实测 216 行 → 95 li / 93 行） |
-| 「预演并更新」要等多久 / 会不会影响正在用的引擎 | 点「管理器自身」卡片的 **预演并更新…** 会开弹窗，先在**隔离 `DSH_HOME`（系统临时目录）+ 临时端口**里把目标版本装一遍、起一遍，跑完即清理，**全程不碰 3080/3081**。本机实测预演全程 **12–20 秒**（本地 tgz 约 12–20s；registry 装包再加下载时间），默认预算 180 秒（全环境策略放宽到 6 分钟）。**弹窗里通过才出现「安装并重启」**；失败只给原因 + 日志 + 重试，不出现安装按钮；桌面形态不出现安装按钮（profile 由官方应用独占） |
+| 「预演并更新」要等多久 / 会不会影响正在用的引擎 | 点「管理器自身」卡片的 **预演并更新…** 会开弹窗，先在**隔离 `DSH_HOME`（系统临时目录）+ 临时端口**里把目标版本装一遍、起一遍，跑完即清理，**全程不碰 3080/3081**。本机实测预演全程 **12–20 秒**（本地 tgz 约 12–20s；registry 装包再加下载时间），默认预算 180 秒（全环境策略放宽到 6 分钟）。**弹窗里通过才出现「安装并重启」**；失败只给原因 + 日志 + 重试，不出现安装按钮；桌面 delegated 下 1.3.2-rc.2 起可经官方 `updateBundle` 更新（按钮可见；仅 registry 来源，本地 tgz 只给重装指引） |
 | 「预演当前版本」为什么不会再切回会话了 | 1.1.6 及更早的**根因**：预演只隔离了 `DSH_HOME`，没隔离 pnpm store —— 同一版本在两个 profile 里硬链接到同一个 inode，预演 link/unlink 会改真实 profile 里 `lib/client.js` 的 ctime；DSH 客户端 HMR 用 mtime+ctime+size 算 bundle rev，于是重载 drydock 客户端，布局把当前面板清空、界面回到会话。**1.1.7 修法**：预演固定带 `--config.store-dir=<隔离 DSH_HOME>/pnpm-store`（并补 `minimumReleaseAge=0`），真实 profile 一个字节、一个 ctime 都不动；客户端另有「被 HMR 换掉后把插件管理页选回来」的兜底 |
 | 「更新前预演」怎么选 | 顶部「预演并更新全部」旁的**预演策略**（持久化在侧车）：`逐个独立` = 每个插件各自一个隔离环境，部分失败只更新通过的；`组合（本批）` = 本批待更新插件放同一个隔离环境（默认）；`全环境（全部插件）` = 整份插件集（含未更新插件）+ 本批目标版本一起装、一起起。三种都要**预演通过才更新**；「检查更新」不再直接更新 |
 | 升级/重启大概断多久 | 本机隔离引擎基线（n=3，Windows 10 / Node 24）：**停机中位 11.7s**（9.5–11.7s），其中停止本身 98–197ms，几乎全在「重新拉起 + 就绪」。见 [bench/停机预算基线-2026-12-03.md](bench/停机预算基线-2026-12-03.md)；n=3 只作量级参考，不是 SLA |

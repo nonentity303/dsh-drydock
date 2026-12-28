@@ -1547,6 +1547,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 				// v0.8：所有用户安装包（含 file: vendor tgz）都支持事务化卸载
 				managed={snapshot.entries.filter((entry) => entry.origin === "user")}
 				hostForm={hostForm}
+				capabilities={snapshot.policy?.capabilities ?? null}
 				t={t}
 			/> : null}
 
@@ -2058,11 +2059,17 @@ async function resolveLauncherHealthUrl() {
 }
 
 /** 救援面板：诊断 → 隔离/卸载问题插件 → 修复/重启引擎 → 自动隔离配置 → 启动前自检 → 下载目录。 */
-function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, verifyProfile, fixProfile, managed, t, hostForm, delegated = false }) {
+function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, verifyProfile, fixProfile, managed, t, hostForm, delegated = false, capabilities = null }) {
 	// 1.3.0：桌面形态（页面协议 dsh-app: 或宿主 hostForm==="desktop"，与 shouldTakeOverPluginPage 同口径）
 	// 不启动 3081 体检页：隐藏「🩺 mod 体检」按钮与说明，文案改为提示用启动前自检/诊断。
 	const desktopHost = hostForm === "desktop"
 		|| (typeof window !== "undefined" && window.location !== undefined && String(window.location.protocol ?? "") === "dsh-app:");
+	// 1.3.2-rc.2（reviewer）：委托模式下按 capability 收窄动作 —— rescue=off / packages=off 时 policy.mode 仍可能是
+	// delegated，但对应能力 allow=false，按钮点了必被宿主拒 disabled，所以直接隐藏。非 delegated（网页版）完全不看这些
+	// flag，旧行为保持不变；capabilities 为 null（旧调用方/旧快照未传）时按「显示」兜底。
+	const canRepairAction = !delegated || capabilities === null || capabilities?.repair?.allow === true;
+	const canQuarantineAction = !delegated || capabilities === null || capabilities?.quarantine?.allow === true;
+	const canUninstallAction = !delegated || capabilities === null || capabilities?.delegate?.allow === true;
 	const [issues, setIssues] = useState(null);
 	const [busy, setBusy] = useState(false);
 	const [feedback, setFeedback] = useState(null);
@@ -2073,8 +2080,9 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 
 	useEffect(() => {
 		let current = true;
-		// 1.3.2：桌面委托模式下 getRescueConfig / getDownloadConfig 不在委托清单（策略关闭维修能力），
-		// 不发起注定被拒的调用；一键救援/自动隔离/下载目录也一并隐藏。
+		// 1.3.2：桌面委托模式下 getRescueConfig / getDownloadConfig 不在委托清单（自动隔离开关与下载目录未开放），
+		// 不发起注定被拒的调用；自动隔离复选框与下载目录区隐藏。1.3.2-rc.2 起安全救援（修复 / 重启指引 / 隔离失败条目）
+		// 已开放，是否可点由 capabilities 决定（见上方的 canRepairAction / canQuarantineAction / canUninstallAction）。
 		if (!delegated) {
 			getRescueConfig().then((config) => {
 				if (current) setAuto(config.autoQuarantine === true);
@@ -2115,8 +2123,9 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 		try {
 			const result = await quarantine([entryId]);
 			const item = result.items?.[0];
-			setFeedback({ severity: item?.status === "disabled" ? "success" : "warning", message: item ? `${item.status}${item.message ? `：${item.message}` : ""}` : "完成" });
 			runDiagnose();
+			// 先重新诊断（其开头会清空 feedback），再把本次结果放回去，避免结果被立刻擦掉。
+			setFeedback({ severity: item?.status === "disabled" ? "success" : "warning", message: item ? `${item.status}${item.message ? `：${item.message}` : ""}` : "完成" });
 		} catch (error) {
 			setFeedback({ severity: "error", message: error instanceof Error ? error.message : String(error) });
 		} finally {
@@ -2124,14 +2133,19 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 		}
 	};
 
+	// 1.3.2-rc.2（C2-UI）：委托模式下的安全救援 —— 确认文案与完成回执都按桌面口径（不承诺自动重启）。
 	const runRepair = async () => {
-		if (!window.confirm(t("rescueRepairConfirm"))) return;
+		if (!window.confirm(t(delegated ? "rescueRepairConfirmDelegated" : "rescueRepairConfirm"))) return;
 		setBusy(true);
 		try {
 			const result = await repairHarness();
 			const lines = (result.actions ?? []).map((a) => `· ${a.action}: ${a.detail}`).join("\n");
-			setFeedback({ severity: "success", message: `${t("rescueRepairDone")}\n${lines}\n${t("rescueRestartHint")} ${result.restartCommand}` });
+			const message = delegated
+				? [t("rescueRepairDone"), lines, result.restartCommand ? `${t("rescueRestartHintDelegated")} ${result.restartCommand}` : ""].filter((part) => part !== "").join("\n")
+				: `${t("rescueRepairDone")}\n${lines}\n${t("rescueRestartHint")} ${result.restartCommand}`;
 			runDiagnose();
+			// 同上：先让 runDiagnose 清空旧反馈，再写回本次修复结果（含 actions 与重启指引）。
+			setFeedback({ severity: "success", message });
 		} catch (error) {
 			setFeedback({ severity: "error", message: error instanceof Error ? error.message : String(error) });
 		} finally {
@@ -2140,7 +2154,7 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 	};
 
 	const runRestart = async () => {
-		if (!window.confirm(t("rescueRestartConfirm"))) return;
+		if (!window.confirm(t(delegated ? "rescueRestartConfirmDelegated" : "rescueRestartConfirm"))) return;
 		try {
 			const result = await restartHarness();
 			setFeedback({ severity: "warning", message: result.message });
@@ -2183,12 +2197,16 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 	};
 
 	const runFixProfile = async () => {
-		if (!window.confirm(t("fixProfileConfirm"))) return;
+		if (!window.confirm(t(delegated ? "fixProfileConfirmDelegated" : "fixProfileConfirm"))) return;
 		setBusy(true);
 		try {
 			const result = await fixProfile();
 			setFeedback({ severity: result.ok ? "success" : "error", message: `${result.message ?? ""} ${(result.actions ?? []).map((a) => `${a.action}: ${a.detail}`).join("；")}` });
-			runVerify();
+			// 重新自检只更新 verify 状态；不再用「自检通过」覆盖修复结果（安全修复要让人看到动作与指引）。
+			try {
+				const verified = await verifyProfile();
+				setVerify(verified);
+			} catch { /* 自检失败不覆盖修复结果 */ }
 		} catch (error) {
 			setFeedback({ severity: "error", message: error instanceof Error ? error.message : String(error) });
 		} finally {
@@ -2256,40 +2274,54 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 								<b style={{ fontSize: 13, color: "var(--dsw-alias-state-error-primary)" }}>{issue.configId}</b>
 								<span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{issue.moduleName} · {issue.phase}</span>
 								<span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-									{issue.suggestion === "disable" ? (
+									{issue.suggestion === "disable" ? (canQuarantineAction ? (
+										delegated && typeof issue.entryId === "string" && issue.entryId.startsWith("mkt-") ? (
+											<span title={t("delegatedMarketManagedHint")} style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("delegatedMarketManaged")}</span>
+										) : (
 										<button type="button" onClick={() => runQuarantine(issue.entryId)} disabled={busy}
 											style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>
 											{t("rescueDisable")}
 										</button>
-									) : <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("rescueProtected")}</span>}
-									{issue.canUninstall ? (
+										)
+									) : null) : <span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("rescueProtected")}</span>}
+									{issue.canUninstall && canUninstallAction ? (
 										<button type="button" onClick={() => runUninstall(issue.moduleName)} disabled={busy} style={buttonStyle}>{t("rescueUninstall")}</button>
 									) : null}
 								</span>
 							</div>
 							{issue.error ? <pre style={{ margin: "6px 0 0", fontSize: 11, color: "var(--dsw-alias-label-secondary)", whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 80, overflow: "auto" }}>{issue.error}</pre> : null}
+							{delegated && issue.suggestion === "disable" && typeof issue.entryId === "string" && issue.entryId.startsWith("mkt-") ? (
+								<p data-rescue-market-managed={issue.entryId} style={{ margin: "6px 0 0", fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("delegatedMarketManagedHint")}</p>
+							) : null}
 						</div>
 					))}
 				</div>
 			)}
 
-			{delegated ? null : (
+			{/* 1.3.2-rc.2（C2-UI）：委托模式下开放安全救援动作；自动隔离开关（setRescueConfig）仍隐藏。 */}
+			{canRepairAction || !delegated ? (
 				<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-					<button type="button" onClick={runRepair} disabled={busy} style={{ ...buttonStyle, background: "var(--dsw-alias-state-error-primary)", color: "#fff", fontWeight: 600 }}>{t("rescueRepair")}</button>
-					<button type="button" onClick={runRestart} disabled={busy} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t("rescueRestart")}</button>
-					<label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, cursor: "pointer", marginLeft: 8 }}>
-						<input type="checkbox" checked={auto} disabled={busy} onChange={(e) => saveAuto(e.currentTarget.checked)} />
-						{t("rescueAuto")}
-					</label>
+					{canRepairAction ? (
+						<>
+							<button type="button" data-rescue-repair="1" onClick={runRepair} disabled={busy} style={{ ...buttonStyle, background: "var(--dsw-alias-state-error-primary)", color: "#fff", fontWeight: 600 }}>{t(delegated ? "rescueRepairDelegated" : "rescueRepair")}</button>
+							<button type="button" data-rescue-restart="1" onClick={runRestart} disabled={busy} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t(delegated ? "rescueRestartDelegated" : "rescueRestart")}</button>
+						</>
+					) : null}
+					{delegated ? null : (
+						<label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, cursor: "pointer", marginLeft: 8 }}>
+							<input type="checkbox" checked={auto} disabled={busy} onChange={(e) => saveAuto(e.currentTarget.checked)} />
+							{t("rescueAuto")}
+						</label>
+					)}
 				</div>
-			)}
+			) : null}
 
 			{/* 启动前自检（坏 bundle 会让引擎起不来 —— 自动化救援） */}
 			<div style={{ borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
 				<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 					<span style={{ fontSize: 12, fontWeight: 600 }}>{t("verifyTitle")}</span>
 					<button type="button" onClick={runVerify} disabled={busy} style={buttonStyle}>{t("verifyRun")}</button>
-					{delegated ? null : <button type="button" onClick={runFixProfile} disabled={busy} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t("fixProfile")}</button>}
+					{canRepairAction ? <button type="button" data-fix-profile="1" onClick={runFixProfile} disabled={busy} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t(delegated ? "fixProfileDelegated" : "fixProfile")}</button> : null}
 				</div>
 				{verify !== null && !verify.ok ? (
 					<div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -2315,7 +2347,7 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 				<p style={{ margin: 0, fontSize: 11, color: "var(--dsw-alias-label-tertiary)", lineHeight: "16px" }}>{t("dlHint")}</p>
 			</div>)}
 
-			{managed.length > 0 ? (
+			{managed.length > 0 && canUninstallAction ? (
 				<div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
 					<span style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("rescueUninstallList")}</span>
 					<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -3794,7 +3826,8 @@ function SettingsEntryPanel({ t, openSidebar }) {
  *   · 左侧/主体是 6 个阶段的进度（prepare → install → start → ready → stop → cleanup），带耗时与当前阶段；
  *   · 通过 → 底部出现可用的「安装并重启」（走 prepare → decide('now') 两条既有链路）；
  *   · 不通过 → 只给原因 + 重试 + 日志，**不出现安装按钮**；
- *   · 桌面形态（canApply=false）→ 安装按钮禁用并显示原因。
+ *   · 桌面形态且不能委托（canApply=false）→ 不给安装按钮并显示原因；
+ *     1.3.2-rc.2 起桌面 delegated 由宿主返回 canApply=true（经官方插件管理器执行），按钮照常出现。
  */
 /**
  * 1.1.6：预演并更新向导（行内「预演并更新」与批量「预演并更新所选」共用）。
@@ -3809,7 +3842,7 @@ function SettingsEntryPanel({ t, openSidebar }) {
  *   · `full`：全环境预演 —— 宿主把整份 profile 依赖集 + 本批目标版本一起装、一起起（键 `__full__`）。
  * 通过才出现「立即更新」；部分通过（single）时只更新通过项，失败项列出原因可重试。
  */
-function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest, modShadowTestStatus, runUpdate, onClose, target = null, marketRehearse, marketRehearseStatus, marketCommitInstall, onInstalled, onPhaseChange, restartHarness }) {
+function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest, modShadowTestStatus, runUpdate, onClose, target = null, marketRehearse, marketRehearseStatus, marketCommitInstall, onInstalled, onPhaseChange, restartHarness, doneHint = null }) {
 	const installMode = mode === "install";
 	const [phase, setPhase] = useState("shadow"); // shadow | pass | partial | fail | updating | done | error
 	const [test, setTest] = useState(null);
@@ -4148,7 +4181,8 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 					return;
 				}
 				setPhase("done");
-				setMessage(t("shadowUpdateDoneHint"));
+				// 1.3.2-rc.2（delegated 预演）：桌面委托可传自己的完成提示（没有网页版的进度块；重启需手动）。
+				setMessage(doneHint ?? t("shadowUpdateDoneHint"));
 			} catch (error) {
 				if (!alive.current) return;
 				setPhase("error");
@@ -4331,7 +4365,7 @@ function ShadowUpdateDialog({ t, targets = [], mode = "combined", modShadowTest,
 	);
 }
 
-function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfUpdatePrepare, selfUpdateDecide, onClose, onAfterInstall }) {
+function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfUpdatePrepare, selfUpdateDecide, onClose, onAfterInstall, delegated = false }) {
 	const [phase, setPhase] = useState("testing"); // testing | pass | fail | installing | done | error
 	const [test, setTest] = useState(null);
 	const [message, setMessage] = useState(null);
@@ -4523,7 +4557,7 @@ function SelfUpdateDialog({ t, data, selfUpdateTest, selfUpdateTestStatus, selfU
 					) : phase === "fail" || phase === "error" ? (
 						<button type="button" data-self-update-retry onClick={() => void runTest()} style={buttonStyle}>{t("selfUpdateRetry")}</button>
 					) : null}
-					{hasPending && pass && canApply ? <span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateInstallHint")}</span> : null}
+					{hasPending && pass && canApply ? <span data-self-update-install-hint style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t(delegated ? "selfUpdateInstallHintDelegated" : "selfUpdateInstallHint")}</span> : null}
 					<button type="button" onClick={onClose} disabled={phase === "installing"} style={{ ...buttonStyle, marginLeft: "auto" }}>{closed ? t("selfUpdateClose") : t("selfUpdateCancel")}</button>
 				</div>
 			</div>
@@ -4703,7 +4737,7 @@ function PluginManagerProPage(props) {
 	if (snapshot === null && props.hostForm === "desktop") {
 		return <p translate="no" className="notranslate" style={{ padding: 22, color: "var(--dsw-alias-label-tertiary)", fontSize: 13 }}>{t("loading")}</p>;
 	}
-	// 1.3.2（P7）：桌面委托模式 —— 只渲染已接通的启停/更新/卸载；其余入口（市场、场景、自更新、修复）不提供。
+	// 1.3.2（P7）：桌面委托模式 —— 渲染委托主页（启停/更新/卸载/安装/自更新）；市场、场景、换源、下载目录不提供。
 	if (policy?.mode === "delegated") {
 		return <div translate="no" className="notranslate" style={{ boxSizing: "border-box", height: "100%", overflowY: "auto", overflowX: "hidden", padding: "22px 26px 44px", color: "var(--dsw-alias-label-primary)" }}>
 			<DesktopDelegatedPanel api={props} t={t} />
@@ -4863,6 +4897,7 @@ function PluginManagerProPage(props) {
 							fixProfile={props.fixProfile}
 							managed={entries.filter((entry) => entry.origin === "user")}
 							hostForm={props.hostForm}
+							capabilities={policy?.capabilities ?? null}
 							t={t}
 						/>}
 				</TabBoundary>
@@ -5052,7 +5087,7 @@ const zh = {
 	selfUpdateNow: "现在升级",
 	selfUpdateLater: "稍后",
 	selfUpdateRunning: "正在升级：引擎会短暂重启，完成后刷新本页",
-	selfUpdateDesktopOnly: "桌面形态不自动安装（profile 由官方应用独占）：请按提示用桌面版自带 CLI 安装",
+	selfUpdateDesktopOnly: "当前无法在应用内安装管理器自更新：桌面形态由官方插件管理器委托更新，请确认官方插件管理器可用且策略未关闭自更新，或按提示用桌面版自带 CLI 安装",
 	// 1.1.5：自更新弹窗（预演通过才给安装按钮）
 	selfUpdateRunDialog: "预演并更新…",
 	selfUpdatePretest: "预演当前版本",
@@ -5068,6 +5103,7 @@ const zh = {
 	selfUpdateRunningNow: "进行中…",
 	selfUpdateInstallNow: "安装并重启",
 	selfUpdateInstallHint: "会重启引擎（约 10–12 秒），完成后刷新本页。",
+	selfUpdateInstallHintDelegated: "将通过官方插件管理器更新 drydock：能热应用会立即生效；需要重启时会提示你重新打开桌面应用。",
 	selfUpdateNoPending: "已是最新版本，无需安装。",
 	selfUpdateNoPendingHint: "当前没有待更新版本：预演会去 registry 装「当前版本」；如果这个版本还没发布，会因下载失败而报错——这是预期行为，等它发布后即可正常预演。",
 	selfUpdateRetry: "重试",
@@ -5139,10 +5175,10 @@ const zh = {
 	rescueModHealth: "🩺 mod 体检",
 	rescueModHealthHint: "mod 体检（preflight 只读校验 + 引擎日志错误聚合）由启动器兜底页提供，点击「mod 体检」在启动器兜底页查看；救援诊断与本面板共用救援球入口。",
 	rescueHintDesktop: "桌面形态不启动 3081 启动器的 mod 体检页；请使用本面板的「启动前自检」或「运行诊断」等动作（诊断加载失败的插件；启动前自检校验 profile 配置）。",
-	rescueHintDelegated: "桌面形态（委托模式）：可以诊断加载失败的插件，并对问题条目停用、对用户插件卸载；停用与卸载由官方插件管理器执行。一键救援、重启、自动隔离、修复配置与下载目录未开放，请使用官方插件页或重启应用。",
+	rescueHintDelegated: "桌面形态（委托模式）：可以诊断加载失败的插件、对问题条目停用、对用户插件卸载，也可执行安全救援（隔离失败条目、安全修复、重启指引）；停用、卸载与修复由官方插件管理器执行，不会直接改写 profile。自动隔离开关、下载目录、换源与市场仍未开放；重启桌面应用请从系统托盘退出后重新打开。",
 	// 1.3.2（P7）：桌面委托模式主页面
 	delegatedBadge: "桌面 · 委托模式",
-	delegatedIntro: "桌面形态下启停、更新与卸载全部交给官方插件管理器执行，drydock 不直接改写 profile。这里只列出你安装的插件；官方插件页仍然可用。",
+	delegatedIntro: "桌面形态下安装、启停、更新、卸载与自更新都交给官方插件管理器执行，drydock 不直接改写 profile。这里只列出你安装的插件；官方插件页仍然可用。",
 	delegatedCheck: "检查更新",
 	delegatedChecking: "检查中…",
 	delegatedCount: "已安装插件包",
@@ -5151,21 +5187,52 @@ const zh = {
 	delegatedDisable: "停用",
 	delegatedUpdateTo: "更新",
 	delegatedUpdating: "更新中…",
+	delegatedRehearsalUnavailable: "当前宿主没有预演 RPC（modShadowTest / modShadowTestStatus），无法先隔离预演；为安全起见已停用桌面直接更新，请升级宿主后再试。",
+	delegatedUpdateDoneHint: "已交给官方插件管理器执行：逐包结果见列表上方反馈条。若提示需要重启，请从系统托盘退出后重新打开 DSH 桌面版。",
 	delegatedSaved: "已保存。",
 	delegatedFailed: "操作失败。",
 	delegatedUpdated: "已更新。",
 	delegatedNoResult: "官方插件管理器没有返回结果。",
-	delegatedHint: "本版本桌面端已开放：条目启停、插件更新、卸载。尚未开放：市场安装、场景应用、插件自更新、一键救援/修复/重启/自动隔离、换源与下载目录。",
+	delegatedMarketManaged: "由插件市场托管（无官方写地址）",
+	delegatedMarketManagedHint: "该条目由 dshmarket 热挂载（mkt-* 行），官方 pluginManager 没有可写的 profile 补丁目标；请在插件市场里停用或卸载。",
+	delegatedHint: "本版本桌面端已开放：安装插件（检查安装源、安装、构建脚本确认、取消安装）、条目启停、插件更新（先隔离预演，通过后才经官方插件管理器更新）、卸载、管理器自更新，以及安全救援（隔离失败条目、安全修复、重启指引）。尚未开放：市场安装、场景应用、自动隔离、换源与下载目录。",
+	delegatedInstallTitle: "安装插件",
+	delegatedInstallHint: "支持 npm 包名、本地 tgz / 目录路径与 Git 地址。先「检查」确认安装源；只有检查通过后才能安装。所有安装都由官方插件管理器执行，drydock 不直接改写 profile。",
+	delegatedInstallPlaceholder: "npm 包名 / 本地 tgz 或目录路径 / Git 地址",
+	delegatedInstallInspect: "检查",
+	delegatedInstallInspecting: "检查中…",
+	delegatedInstallInstall: "安装",
+	delegatedInstallInstallingShort: "安装中…",
+	delegatedInstallInstalling: "正在安装…可能需要几分钟",
+	delegatedInstallCancel: "取消安装",
+	delegatedInstallCancelling: "正在取消…",
+	delegatedInstallNeedSpec: "请先填写要安装的插件（npm 包名、本地 tgz 或目录路径、Git 地址）。",
+	delegatedInstallUnsupported: "当前宿主没有委托安装 RPC（inspectInstall / installBundle / cancelInstall），请升级宿主。",
+	delegatedInstallRefused: "该安装源不能安装。",
+	delegatedInstallBundleYes: "bundle 插件：可安装",
+	delegatedInstallBundleNo: "非 bundle 插件：可能无法作为插件包安装",
+	delegatedInstallDone: "安装完成。",
+	delegatedInstallFailed: "安装失败。",
+	delegatedInstallCancelled: "已取消安装。",
+	delegatedInstallBuildsTitle: "需要你确认构建脚本",
+	delegatedInstallBuildsHint: "该包声明了安装期构建脚本（pnpm 默认不执行）。只有你明确允许后才会执行；确认后点击「允许这些脚本并重试」，不会自动批准。",
+	delegatedInstallApprove: "允许这些脚本并重试",
+	delegatedInstallApproving: "正在允许并重试…",
 	rescueClean: "✓ 未发现加载失败或运行期错误。",
 	rescueDisable: "禁用此插件",
 	rescueUninstall: "卸载",
 	rescueProtected: "救援保护条目",
 	rescueRepair: "一键修复引擎",
 	rescueRepairConfirm: "确认执行修复？将重置管理器开关、隔离全部失败插件并清空缓存。",
+	rescueRepairDelegated: "隔离失败条目",
+	rescueRepairConfirmDelegated: "确认执行安全救援？将经官方插件管理器停用加载失败的条目并清空缓存；不会直接改写 profile，也不会重启应用。",
 	rescueRepairDone: "✓ 修复完成",
 	rescueRestartHint: "重启命令：",
+	rescueRestartHintDelegated: "重启指引：",
 	rescueRestart: "重启引擎",
 	rescueRestartConfirm: "确认重启 dsh web 引擎？当前页面将断连，约 3-5 秒后恢复（请刷新页面）。",
+	rescueRestartDelegated: "重启指引",
+	rescueRestartConfirmDelegated: "查看如何重启桌面应用？drydock 不会结束或拉起桌面应用。",
 	rescueAuto: "失败插件自动隔离",
 	rescueAutoSaved: "自动隔离设置已保存。",
 	rescueUninstallList: "可卸载的 profile 依赖：",
@@ -5299,6 +5366,8 @@ const zh = {
 	verifyHint: "损坏的 bundle（包未安装/未声明 dsh.bundle）或无法解析的 cordis.patch.yml 会让引擎在启动阶段失败——这是救援流程的首要修复目标；双击桌面快捷方式启动时也会自动执行同样的检查。",
 	fixProfile: "修复引擎配置",
 	fixProfileConfirm: "确认执行？将备份并隔离损坏的 bundle、还原损坏的补丁文件。",
+	fixProfileDelegated: "安全修复",
+	fixProfileConfirmDelegated: "确认执行安全修复？将经官方插件管理器停用损坏的 bundle；不会直接改写 profile，补丁损坏时会给出离线修复指引。",
 	dlTitle: "下载目录（自动安装）",
 	dlCheck: "检查下载",
 	dlDir: "下载目录",
@@ -5488,7 +5557,7 @@ const en = {
 	selfUpdateNow: "Update now",
 	selfUpdateLater: "Later",
 	selfUpdateRunning: "Updating: the engine will restart briefly — reload this page afterwards",
-	selfUpdateDesktopOnly: "Not auto-installed on desktop (the app owns the profile): install with the bundled CLI as prompted",
+	selfUpdateDesktopOnly: "Self-update cannot be installed in-app right now: on desktop the official plugin manager performs it — make sure that manager is available and self-update is not disabled by policy, or use the bundled CLI as prompted",
 	// 1.1.5: self-update dialog (install button only after a passing dry run)
 	selfUpdateRunDialog: "Preview & update…",
 	selfUpdatePretest: "Preview current version",
@@ -5504,6 +5573,7 @@ const en = {
 	selfUpdateRunningNow: "running…",
 	selfUpdateInstallNow: "Install & restart",
 	selfUpdateInstallHint: "Restarts the engine (~10–12s); refresh the page afterwards.",
+	selfUpdateInstallHintDelegated: "Drydock will be updated through the official plugin manager: it takes effect immediately when hot-applied; otherwise you will be told to reopen the desktop app.",
 	selfUpdateNoPending: "Already up to date; nothing to install.",
 	selfUpdateNoPendingHint: "No pending update: the dry run installs the CURRENT version from the registry. If that version is not published yet the download fails — that is expected; try again after it is published.",
 	selfUpdateRetry: "Retry",
@@ -5575,10 +5645,10 @@ const en = {
 	rescueModHealth: "Mod health check",
 	rescueModHealthHint: "Mod health (preflight read-only check + engine log error aggregation) is served by the launcher fallback page; open it from the launcher page.",
 	rescueHintDesktop: "The desktop build does not open the launcher mod-health page on port 3081; use \"Pre-boot check\" or \"Diagnose\" in this panel instead (Diagnose finds failing plugins; Pre-boot check validates the profile).",
-	rescueHintDelegated: "Desktop (delegated mode): Diagnose failing plugins, disable problematic entries and uninstall your plugins; enabling, disabling and uninstalling are executed by the official plugin manager. One-click repair, restart, auto-quarantine, profile fix and download folder are not available here — use the official plugins page or restart the app.",
+	rescueHintDelegated: "Desktop (delegated mode): Diagnose failing plugins, disable problematic entries, uninstall your plugins, and run safe rescue (quarantine failing entries, safe fix, restart guidance); disabling, uninstalling and fixing are executed by the official plugin manager and never rewrite the profile directly. Auto-quarantine, download folder, sources and market remain unavailable; to restart the desktop app, exit it from the system tray and open it again.",
 	// 1.3.2 (P7): desktop delegated main page
 	delegatedBadge: "Desktop · Delegated",
-	delegatedIntro: "On desktop, enabling, updating and uninstalling are executed by the official plugin manager; drydock never rewrites the profile directly. Only the plugins you installed are listed here; the official plugins page remains available.",
+	delegatedIntro: "On desktop, installing, enabling, updating, uninstalling and self-update are executed by the official plugin manager; drydock never rewrites the profile directly. Only the plugins you installed are listed here; the official plugins page remains available.",
 	delegatedCheck: "Check for updates",
 	delegatedChecking: "Checking…",
 	delegatedCount: "Installed plugin packages",
@@ -5587,21 +5657,52 @@ const en = {
 	delegatedDisable: "Disable",
 	delegatedUpdateTo: "Update",
 	delegatedUpdating: "Updating…",
+	delegatedRehearsalUnavailable: "This host has no rehearsal RPC (modShadowTest / modShadowTestStatus), so the isolated dry-run cannot run. Direct desktop updates are disabled for safety; upgrade the host and try again.",
+	delegatedUpdateDoneHint: "Handed to the official plugin manager: per-package results appear in the feedback bar above the list. If a restart is required, quit from the system tray and reopen the DSH desktop app.",
 	delegatedSaved: "Saved.",
 	delegatedFailed: "Operation failed.",
 	delegatedUpdated: "Updated.",
 	delegatedNoResult: "The official plugin manager returned no result.",
-	delegatedHint: "Available on desktop in this version: entry enable/disable, plugin updates, uninstall. Not yet available: market install, scenario presets, plugin self-update, one-click repair/restart/auto-quarantine, sources and download folder.",
+	delegatedMarketManaged: "Managed by the plugin market (no official patch target)",
+	delegatedMarketManagedHint: "This entry is hot-mounted by dshmarket (mkt-* row). The official pluginManager has no writable profile patch target; disable or uninstall it from the market instead.",
+	delegatedHint: "Available on desktop in this version: plugin install (inspect source, install, approve build scripts, cancel), entry enable/disable, plugin updates (isolated dry-run first, then the official plugin manager applies the update), uninstall, manager self-update, and safe rescue (quarantine failing entries, safe fix, restart guidance). Not yet available: market install, scenario presets, auto-quarantine, sources and download folder.",
+	delegatedInstallTitle: "Install plugin",
+	delegatedInstallHint: "Accepts an npm package name, a local tgz / directory path, or a Git URL. Click Inspect first; installing is only offered after inspection passes. The official plugin manager performs every install; drydock never rewrites the profile directly.",
+	delegatedInstallPlaceholder: "npm package name / local tgz or directory path / Git URL",
+	delegatedInstallInspect: "Inspect",
+	delegatedInstallInspecting: "Inspecting…",
+	delegatedInstallInstall: "Install",
+	delegatedInstallInstallingShort: "Installing…",
+	delegatedInstallInstalling: "Installing… this may take several minutes",
+	delegatedInstallCancel: "Cancel install",
+	delegatedInstallCancelling: "Cancelling…",
+	delegatedInstallNeedSpec: "Enter the plugin to install first (npm package name, local tgz or directory path, Git URL).",
+	delegatedInstallUnsupported: "This host does not expose the delegated install RPCs (inspectInstall / installBundle / cancelInstall); upgrade the host.",
+	delegatedInstallRefused: "This install source cannot be installed.",
+	delegatedInstallBundleYes: "bundle plugin: installable",
+	delegatedInstallBundleNo: "not a bundle plugin: may not be installable as a plugin package",
+	delegatedInstallDone: "Installed.",
+	delegatedInstallFailed: "Install failed.",
+	delegatedInstallCancelled: "Install cancelled.",
+	delegatedInstallBuildsTitle: "Build scripts need your approval",
+	delegatedInstallBuildsHint: "This package declares install-time build scripts (pnpm does not run them by default). They only run after you explicitly allow them; click “Allow these scripts and retry”. Approval is never automatic.",
+	delegatedInstallApprove: "Allow these scripts and retry",
+	delegatedInstallApproving: "Allowing and retrying…",
 	rescueClean: "✓ No failing plugins found.",
 	rescueDisable: "Disable",
 	rescueUninstall: "Uninstall",
 	rescueProtected: "protected",
 	rescueRepair: "Repair harness",
 	rescueRepairConfirm: "Run repair? This resets manager toggles, quarantines every failing plugin and clears caches.",
+	rescueRepairDelegated: "Quarantine failing entries",
+	rescueRepairConfirmDelegated: "Run safe rescue? Failing entries will be disabled through the official plugin manager and caches cleared; the profile is not rewritten and the app is not restarted.",
 	rescueRepairDone: "✓ Repair done",
 	rescueRestartHint: "Restart command:",
+	rescueRestartHintDelegated: "Restart guidance: ",
 	rescueRestart: "Restart engine",
 	rescueRestartConfirm: "Restart the dsh web engine? This page will disconnect and return in ~3-5s (refresh then).",
+	rescueRestartDelegated: "Restart guidance",
+	rescueRestartConfirmDelegated: "Show how to restart the desktop app? Drydock will not stop or launch it.",
 	rescueAuto: "Auto-quarantine failing plugins",
 	rescueAutoSaved: "Auto-quarantine setting saved.",
 	rescueUninstallList: "Uninstallable profile dependencies:",
@@ -5735,6 +5836,8 @@ const en = {
 	verifyHint: "Broken bundles (uninstalled / no dsh.bundle) or an unparsable cordis.patch.yml fail the engine during boot — the primary rescue target. The desktop shortcut runs the same check on double-click.",
 	fixProfile: "Fix engine config",
 	fixProfileConfirm: "Run fix? Broken bundles will be backed up and removed from the profile; a corrupt patch file will be restored.",
+	fixProfileDelegated: "Safe fix",
+	fixProfileConfirmDelegated: "Run safe fix? Broken bundles will be disabled through the official plugin manager; the profile is not rewritten, and a corrupt patch file will produce offline repair guidance.",
 	dlTitle: "Download folder (auto-install)",
 	dlCheck: "Check folder",
 	dlDir: "Download folder",
@@ -5937,8 +6040,9 @@ function RescueDockPanel({ api, t, hostForm }) {
 		return () => { alive = false; };
 	}, [api]);
 	// 策略卡只在只读/能力受限时承担说明职责；正常救援栏直接从救援面板开始，不常驻调试卡片。
-	// 1.3.2：桌面委托模式下 local/repair 被策略关闭，但 quarantine / uninstallPackages（经官方委托）仍可用 →
-	// 放行救援面板，由面板自己隐藏未委托的动作（一键救援、重启、自动隔离、修复配置、下载目录）。
+	// 1.3.2：桌面委托模式下 local 被策略关闭，但委托动作（quarantine / uninstallPackages / 1.3.2-rc.2 的安全救援）
+	// 可经官方委托执行 → 放行救援面板，由面板按 delegated + capabilities 隐藏没开放的动作（自动隔离、下载目录；
+	// rescue=off / packages=off 时对应的安全救援/隔离/卸载也隐藏）。
 	const delegated = policy !== null && policy.mode === "delegated";
 	const policyBlocked = policy !== null && !delegated && (!policy.capabilities.local.allow || !policy.capabilities.repair.allow);
 	return (
@@ -5961,6 +6065,7 @@ function RescueDockPanel({ api, t, hostForm }) {
 				managed={managed ?? []}
 				hostForm={hostForm}
 				delegated={delegated}
+				capabilities={policy?.capabilities ?? null}
 				t={t}
 			/>
 			)}
@@ -5970,15 +6075,32 @@ function RescueDockPanel({ api, t, hostForm }) {
 
 /**
  * 1.3.2（P7）：桌面委托模式的侧边栏主页。
- * 桌面（Electron）形态下 drydock 不再用 pnpm 改 profile —— 启停 / 更新 / 卸载都委托给官方 pluginManager 服务，
- * 宿主（lib/index.js 的 desktop* 方法）把官方结果翻译成客户端认识的条目形状，这里只提供已接通的三类动作：
- * 条目启停、包更新（有可更新版本时才出现按钮）、离线预览后的卸载。市场 / 场景 / 自更新 / 修复 / 换源在桌面端仍未开放。
+ * 桌面（Electron）形态下 drydock 不再用 pnpm 改 profile —— 启停 / 更新 / 卸载 / 安装 / 自更新都委托给官方 pluginManager 服务，
+ * 宿主（lib/index.js 的 desktop* 方法）把官方结果翻译成客户端认识的条目形状。
+ * 1.3.2-rc.2 起已接通：条目启停、包更新、离线预览后的卸载、委托安装（检查 → 安装 → 构建脚本确认 → 取消）、
+ * 管理器自更新（预演 → 安装）。市场 / 场景 / 换源 / 下载目录在桌面端仍未开放。
+ * 1.3.2-rc.2（delegated 预演）：包更新的「更新」按钮改为「预演并更新」——先经 modShadowTest 在隔离环境
+ * 预演（ShadowUpdateDialog），通过后才出现「立即更新」并调 api.update → 官方 updateBundle；
+ * 预演失败/不可用时不给更新按钮（host 侧 desktopUpdateOne 还会核对同包同版本的预演记录）。
  */
 function DesktopDelegatedPanel({ api, t }) {
 	const [snapshot, setSnapshot] = useState(null);
 	const [busy, setBusy] = useState(null);
 	const [feedback, setFeedback] = useState(null);
 	const [uninstallTarget, setUninstallTarget] = useState(null);
+	// 1.3.2-rc.2（A3）：委托安装表单状态（检查结果 / 进行中的请求号 / pendingBuilds 需显式确认）。
+	const [installSpec, setInstallSpec] = useState("");
+	const [inspection, setInspection] = useState(null);
+	const [installBusy, setInstallBusy] = useState(null);
+	const [installRequestId, setInstallRequestId] = useState(null);
+	const [cancelling, setCancelling] = useState(false);
+	const [pendingBuilds, setPendingBuilds] = useState([]);
+	const [pendingSpec, setPendingSpec] = useState(null);
+	// 1.3.2-rc.2（B4）：管理器自更新（桌面 delegated 下经官方插件管理器执行；canApply 由宿主给出）。
+	const [selfUpdate, setSelfUpdate] = useState({ data: null, busy: null, message: null });
+	const [selfUpdateDialog, setSelfUpdateDialog] = useState(false);
+	// 1.3.2-rc.2（delegated 预演）：「预演并更新」对话框（{ mode, targets }）；null = 未打开。
+	const [shadowTarget, setShadowTarget] = useState(null);
 	const aliveRef = useRef(true);
 	const reload = () => api.list().then((value) => {
 		if (aliveRef.current && value) setSnapshot(value);
@@ -6006,6 +6128,31 @@ function DesktopDelegatedPanel({ api, t }) {
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [api]);
+	// 管理器自身更新状态：挂载时读一次（只读，不联网）；失败只影响这张卡片。
+	useEffect(() => {
+		let alive = true;
+		if (typeof api.selfUpdateStatus !== "function") return undefined;
+		api.selfUpdateStatus().then((data) => {
+			if (alive && data) setSelfUpdate((cur) => ({ ...cur, data }));
+		}, (error) => {
+			if (alive) setSelfUpdate((cur) => ({ ...cur, message: error instanceof Error ? error.message : String(error) }));
+		});
+		return () => { alive = false; };
+	}, [api]);
+	/** 检查自身更新（联网 + 下载校验 + 暂存）或记录决策；失败只影响本卡片，不拖垮列表。 */
+	const actSelfUpdate = async (action) => {
+		const fn = action === "prepare" ? api.selfUpdatePrepare : api.selfUpdateDecide;
+		if (typeof fn !== "function") return;
+		setSelfUpdate((cur) => ({ ...cur, busy: action, message: null }));
+		try {
+			const data = action === "prepare" ? await fn() : await fn(action);
+			if (!aliveRef.current) return;
+			setSelfUpdate({ data: data ?? null, busy: null, message: data?.message ?? null });
+		} catch (error) {
+			if (!aliveRef.current) return;
+			setSelfUpdate((cur) => ({ ...cur, busy: null, message: error instanceof Error ? error.message : String(error) }));
+		}
+	};
 	const run = (key, action) => {
 		setBusy(key);
 		setFeedback(null);
@@ -6034,19 +6181,152 @@ function DesktopDelegatedPanel({ api, t }) {
 		if (receipt?.snapshot) setSnapshot(receipt.snapshot);
 		const item = Array.isArray(receipt?.items) ? receipt.items[0] : null;
 		if (item === null) return { severity: "warning", message: t("delegatedNoResult") };
+		if (item.status === "skipped") return { severity: "warning", message: item.message ?? t("delegatedNoResult") };
 		if (item.status === "failed") return { severity: "error", message: item.message ?? t("delegatedFailed") };
 		if (item.status === "restart-required") return { severity: "warning", message: item.message ?? t("rescueRestartHint") };
 		return { severity: "success", message: item.message ?? t("delegatedSaved") };
 	});
-	const updateOne = (group) => run(`update:${group.packageName}`, async () => {
-		const receipt = await api.update([group.packageName]);
-		if (receipt?.snapshot) setSnapshot(receipt.snapshot);
-		const item = Array.isArray(receipt?.items) ? receipt.items[0] : null;
-		if (item === null) return { severity: "warning", message: t("delegatedNoResult") };
-		if (item.status === "updated") return { severity: "success", message: `${item.packageName}: ${item.message ?? t("delegatedUpdated")}` };
-		if (item.status === "failed") return { severity: "error", message: `${item.packageName}: ${item.message ?? t("delegatedFailed")}` };
-		return { severity: "warning", message: `${item.packageName}: ${item.message ?? item.status}` };
-	});
+	/**
+	 * 1.3.2-rc.2（delegated 预演）：「更新」不再直接 api.update —— 先打开隔离预演对话框，通过后由弹窗底部
+	 * 「立即更新」调用 performDelegatedUpdate（再经官方 updateBundle；host 另有「同包同版本预演记录」闸门）。
+	 * 预演 RPC 不可用时明确报错、绝不静默直更（旧版 1.3.2-rc.1 宿主会由 modShadowTest 报「桌面操作必须通过官方委托入口」）。
+	 */
+	const openUpdateRehearsal = (group) => {
+		if (busy !== null) return;
+		if (typeof api.modShadowTest !== "function" || typeof api.modShadowTestStatus !== "function") {
+			setFeedback({ severity: "error", message: t("delegatedRehearsalUnavailable") });
+			return;
+		}
+		setShadowTarget({
+			// 逐包更新与网页版单行「预演并更新」同口径：固定 single（单独一场隔离预演）。
+			mode: "single",
+			targets: [{ packageName: group.packageName, installedVersion: group.installedVersion ?? null, latestVersion: group.latestVersion ?? null }]
+		});
+	};
+	/** 预演通过后的真正更新：api.update（桌面 host → 官方 updateBundle）；把条目结果翻成弹窗能识别的 {ok,message}。 */
+	const performDelegatedUpdate = async (names) => {
+		const wanted = (Array.isArray(names) ? names : []).filter((name) => typeof name === "string" && name !== "");
+		if (wanted.length === 0) return { ok: false, message: t("delegatedNoResult") };
+		let receipt;
+		try {
+			receipt = await api.update(wanted);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (aliveRef.current) setFeedback({ severity: "error", message });
+			return { ok: false, message };
+		}
+		if (receipt?.snapshot && aliveRef.current) setSnapshot(receipt.snapshot);
+		const items = Array.isArray(receipt?.items) ? receipt.items : [];
+		if (items.length === 0) {
+			if (aliveRef.current) setFeedback({ severity: "warning", message: t("delegatedNoResult") });
+			return { ok: false, message: t("delegatedNoResult") };
+		}
+		const failed = items.filter((item) => item?.status === "failed");
+		const updated = items.filter((item) => item?.status === "updated");
+		const text = items.map((item) => `${item.packageName}: ${item.message ?? item.status}`).join("；");
+		if (aliveRef.current) {
+			if (failed.length > 0) setFeedback({ severity: "error", message: text });
+			else setFeedback({ severity: updated.length === items.length ? "success" : "warning", message: text });
+		}
+		return { ok: failed.length === 0, message: text };
+	};
+	// —— 1.3.2-rc.2（A3）：委托安装 ——
+	/** 安装请求号：优先 crypto.randomUUID，没有就退回时间戳+随机串（用于安装中取消）。 */
+	const newInstallRequestId = () => {
+		try {
+			if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+		} catch { /* 忽略，走回退 */ }
+		return "dd-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+	};
+	const errorText = (error) => (error instanceof Error ? error.message : String(error));
+	/** 检查安装源（只读）：只有 accepted 才让「安装」按钮出现。 */
+	const inspectSource = () => {
+		if (installBusy !== null || cancelling) return;
+		const spec = installSpec.trim();
+		if (spec === "") { setFeedback({ severity: "warning", message: t("delegatedInstallNeedSpec") }); return; }
+		if (typeof api.inspectInstall !== "function") { setFeedback({ severity: "error", message: t("delegatedInstallUnsupported") }); return; }
+		setInspection(null);
+		setPendingBuilds([]);
+		setPendingSpec(null);
+		setInstallBusy("inspect");
+		setFeedback(null);
+		Promise.resolve().then(() => api.inspectInstall(spec)).then((value) => {
+			if (!aliveRef.current) return;
+			setInspection(value ?? null);
+			if (value === null || value === undefined) setFeedback({ severity: "warning", message: t("delegatedNoResult") });
+		}, (error) => {
+			if (aliveRef.current) setFeedback({ severity: "error", message: errorText(error) });
+		}).finally(() => {
+			if (aliveRef.current) setInstallBusy(null);
+		});
+	};
+	/** 把安装结果翻译成反馈 / pendingBuilds 警示块 / 列表刷新。绝不自动批准构建脚本。 */
+	const applyInstallOutcome = (result, specUsed) => {
+		if (result === null || result === undefined) {
+			setFeedback({ severity: "warning", message: t("delegatedNoResult") });
+			return;
+		}
+		const builds = Array.isArray(result.pendingBuilds) ? result.pendingBuilds.filter((name) => typeof name === "string" && name !== "") : [];
+		if (builds.length > 0) {
+			setPendingBuilds(builds);
+			setPendingSpec(specUsed);
+			setFeedback({ severity: "error", message: result.message || t("delegatedInstallFailed") });
+			return;
+		}
+		setPendingBuilds([]);
+		setPendingSpec(null);
+		if (result.status === "installed" || result.status === "restart-required") {
+			setFeedback({ severity: result.status === "installed" ? "success" : "warning", message: result.message || t("delegatedInstallDone") });
+			setInspection(null);
+			reload();
+			return;
+		}
+		if (result.status === "cancelled") {
+			setFeedback({ severity: "warning", message: result.message || t("delegatedInstallCancelled") });
+			return;
+		}
+		setFeedback({ severity: "error", message: result.message || t("delegatedInstallFailed") });
+	};
+	/** 安装，或在用户显式点击后带 approvedBuilds 重试。 */
+	const runInstall = (specArg, options) => {
+		if (installBusy !== null || cancelling) return;
+		const spec = String(specArg ?? "").trim();
+		const approving = Array.isArray(options?.approvedBuilds) && options.approvedBuilds.length > 0;
+		if (spec === "") { setFeedback({ severity: "warning", message: t("delegatedInstallNeedSpec") }); return; }
+		if (typeof api.installBundle !== "function") { setFeedback({ severity: "error", message: t("delegatedInstallUnsupported") }); return; }
+		const requestId = newInstallRequestId();
+		const payload = { requestId };
+		if (approving) payload.approvedBuilds = options.approvedBuilds;
+		setInstallRequestId(requestId);
+		setInstallBusy(approving ? "approve" : "install");
+		setFeedback(null);
+		Promise.resolve().then(() => api.installBundle(spec, payload)).then((result) => {
+			if (aliveRef.current) applyInstallOutcome(result, spec);
+		}, (error) => {
+			if (aliveRef.current) setFeedback({ severity: "error", message: errorText(error) });
+		}).finally(() => {
+			if (!aliveRef.current) return;
+			setInstallBusy(null);
+			setInstallRequestId(null);
+		});
+	};
+	const approveBuilds = () => {
+		if (pendingBuilds.length === 0 || installBusy !== null || cancelling) return;
+		runInstall(pendingSpec ?? installSpec, { approvedBuilds: [...pendingBuilds] });
+	};
+	const cancelRunningInstall = () => {
+		if (installRequestId === null || cancelling || installBusy !== "install") return;
+		if (typeof api.cancelInstall !== "function") { setFeedback({ severity: "error", message: t("delegatedInstallUnsupported") }); return; }
+		setCancelling(true);
+		Promise.resolve().then(() => api.cancelInstall(installRequestId)).then((result) => {
+			if (!aliveRef.current || !result) return;
+			setFeedback({ severity: result.status === "cancelled" ? "warning" : "error", message: result.message || t("delegatedInstallCancelled") });
+		}, (error) => {
+			if (aliveRef.current) setFeedback({ severity: "error", message: errorText(error) });
+		}).finally(() => {
+			if (aliveRef.current) setCancelling(false);
+		});
+	};
 	const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
 	const groups = new Map();
 	for (const entry of entries) {
@@ -6067,6 +6347,10 @@ function DesktopDelegatedPanel({ api, t }) {
 		if (typeof entry.latestVersion === "string" && group.latestVersion === null) group.latestVersion = entry.latestVersion;
 	}
 	const list = [...groups.values()].sort((a, b) => a.packageName.localeCompare(b.packageName));
+	// 1.3.2-rc.2：安装区只在 delegate 能力允许时显示；自更新卡片只在 selfUpdate 能力允许时显示。
+	const capabilities = snapshot?.policy?.capabilities ?? null;
+	const canInstall = capabilities?.delegate?.allow === true;
+	const canSelfUpdate = capabilities?.selfUpdate?.allow === true;
 	return (
 		<div data-drydock-delegated="1" style={{ maxWidth: 960, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
 			<header>
@@ -6076,6 +6360,99 @@ function DesktopDelegatedPanel({ api, t }) {
 				</div>
 				<p style={{ margin: "6px 0 0", fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "19px" }}>{t("delegatedIntro")}</p>
 			</header>
+			{/* 1.3.2-rc.2（A3）：委托安装 —— 先检查安装源，再安装；构建脚本必须用户显式确认后才重试。 */}
+			{canInstall ? (
+				<section data-delegated-install-section="1" style={{ border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
+					<span style={{ fontSize: 13, fontWeight: 600 }}>{t("delegatedInstallTitle")}</span>
+					<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+						<input
+							type="text"
+							data-delegated-install-input="1"
+							value={installSpec}
+							placeholder={t("delegatedInstallPlaceholder")}
+							onChange={(event) => {
+								// reviewer：改 spec 必须同时清掉上一次的检查结果与 pendingBuilds/pendingSpec ——
+								// 否则「允许这些脚本并重试」会拿旧 spec A 重装（输入框却显示 B）。
+								setInstallSpec(event.currentTarget.value);
+								setInspection(null);
+								setPendingBuilds([]);
+								setPendingSpec(null);
+							}}
+							disabled={installBusy !== null || cancelling}
+							style={{ flex: "1 1 320px", minWidth: 220, boxSizing: "border-box", height: 32, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", color: "var(--dsw-alias-label-primary)", borderRadius: 8, padding: "0 10px", fontSize: 13, font: "inherit" }}
+						/>
+						<button type="button" data-delegated-inspect="1" onClick={inspectSource} disabled={installBusy !== null || cancelling} style={buttonStyle}>{installBusy === "inspect" ? t("delegatedInstallInspecting") : t("delegatedInstallInspect")}</button>
+						{inspection?.status === "accepted" && pendingBuilds.length === 0 ? (
+							<button type="button" data-delegated-install="1" onClick={() => runInstall(installSpec, {})} disabled={installBusy !== null || cancelling} style={{ ...buttonStyle, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", fontWeight: 600 }}>{installBusy === "install" ? t("delegatedInstallInstallingShort") : t("delegatedInstallInstall")}</button>
+						) : null}
+						{installRequestId !== null && installBusy === "install" ? (
+							<button type="button" data-delegated-cancel="1" onClick={cancelRunningInstall} disabled={cancelling} style={buttonStyle}>{cancelling ? t("delegatedInstallCancelling") : t("delegatedInstallCancel")}</button>
+						) : null}
+					</div>
+					<p style={{ margin: 0, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "17px" }}>{t("delegatedInstallHint")}</p>
+					{installBusy === "install" || installBusy === "approve" ? (
+						<p data-delegated-install-progress="1" style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-secondary)" }}>{t("delegatedInstallInstalling")}</p>
+					) : null}
+					{inspection !== null ? (
+						<div data-delegated-inspect-result={inspection.status} style={{ border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 6, padding: "6px 8px", display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
+							{inspection.status === "accepted" ? (
+								<>
+									<span data-delegated-inspect-name="1"><b>{inspection.name ?? inspection.spec}</b>{inspection.version ? `@${inspection.version}` : ""}</span>
+									{inspection.description ? <span style={{ color: "var(--dsw-alias-label-secondary)" }}>{inspection.description}</span> : null}
+									<span data-delegated-inspect-bundle={inspection.bundle === true ? "yes" : "no"} style={{ color: "var(--dsw-alias-label-tertiary)" }}>{inspection.bundle === true ? t("delegatedInstallBundleYes") : t("delegatedInstallBundleNo")}</span>
+								</>
+							) : (
+								<span data-delegated-inspect-reason="1" role="alert" style={{ color: "var(--dsw-alias-state-error-primary)", whiteSpace: "pre-wrap" }}>{inspection.message || inspection.reason || inspection.problem || t("delegatedInstallRefused")}</span>
+							)}
+						</div>
+					) : null}
+					{pendingBuilds.length > 0 ? (
+						<div data-delegated-builds="1" role="alert" style={{ border: "1px solid var(--dsw-alias-state-warning-primary, #f59e0b)", background: "color-mix(in srgb, var(--dsw-alias-state-warning-primary, #f59e0b) 8%, transparent)", borderRadius: 6, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 5 }}>
+							<span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }}>{t("delegatedInstallBuildsTitle")}</span>
+							<span style={{ fontSize: 12, color: "var(--dsw-alias-label-secondary)", lineHeight: "18px" }}>{t("delegatedInstallBuildsHint")}</span>
+							<ul style={{ margin: 0, paddingLeft: 18, fontSize: 12 }}>{pendingBuilds.map((name) => <li key={name}><code style={{ fontFamily: "var(--ds-font-family-code)", fontSize: 11 }}>{name}</code></li>)}</ul>
+							<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+								<button type="button" data-delegated-approve="1" onClick={approveBuilds} disabled={installBusy !== null || cancelling} style={{ ...buttonStyle, color: "var(--dsw-alias-state-warning-primary, #f59e0b)", borderColor: "var(--dsw-alias-state-warning-primary, #f59e0b)", fontWeight: 600 }}>{installBusy === "approve" ? t("delegatedInstallApproving") : t("delegatedInstallApprove")}</button>
+								<button type="button" data-delegated-builds-dismiss="1" onClick={() => { setPendingBuilds([]); setPendingSpec(null); }} disabled={installBusy !== null || cancelling} style={buttonStyle}>{t("cancel")}</button>
+							</div>
+						</div>
+					) : null}
+				</section>
+			) : null}
+			{/* 1.3.2-rc.2（B4）：管理器自更新 —— delegated 下由官方插件管理器执行（宿主 selfUpdateStatus 给出 canApply=true）。 */}
+			{canSelfUpdate && selfUpdate.data !== null ? (
+				<div data-self-update-banner="1" style={{ border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, padding: "8px 10px", background: "var(--dsw-alias-bg-layer-1)", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12.5 }}>
+					<span style={{ fontWeight: 600 }}>{t("selfUpdateTitle")}</span>
+					<span style={{ color: "var(--dsw-alias-label-secondary)" }}>
+						{selfUpdate.data.pending !== null && selfUpdate.data.pending !== undefined
+							? `${selfUpdate.data.pending.currentVersion} → ${selfUpdate.data.pending.targetVersion}（${selfUpdate.data.pending.channel}）`
+							: t("selfUpdateUpToDate").replace("{v}", selfUpdate.data.currentVersion)}
+					</span>
+					{selfUpdate.data.pending !== null && selfUpdate.data.pending !== undefined && selfUpdate.data.pending.phase === "running" ? (
+						<span style={{ color: "var(--dsw-alias-label-secondary)" }}>{t("selfUpdateRunning")}</span>
+					) : selfUpdate.data.pending !== null && selfUpdate.data.pending !== undefined ? (
+						selfUpdate.data.canApply === true ? (
+							<>
+								<button type="button" data-open-self-update-dialog="1" onClick={() => setSelfUpdateDialog(true)} disabled={selfUpdate.busy !== null} style={{ ...buttonStyle, fontWeight: 600, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", color: "#fff" }}>{t("selfUpdateRunDialog")}</button>
+								<button type="button" onClick={() => void actSelfUpdate("later")} disabled={selfUpdate.busy !== null} style={buttonStyle}>{t("selfUpdateLater")}</button>
+							</>
+						) : (
+							<span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateDesktopOnly")}</span>
+						)
+					) : (
+						<>
+							<button type="button" onClick={() => void actSelfUpdate("prepare")} disabled={selfUpdate.busy !== null} style={buttonStyle}>{selfUpdate.busy === "prepare" ? t("selfUpdateChecking") : t("selfUpdateCheck")}</button>
+							{typeof api.selfUpdateTest === "function" ? (
+								<button type="button" data-open-self-update-dialog="1" onClick={() => setSelfUpdateDialog(true)} style={buttonStyle} title={t("selfUpdateDialogIntro")}>{t("selfUpdatePretest")}</button>
+							) : null}
+						</>
+					)}
+					{selfUpdate.message !== null ? <span style={{ color: "var(--dsw-alias-label-secondary)" }}>{selfUpdate.message}</span> : null}
+					{typeof selfUpdate.data.prompt === "string" && selfUpdate.data.prompt !== "" ? (
+						<span data-self-update-prompt style={{ flexBasis: "100%", fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", whiteSpace: "pre-wrap", lineHeight: "17px" }}>{selfUpdate.data.prompt}</span>
+					) : null}
+				</div>
+			) : null}
 			<div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
 				<button type="button" data-delegated-refresh="true" onClick={checkUpdates} disabled={busy !== null} style={buttonStyle}>{busy === "refresh" ? t("delegatedChecking") : t("delegatedCheck")}</button>
 				<span style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{snapshot === null ? "…" : `${t("delegatedCount")}: ${list.length}`}</span>
@@ -6106,7 +6483,7 @@ function DesktopDelegatedPanel({ api, t }) {
 							<span style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{group.installedVersion ?? "?"}{group.needsUpdate && group.latestVersion ? ` → ${group.latestVersion}` : ""}</span>
 							<span style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
 								{group.needsUpdate ? (
-									<button type="button" data-delegated-update={group.packageName} onClick={() => updateOne(group)} disabled={busy !== null} style={{ ...buttonStyle, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)" }}>{busy === `update:${group.packageName}` ? t("delegatedUpdating") : t("delegatedUpdateTo")}</button>
+									<button type="button" data-delegated-update={group.packageName} onClick={() => openUpdateRehearsal(group)} disabled={busy !== null} title={t("updateWithShadowHint")} style={{ ...buttonStyle, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)" }}>{t("updateWithShadow")}</button>
 								) : null}
 								<button type="button" data-delegated-uninstall={group.packageName} onClick={() => setUninstallTarget(group.packageName)} disabled={busy !== null} style={buttonStyle}>{t("rescueUninstall")}</button>
 							</span>
@@ -6116,7 +6493,11 @@ function DesktopDelegatedPanel({ api, t }) {
 								<div key={entry.entryId} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
 									<span style={{ color: "var(--dsw-alias-label-secondary)" }}>{entry.configId}</span>
 									<span style={{ fontSize: 11, color: entry.phase === "failed" ? "var(--dsw-alias-state-error-primary)" : entry.enabled ? "var(--dsw-alias-state-success-primary, #22c55e)" : "var(--dsw-alias-label-tertiary)" }}>{entry.phase ?? (entry.enabled ? "enabled" : "disabled")}</span>
-									<button type="button" data-delegated-toggle={entry.entryId} onClick={() => toggle(entry)} disabled={busy !== null} style={{ ...buttonStyle, marginLeft: "auto" }}>{busy === `entry:${entry.entryId}` ? "…" : entry.enabled ? t("delegatedDisable") : t("delegatedEnable")}</button>
+									{String(entry.entryId ?? "").startsWith("mkt-") ? (
+										<span data-delegated-market-managed={entry.entryId} title={t("delegatedMarketManagedHint")} style={{ marginLeft: "auto", fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("delegatedMarketManaged")}</span>
+									) : (
+										<button type="button" data-delegated-toggle={entry.entryId} onClick={() => toggle(entry)} disabled={busy !== null} style={{ ...buttonStyle, marginLeft: "auto" }}>{busy === `entry:${entry.entryId}` ? "…" : entry.enabled ? t("delegatedDisable") : t("delegatedEnable")}</button>
+									)}
 								</div>
 							))}
 						</div>
@@ -6124,6 +6505,45 @@ function DesktopDelegatedPanel({ api, t }) {
 				))}
 			</div>
 			<p style={{ margin: 0, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "17px" }}>{t("delegatedHint")}</p>
+			{/* 1.3.2-rc.2（B4）：自更新弹窗（预演通过才出现「安装并重启」；委托模式由官方插件管理器执行）。 */}
+			{selfUpdateDialog && typeof api.selfUpdateTest === "function" ? (
+				<SelfUpdateDialog
+					t={t}
+					data={selfUpdate.data}
+					selfUpdateTest={api.selfUpdateTest}
+					selfUpdateTestStatus={api.selfUpdateTestStatus}
+					selfUpdatePrepare={api.selfUpdatePrepare}
+					selfUpdateDecide={api.selfUpdateDecide}
+					delegated={true}
+					onClose={() => setSelfUpdateDialog(false)}
+					onAfterInstall={(decided) => {
+						const next = decided !== null && decided !== undefined && typeof decided === "object" ? decided : null;
+						// reviewer：安装成功要立刻更新自更新投影（宿主返回的完整 status 合并进来，pending 置空）——
+						// 否则 reload 的窗口期内 banner 还显示旧 pending /「预演并更新…」。
+						setSelfUpdate((cur) => ({
+							...cur,
+							data: cur.data === null || cur.data === undefined
+								? cur.data
+								: { ...cur.data, ...(next ?? {}), pending: next !== null && next.pending !== undefined ? next.pending : null },
+							message: next?.message ?? cur.message
+						}));
+						reload();
+					}}
+				/>
+			) : null}
+			{/* 1.3.2-rc.2（delegated 预演）：逐包「预演并更新」向导（复用网页版 ShadowUpdateDialog：先隔离预演，通过后才出现「立即更新」）。 */}
+			{shadowTarget !== null ? (
+				<ShadowUpdateDialog
+					t={t}
+					targets={shadowTarget.targets}
+					mode={shadowTarget.mode}
+					modShadowTest={typeof api.modShadowTest === "function" ? api.modShadowTest : null}
+					modShadowTestStatus={typeof api.modShadowTestStatus === "function" ? api.modShadowTestStatus : null}
+					runUpdate={performDelegatedUpdate}
+					doneHint={t("delegatedUpdateDoneHint")}
+					onClose={() => setShadowTarget(null)}
+				/>
+			) : null}
 		</div>
 	);
 }
@@ -6290,6 +6710,20 @@ async function apply(ctx) {
 				&& typeof scope.remote?.pluginManagerPro?.marketCommitInstall === "function"
 				? { available: true, reason: null }
 				: { available: false, reason: "当前宿主没有安装预演 RPC（marketRehearse），已直接安装；升级宿主后可用「预演并安装」。" }),
+			// —— 1.3.2-rc.2（A3）：桌面委托安装（检查安装源只读 / 安装 / 取消安装）——
+			inspectInstall: async (spec) => {
+				if (typeof scope.remote?.pluginManagerPro?.inspectInstall !== "function") throw new Error("当前宿主没有安装检查 RPC（inspectInstall）");
+				return unwrap(await withTimeout(scope.remote.pluginManagerPro.inspectInstall(spec), "检查安装源", 60000));
+			},
+			// pnpm 安装可能下载/编译数分钟：超时放宽到 10 分钟
+			installBundle: async (spec, options) => {
+				if (typeof scope.remote?.pluginManagerPro?.installBundle !== "function") throw new Error("当前宿主没有委托安装 RPC（installBundle）");
+				return unwrap(await withTimeout(scope.remote.pluginManagerPro.installBundle(spec, options ?? {}), "安装插件", 600000));
+			},
+			cancelInstall: async (requestId) => {
+				if (typeof scope.remote?.pluginManagerPro?.cancelInstall !== "function") throw new Error("当前宿主没有取消安装 RPC（cancelInstall）");
+				return unwrap(await withTimeout(scope.remote.pluginManagerPro.cancelInstall(requestId), "取消安装", 30000));
+			},
 			// 1.1.0：管理器自身更新（host 转发 bin/drydock-update.mjs；执行入口只有一处）
 			selfUpdateStatus: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateStatus(), "读取自更新状态", 45000)),
 			// 检查 = 查权威源 + 下载 + 摘要校验 + 暂存：放宽到 5 分钟
@@ -6345,7 +6779,7 @@ async function apply(ctx) {
 			"setEnabled", "resetToggles", "update", "quarantine", "repairHarness", "restartHarness",
 			"uninstallPackages", "undoOperation", "scenarioApply", "checkDownloads", "fixProfile",
 			"updateBrowser", "marketInstall", "marketCommitInstall", "officialSetBundleEnabled",
-			"officialSetVersionExemption", "selfUpdateDecide"
+			"officialSetVersionExemption", "selfUpdateDecide", "installBundle", "cancelInstall"
 		]) {
 			if (typeof api[name] === "function") api[name] = guardMutation(api[name]);
 		}

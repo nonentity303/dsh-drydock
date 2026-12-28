@@ -24,7 +24,7 @@ import {
 	verifyProfile
 } from "../lib/preflight.mjs";
 import { defaultResourcesDirs } from "../lib/diagnostics.mjs";
-import { readArchiveEntry } from "../lib/desktop-runtime.mjs";
+import { readArchiveEntry, statArchiveFile } from "../lib/desktop-runtime.mjs";
 
 const MARKET = "@deepseek-ai/dsh-experimental-plugin-market-bundle";
 const FORGE = "@deepseek-ai/dsh-experimental-forge-bundle";
@@ -244,8 +244,31 @@ try {
 	assert(badNames.includes(MARKET) && badNames.includes(MISSING), "坏归档按未解析继续：官方 bundle 仍报 issue，不误放行");
 
 	const asarPath = join(asarResources, "app.asar");
+	// Electron 下 statSync(app.asar) 报虚拟目录 → diagnostics 的 collectDesktopHost 靠 statArchiveFile 拿真实文件身份。
+	const asarStat = statArchiveFile(asarPath);
+	assert(asarStat.isFile() && asarStat.size > 0, "statArchiveFile 把 app.asar 当真实归档文件 stat（Electron 虚拟目录陷阱）");
+	const savedNoAsarStat = process.noAsar;
+	process.noAsar = "drydock-sentinel-stat";
+	try {
+		const viaStat = statArchiveFile(asarPath);
+		assert(viaStat.isFile() === true, "存在 process.noAsar 时 statArchiveFile 仍返回真实文件 stat");
+		assert(process.noAsar === "drydock-sentinel-stat", "statArchiveFile 读完恢复调用方原有 process.noAsar");
+	} finally {
+		if (savedNoAsarStat === undefined) delete process.noAsar;
+		else process.noAsar = savedNoAsarStat;
+	}
 	const marketEntry = readArchiveEntry(asarPath, `dsh/node_modules/${MARKET}/package.json`);
 	assert(marketEntry !== null && JSON.parse(marketEntry.head).name === MARKET, "readArchiveEntry 读出 asar 内 bundle package.json");
+	// Electron 真机回归：Electron 的 fs 会把 *.asar 当虚拟目录（openSync 直接 ENOENT），openArchiveFile 必须临时
+	// process.noAsar=true 才拿得到真实归档 fd；普通 Node 里用哨兵值验证「读完恢复调用方原值」。真 Electron 下
+	// 由 run-as-node 冒烟另行验证（见 docs/releases/1.3.2-rc.2.md 复核记录）。
+	const savedNoAsar = process.noAsar;
+	process.noAsar = "drydock-sentinel";
+	const viaNoAsar = readArchiveEntry(asarPath, `dsh/node_modules/${MARKET}/package.json`);
+	assert(viaNoAsar !== null && JSON.parse(viaNoAsar.head).name === MARKET, "存在 process.noAsar 时 readArchiveEntry 仍能读归档");
+	assert(process.noAsar === "drydock-sentinel", "readArchiveEntry 读完恢复调用方原有 process.noAsar");
+	if (savedNoAsar === undefined) delete process.noAsar;
+	else process.noAsar = savedNoAsar;
 	assert(readArchiveEntry(asarPath, `dsh/node_modules/${MISSING}/package.json`) === null, "readArchiveEntry 对不存在的条目返回 null");
 	let tooLargeThrew = false;
 	try {

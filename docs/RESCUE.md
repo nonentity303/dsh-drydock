@@ -1,6 +1,6 @@
 # 独立救援工具链（docs/RESCUE.md）
 
-> 适用版本：**dsh-drydock 1.3.0**（web 正式版 / `latest` 通道；桌面通道预览 1.2.3-desktop.1）。核心卖点一句话：**引擎不可用时，宿主编排的恢复界面（含插件市场内建的恢复面板）能力受限；本工具的差异是进程级的**——救援链跑在独立进程、独立端口，不依赖主引擎是否活着。
+> 适用版本：**dsh-drydock 1.3.2-rc.2**（工作副本 / 本地候选，尚未发布；`latest` 为已发布的 1.3.1，`next` 现为已发布 1.3.2-rc.1；桌面通道预览 1.2.3-desktop.1）。独立救援工具链口径沿用 1.3.0；1.3.2 的增量是桌面委托下的安全救援（见 §五）。核心卖点一句话：**引擎不可用时，宿主编排的恢复界面（含插件市场内建的恢复面板）能力受限；本工具的差异是进程级的**——救援链跑在独立进程、独立端口，不依赖主引擎是否活着。
 
 ## 一、三个工具
 
@@ -72,6 +72,13 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 - **自动隔离**：可选开关（**默认关**），只隔离**连续失败达阈值**的插件；界面骨架与基础设施条目在保护集内，永不自动禁用。
 - **启动前自检**：`verifyProfile` / `fixProfile`——坏 bundle 会在启动阶段拖垮引擎，一键检查与隔离修复。
 - **运行期失败条目自动隔离**：启动失败后自动**解析启动日志 → 隔离失败条目 → 重试**；隔离行带备份可逆（3081 的「重启引擎」也会执行一次）。
+- **桌面委托下的安全救援（1.3.2-rc.2，`mode=delegated`）**：`repair` 能力开放（`rescue=off` 仍关闭；`engine` / `local` 仍拒绝）。右侧栏「快速检查与修复」在委托模式开放三个安全入口：
+  - **安全修复（`fixProfile`）**：先只读 verify；对解析失败的坏 bundle 经官方 `pluginManager.setBundleEnabled(name, false)` 停用（不是 remove；drydock 不写 `package.json`），动作记「disable-bundle（官方委托）」。`cordis.patch.yml` 损坏属文件层问题：drydock 不做任何文件写，只给出人工/离线修复指引（退出应用后跑 `dsh-drydock-boot --repair-only`）。最后重新 verify，`ok` 以最终校验为准（残留问题 → `ok:false`）。
+  - **隔离失败条目（`repairHarness`）**：按 `diagnose()` 的失败条目，经官方 `setPluginEnabled(name, false)` 停用；`RESCUE_NEVER` 保护集内条目永不自动停用；不写 reset-toggles 文件、不直接写补丁文件。
+  - **重启指引（`restartHarness`）**：不再返回 `desktop` 拒绝，但也不 spawn、不退出、不拉起 Electron —— 返回 `accepted:false` 与提示：桌面应用由 DSH 托管，请从系统托盘退出后重新打开 DSH 桌面版（drydock 不会结束或拉起 Electron）。
+  - **仍不开放**：自动隔离开关、下载目录、`setRescueConfig`、更新源 / 市场入口。桌面 profile 的 3081/3082 控制面仍只读（见下方已知限制 5）；这里的写入口只指应用内经官方 `pluginManager` 委托的安全动作。
+  - **开关收紧**：`rescue=off` 时 `repair` 主题关闭（`fixProfile` / `repairHarness` 被拒）且 `quarantine` 关闭，但 `restartHarness` 走 `delegate` 门控、不重复断言 `engine`（桌面分支只返回手动重启指引），**手动重启指引仍可用**；`packages=off` 时 `delegate='disabled'`，`fixProfile` / `repairHarness` / `restartHarness` 与 `installBundle` 一并被拒。
+  - **验证边界**：0.3.0-rc.5 桌面（隔离 profile）实测过 rc.1 委托后端与 rc.2 的 `verifyProfile` → `fixProfile`（注入不存在的 bundle）→ `verifyProfile` ok；`repairHarness` / `restartHarness` 的真实桌面流程、真实 Electron 窗口人工点击 / 重启未验收（`repairHarness` / `restartHarness` 仅由宿主夹具 / 离线测试覆盖）；0.2.2-rc.5 桌面未测。
 
 ![维护 → 救砖：诊断中心](images/pm-maintenance-rescue.png)
 
@@ -127,7 +134,7 @@ node "$DSH_HOME/profiles/web/node_modules/dsh-drydock/bin/open-boot.mjs" --statu
 2. **开机自启管理仅 Windows**（macOS / Linux 用 `--supervise` + 自己的服务管理器）。
 3. **端口不漂移是有意设计**：被占用即报错，需要你手工处理占用者或改端口。
 4. 3080 / 3081 / 3082 只绑回环地址，跨机器访问不在支持范围。
-5. **桌面 profile 下 3081/3082 控制面只读（1.3.0-rc.3 起）**：不启动/停止/重启引擎（409 `desktop-managed`）；桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时写操作只读（409 `desktop-locked`），应用完全退出后可离线修复与改插件；只读诊断/verify/preview 保留。这是设计行为而非故障，引擎启停请用官方桌面应用。
+5. **桌面 profile 下 3081/3082 控制面只读（1.3.0-rc.3 起）**：不启动/停止/重启引擎（409 `desktop-managed`）；桌面应用运行中（按进程探测；探测失败按只读保守处理）或 `profiles/desktop/lock` 存在时写操作只读（409 `desktop-locked`），应用完全退出后可离线修复与改插件；只读诊断/verify/preview 保留。这是设计行为而非故障，引擎启停请用官方桌面应用。应用内委托面板的写操作走官方 `pluginManager`，不经 3081/3082。
 6. **桌面启动前自检误报引擎内置 experimental bundle（1.3.0-rc.3 真机实测；1.3.0 已修复）**：官方桌面 0.2.2-rc.5 的 `@deepseek-ai/dsh-experimental-plugin-market-bundle` 与 `@deepseek-ai/dsh-experimental-forge-bundle` 内置在 `app.asar/dsh/node_modules`，rc.3 及更早的 preflight 未扫描该路径而误报。1.3.0 起 preflight 与 index 统一补扫桌面宿主 resources（loose 与 asar 归档），官方 bundle 正常解析、不会被隔离；旧版仍**不要隔离/禁用**这两个官方 bundle。
 7. **桌面 mod 体检入口依赖 3081（1.3.0-rc.3 真机实测；1.3.0 已修复）**：右侧栏「快速检查与修复」的 mod 体检入口曾经指向 3081 控制台，桌面形态不自启 3081/3082 会连接失败。1.3.0 起桌面形态隐藏该入口，提示改用面板内「启动前自检 / 运行诊断」；web 形态保留 3081 入口。桌面 3081/3082 的 `/plugins` 与启动页也不再渲染指向 3080 主界面的链接/按钮，重启/停止按钮禁用并提示从系统托盘退出重开。
 
