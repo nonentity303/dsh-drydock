@@ -1,6 +1,6 @@
 # 常见问题与排错（docs/FAQ.md）
 
-> 适用版本：**dsh-drydock 1.3.2-rc.2**（已发布预发布，npm `next`；`latest` 为已发布的 1.3.1；实测宿主 0.2.2-rc.5 与 0.3.0-rc.2 / 0.3.0-rc.5 web）。通道口径：`latest` = **1.3.1**（含 0.3 适配与 INI 策略/能力分流）、`next` = **1.3.2-rc.2**（已发布；新增包安装委托 / 自更新委托 / 桌面安全救援；上一预发布为 1.3.2-rc.1）、桌面通道 `desktop` = **1.2.3-desktop.1**（不含 0.3；1.3.x 起桌面用户使用核心 `latest` / 显式版本号，自更新也跟核心 `latest`）。安装细节见 [INSTALL.md](INSTALL.md)；升级 0.3 先看下方「0.3 升级前检查清单」；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。**INI 策略、桌面能力分流与诊断 CLI 见 [策略与配置.md](策略与配置.md)。**
+> 适用版本：**dsh-drydock 1.3.2-rc.3**（本地候选，尚未发布；发布后只投 npm `next`；`latest` 为已发布的 1.3.1；实测宿主 0.2.2-rc.5 与 0.3.0-rc.2 / 0.3.0-rc.5 web；桌面委托后端、rc.2 包安装与 rc.3 新增能力均在 0.3.0-rc.5 隔离实测（真实 Electron 人工点击未验收））。通道口径：`latest` = **1.3.1**（含 0.3 适配与 INI 策略/能力分流）、`next` = **1.3.2-rc.2**（已发布；新增包安装委托 / 自更新委托 / 桌面安全救援；上一预发布为 1.3.2-rc.1；1.3.2-rc.3 为本地候选、尚未发布，新增官方可选包管理入口 / 桌面操作历史与一键撤销 / 桌面场景方案）、桌面通道 `desktop` = **1.2.3-desktop.1**（不含 0.3；自更新跟核心 `latest`）。安装细节见 [INSTALL.md](INSTALL.md)；升级 0.3 先看下方「0.3 升级前检查清单」；救援见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。**INI 策略、桌面能力分流与诊断 CLI 见 [策略与配置.md](策略与配置.md)。**
 
 ## 一、安装与升级
 
@@ -25,7 +25,7 @@
 3. **装 drydock 的 0.3 适配版**：`dsh plugin --profile web add dsh-drydock@1.3.0`（正式版 `latest` 已含 0.3 适配；显式版本号不受 24 小时冷静期影响；也可用 `dsh-drydock@next`）。**1.2.x（含 1.2.6）不含 0.3**（`engines.dsh` 上界仍 `<0.3.0-0`）；也不要对 1.2.x 用 `compatibility.json` / `dsh plugin --profile web allow-version` 强行豁免当作已适配。
 4. **再升 DSH 引擎**：1.3.0 的 `engines.dsh` 区间为 `>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`，覆盖 0.3.0-rc.1 起。
 
-**实测范围（只写已验证的）**：0.3 适配在 **0.3.0-rc.2 与 0.3.0-rc.5 的 web 形态**做过隔离 canary 实测（rc.5：drydock 1.3.0 候选未豁免 add 成功、动态断言 pass、`/?token` 登录后 200、`/rescue` 未登录 401 → 带 `dsh-auth-*` cookie 200、`client.js` 200；snapshot 与 16 条只读 RPC 全部 `200 ok:true`；rc.5 与 rc.2 的官方 bundle 清单逐项一致）；旧版 **0.2.2-rc.5 web** 仍兼容。0.3.0-rc.1 按用户反馈纳入 `engines.dsh` 与复核行区间（`>=0.3.0-rc.1`），但**未单独实测**。**未覆盖**：0.2.2-rc.5 桌面、0.3 桌面真实 Electron 窗口、0.3.0-rc.1、0.3 稳定版、0.3.0-rc.5 之外未逐一实测的 rc。0.3 桌面形态自 1.3.2-rc.1 起经官方 `pluginManager` 委托：0.3.0-rc.5 桌面隔离实测覆盖委托后端与 rc.2 的包安装（`inspectInstall` accepted → `installBundle` 真实安装 `dsh-whale-widget@0.4.3` → `uninstallPackages` removed → 恢复逐字节一致）、`fixProfile`（注入不存在的 bundle → verify ok）、`marketSearch`/`scenarioSave` 被拒 `later`、锁文件存在时 `policyStatus` read-only / `locked` 且 `setEnabled` 被拒 `locked`；真实 Electron 人工点击、桌面自更新 `updateBundle` 的正向真实网络路径（仅夹具）、`pendingBuilds` 批准重试与中途取消的真实成功路径（取消链路由夹具补测）未测。
+**实测范围（只写已验证的）**：0.3 适配在 **0.3.0-rc.2 与 0.3.0-rc.5 的 web 形态**做过隔离 canary 实测（rc.5：drydock 1.3.0 候选未豁免 add 成功、动态断言 pass、`/?token` 登录后 200、`/rescue` 未登录 401 → 带 `dsh-auth-*` cookie 200、`client.js` 200；snapshot 与 16 条只读 RPC 全部 `200 ok:true`；rc.5 与 rc.2 的官方 bundle 清单逐项一致）；旧版 **0.2.2-rc.5 web** 仍兼容。0.3.0-rc.1 按用户反馈纳入 `engines.dsh` 与复核行区间（`>=0.3.0-rc.1`），但**未单独实测**。**未覆盖**：0.2.2-rc.5 桌面、0.3 桌面真实 Electron 窗口、0.3.0-rc.1、0.3 稳定版、0.3.0-rc.5 之外未逐一实测的 rc。0.3 桌面形态自 1.3.2-rc.1 起经官方 `pluginManager` 委托：0.3.0-rc.5 桌面隔离实测覆盖委托后端与 rc.2 的包安装（`inspectInstall` accepted → `installBundle` 真实安装 `dsh-whale-widget@0.4.3` → `uninstallPackages` removed → 恢复逐字节一致）、`fixProfile`（注入不存在的 bundle → verify ok）、rc.2 时 `marketSearch` / `scenarioSave` 被拒 `later`（rc.3 起 `scenarioSave` 在桌面 delegated 放行，`marketSearch` 仍被拒）、锁文件存在时 `policyStatus` read-only / `locked` 且 `setEnabled` 被拒 `locked`；**rc.3 新增的桌面官方可选包管理、操作历史 / 一键撤销、场景方案已在 0.3.0-rc.5 隔离桌面环境实测**（官方可选包启停→撤销；安装→撤销；启停→撤销；场景预览/应用/更新/删除/撤销；卸载→撤销重装；锁下场景与撤销均拒；隔离 home 清单最终逐字节恢复），真实 Electron 窗口人工验收未做；真实 Electron 人工点击、桌面自更新 `updateBundle` 的正向真实网络路径（仅夹具）、`pendingBuilds` 批准重试与中途取消的真实成功路径（取消链路由夹具补测）未测。
 
 **升级后 drydock 不见了 / 引擎起不来**：先开 **3081** `http://127.0.0.1:3081/`（独立进程，0.3 下仍可用）→ 自检 → 修复 → 启动；0.3 的 3080 `/rescue` 需先登录引擎（未登录 401，带 `dsh-auth-*` cookie 后 200）；看 `<DSH_HOME>/logs/web.log`，或跑 `npx dsh-drydock-doctor` 离线诊断。兼容复核表见 [COMPATIBILITY.md](COMPATIBILITY.md) §二。
 
@@ -40,11 +40,14 @@
 | 桌面版（delegated）怎么装插件 | 进桌面侧边栏 drydock 自有的「插件管理」入口 →「安装插件」区：输入 npm 包名 / 本地 tgz 或目录路径 / Git 地址 →「检查」（`inspectInstall`，只读）→ 检查通过才可「安装」。实际由官方 `pluginManager.installBundle` 执行（drydock 不跑 pnpm、不直接改 profile 清单）；`./`、`../` 与 `file:` / `link:` 后的相对路径相对当前 profile 目录（典型 `~/.dsh/profiles/desktop`）解析，建议填写绝对路径；盘符 / 绝对路径原样使用。若官方返回待批准的 pnpm 构建脚本，界面会列出脚本，需你显式点「允许这些脚本并重试」（不会自动批准）；安装中可取消（`cancelInstall`）。官方写锁（`package.json.lock`）存在时只读拒绝；结果可能是 installed / restart-required（需重启）/ failed / cancelled |
 | 桌面版（delegated）自更新怎么走 | 1.3.2-rc.2 起 `selfUpdate` 开放：「预演并更新」仍在隔离环境预演并暂存（`selfUpdatePrepare` → CLI `--fetch`），点「安装并重启」则改走官方 `updateBundle('dsh-drydock', 目标版本)`（不再跑 CLI `--now`）。**仅 registry 来源的 bundle 可更新**；本地 tgz 装的 drydock 请到官方插件页重新安装。失败由官方自动尝试恢复旧版并保留 pending；桌面自更新查核心 `latest`（1.3.x 起），不是旧 `desktop` 通道 |
 | 桌面版点「安全修复 / 隔离失败条目 / 重启」会写文件或重启 Electron 吗 | 不会直接写文件、不 spawn pnpm、不杀/拉 Electron。`fixProfile` 只对坏 bundle 经官方 `setBundleEnabled(name,false)` 停用；`cordis.patch.yml` 损坏时只给人工指引（退出应用后 `dsh-drydock-boot --repair-only`），不改文件。`repairHarness` 只经官方 `setPluginEnabled(name,false)` 停用失败条目（保护集不动）。`restartHarness` 只返回手动重启指引：从系统托盘退出后重开 DSH 桌面版。自动隔离开关、下载目录、`setRescueConfig` 仍不开放 |
+| 桌面版怎么用场景方案 / 会直接写 profile 吗 | 1.3.2-rc.3 起桌面 delegated 委托面板新增「操作与场景」页签（复用 Web 同款组件）：保存/更新/删除只写 drydock 侧车；预览只读展示将变更的条目，确认应用后逐条经官方 `pluginManager.setPluginEnabled` 执行（不直接写 profile），受保护 / 不可寻址条目跳过并给原因，官方返回 `restart-required` 时提示重启，成功变更记入可撤销历史。`scenarios=off`、`packages=off`、锁或 manager 不可用时拒绝；市场仍不开放（`market` 为 `later`） |
+| 桌面版怎么撤销启停 / 安装 / 卸载 / 更新 | 1.3.2-rc.3 起「操作与场景」页签展示操作历史，可一键撤销可逆步骤：经官方 `pluginManager` 恢复启停 / 隔离 / 官方 bundle 开关，撤销安装时移除刚装包、撤销卸载时按原 spec / 精确版本重装、可靠时回退更新；只记录官方成功且确有改变的操作，未知 / 已撤销的安全返回；版本豁免不自动重授；不直接写 profile、不 spawn pnpm |
+| 桌面版「官方可选包」页签与官方「插件」页差在哪 | 1.3.2-rc.3 起 drydock 委托面板新增「官方可选包」页签，复用 Web 同款组件与官方清单 / 宿主缓存，启停经官方 `officialSetBundleEnabled`、版本豁免经 `officialSetVersionExemption`；drydock 不接管官方 `plugins` id/key，官方「插件」页保留，两处并存；版本豁免变更只记历史、撤销不自动重授 |
 | 第三方插件没有 ⚙ 配置入口 | 它尚未注册 `plugins.row.config` 槽位（或还没适配 0.1.7 的 slots）——请向插件作者反馈；未注册槽位不会出现空按钮 |
 | 浏览器报 `waiting for service: remote.xxx` | inject 只放**本插件依赖的服务**（当前为 `@deepseek-ai/dsh-client-ui-renderer` / `dsh-client-ui-settings` / `dsh-client-locale` / `dsh-api-gateway`）；**不能**把自身挂载的 remote / slot 写进 inject（会死锁在等自己） |
 | 卸载时提示要重启 / 文件被占用（EBUSY） | 引擎运行中且目标启用时拒绝硬删：先禁用 → 重启引擎 → 再操作；Windows 文件锁残留登记 `pendingRemovals`，下次启动自动清理 |
 | 卸载后提示「未知」 | `pnpm remove` 超时或进程状态不明时**不盲目回滚**（避免把半删状态变成更坏状态），请人工确认结果 |
-| 场景应用后没变化 | 场景只改启停状态，同样要**重启引擎**生效；应用前会展示变更预览 |
+| 场景应用后没变化 | 场景只改启停状态，同样可能要**重启引擎**生效；应用前会展示变更预览。1.3.2-rc.3 起桌面 delegated 下保存/更新/删除只写侧车，应用先只读 dry-run 预览，确认后经官方 `setPluginEnabled` 执行并记可撤销历史，受保护 / 不可寻址条目跳过并给原因，官方返回 `restart-required` 时提示重启 |
 
 ## 三、引擎起不来 / 插件把引擎打挂
 

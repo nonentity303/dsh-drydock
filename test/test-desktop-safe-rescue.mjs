@@ -172,7 +172,9 @@ const backupsOf = (dir) => readdirSync(dir).filter((name) => name.includes('.res
     assert.equal(view.capabilities.engine.code, 'desktop')
     assert.equal(view.capabilities.local.allow, false)
     assert.equal(view.capabilities.market.allow, false)
-    assert.equal(view.capabilities.scenarios.allow, false)
+    // 1.3.2-rc.3：桌面 delegated 下场景方案与委托/包能力同一套门控开放；市场仍 later。
+    assert.equal(view.capabilities.scenarios.allow, true)
+    assert.equal(view.capabilities.scenarios.code, 'ok')
 
     // rescue=off：repair 关闭 → fixProfile / repairHarness / quarantine 都被拒 'disabled'；restartHarness 只给指引仍可走。
     savePolicy(loc, 'profile', {rescue: 'off'})
@@ -181,6 +183,7 @@ const backupsOf = (dir) => readdirSync(dir).filter((name) => name.includes('.res
     assert.equal(rescueOff.capabilities.quarantine.code, 'disabled')
     assert.equal(rescueOff.capabilities.delegate.allow, true)
     assert.equal(rescueOff.capabilities.selfUpdate.allow, true)
+    assert.equal(rescueOff.capabilities.scenarios.allow, true, 'rescue=off 不收紧场景方案')
     await assert.rejects(h.host.fixProfile(), (e) => e.code === 'disabled')
     await assert.rejects(h.host.repairHarness(), (e) => e.code === 'disabled')
     await assert.rejects(h.host.quarantine(['e1']), (e) => e.code === 'disabled')

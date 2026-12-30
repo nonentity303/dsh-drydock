@@ -84,27 +84,37 @@ check(`README.en.md ≤ ${README_EN_MAX_LINES} 行`, () => {
 	return `${n} 行`;
 });
 
-// ── (c) 第一屏（前 80 行）必须让读者看到「特色 + 安装 + 升级自查」──────────────────
+// ── (c) 第一屏（前 80 行）必须让读者看到「能力总览 + 安装 + 文档导航里的旧包升级入口」──
 const INSTALL_CMD = "dsh plugin --profile web add dsh-drydock";
 check("README.md 前 80 行含安装命令", () => {
 	const head = firstLines(readme, 80);
 	if (!head.includes(INSTALL_CMD)) throw new Error(`前 80 行没有安装命令 "${INSTALL_CMD}"`);
 	return `含 "${INSTALL_CMD}"`;
 });
-check("README.md 前 80 行含「升级」引导", () => {
+check("README.md 把升级自查移入文档导航，旧包升级指引归 INSTALL", () => {
 	const head = firstLines(readme, 80);
-	if (!head.includes("升级")) throw new Error("前 80 行没有升级 / 弃用引导（0.9.1 之前老用户必须看得到）");
-	return "含「升级自查」引导";
+	if (/^##\s*升级自查/m.test(readme)) throw new Error("README 不应再有独立「升级自查」小节：旧包升级指引应放在 docs/INSTALL.md，并由文档导航链接");
+	if (!head.includes("从旧包升级") || !head.includes("docs/INSTALL.md#legacy-upgrade")) {
+		throw new Error("前 80 行的文档导航没有「从旧包升级」入口（0.9.1 之前老用户仍要能找到）");
+	}
+	const installDoc = readText("docs/INSTALL.md", "INSTALL 文档");
+	if (!installDoc.includes('<a id="legacy-upgrade"></a>')) throw new Error("docs/INSTALL.md 缺少 legacy-upgrade 锚点");
+	if (!installDoc.includes("dsh-plugin-manager-pro") || !installDoc.includes("0.9.1")) {
+		throw new Error("docs/INSTALL.md 缺少旧包淘汰 / 0.9.1 之前的升级指引");
+	}
+	return "升级自查不在首页；文档导航直达 INSTALL 旧包升级节";
 });
 check("README.md 含 hero 定位句「引擎的备用船坞」", () => {
 	if (!readme.includes("引擎的备用船坞")) throw new Error("缺少 hero 定位句");
 	if (!readme.includes("熄火时能靠岸，坏了能修，改错了能退")) throw new Error("hero 句缺少人话解释");
 	return "hero 句在位";
 });
-check("README.md 有「功能总览」且核心能力齐全", () => {
-	// 2026-12-05：首页改成「安装 → 功能总览 → 升级自查」的短入口；
-	// 能力细节移入 docs/能力总览.md，但首页必须仍能一眼看到五类核心能力（防止修剪掉关键卖点）。
-	if (!/功能总览/.test(readme)) throw new Error("缺「功能总览」小节");
+check("README.md 把「能力总览」放在安装之前，且核心能力齐全", () => {
+	// 2026-12-30：能力总览提前到第一屏；升级自查移到文档导航后的 INSTALL 锚点。
+	const capAt = readme.search(/##\s*能力总览/);
+	const installAt = readme.search(/##\s*安装/);
+	if (capAt < 0) throw new Error("缺「能力总览」小节");
+	if (installAt < 0 || capAt > installAt) throw new Error("「能力总览」应位于「安装」之前");
 	const needed = {
 		"独立救援工具链": /独立救援工具链/,
 		"更新前预演": /更新前预演/,
@@ -114,20 +124,21 @@ check("README.md 有「功能总览」且核心能力齐全", () => {
 		"运维内核": /运维内核/,
 	};
 	const missing = Object.entries(needed).filter(([, re]) => !re.test(readme)).map(([label]) => label);
-	if (missing.length > 0) throw new Error(`功能总览缺：${missing.join("、")}`);
-	return "6 类能力均在位";
+	if (missing.length > 0) throw new Error(`能力总览缺：${missing.join("、")}`);
+	return "能力总览在安装之前，6 类能力均在位";
 });
-check("README.md 前 80 行含「安装」与「升级自查」小节标题", () => {
+check("README.md 前 80 行含「安装」小节，且首页不再有「升级自查」小节", () => {
 	const head = firstLines(readme, 80);
 	if (!/##\s*安装/.test(head)) throw new Error("前 80 行没有「安装」小节");
-	if (!/##\s*升级自查/.test(head)) throw new Error("前 80 行没有「升级自查」小节");
-	return "安装 + 升级自查都在第一屏";
+	if (/^##\s*升级自查/m.test(readme)) throw new Error("「升级自查」应已移入 INSTALL 文档并由导航链接");
+	return "安装在前 80 行；升级自查已摘出首页";
 });
-check("README.en.md 前 80 行含安装命令与 upgrade 引导", () => {
+check("README.en.md 前 80 行含安装命令与旧包升级入口", () => {
 	const head = firstLines(readmeEn, 80);
 	if (!head.includes(INSTALL_CMD)) throw new Error(`前 80 行没有安装命令 "${INSTALL_CMD}"`);
 	if (!/upgrade/i.test(head)) throw new Error("前 80 行没有 upgrade / deprecation 引导");
-	return "英文第一屏含安装 + 升级";
+	if (!head.includes("docs/INSTALL.md#legacy-upgrade")) throw new Error("前 80 行的文档导航没有旧包升级入口");
+	return "英文第一屏含安装 + 旧包升级入口";
 });
 
 // ── (d) 过时表述必须删干净（S9 的四条：dshfind / 取最高版本 / 下个版本迁移 / 正式发布版 1.0.0）──
@@ -164,7 +175,8 @@ check("README.en.md 不含过时表述", () => {
 // ── (e) 新口径的关键事实不得在拆分中丢失（README 或 docs/SECURITY.md 任一处写到即可）─────
 const securityPath = "docs/SECURITY.md";
 const security = existsSync(join(ROOT, securityPath)) ? readFileSync(join(ROOT, securityPath), "utf8") : "";
-const zhCorpus = `${readme}\n${security}`;
+const installForFacts = existsSync(join(ROOT, "docs/INSTALL.md")) ? readFileSync(join(ROOT, "docs/INSTALL.md"), "utf8") : "";
+const zhCorpus = `${readme}\n${security}\n${installForFacts}`;
 
 const README_FACTS = {
 	"默认源含 npm 官方": "registry.npmjs.org",
@@ -176,9 +188,9 @@ const README_FACTS = {
 	"下载目录 provenance": "provenance",
 	"旧包已挂弃用提示": "已挂弃用提示",
 };
-check("信任模型 / 弃用口径事实在 README 或 docs/SECURITY.md", () => {
+check("信任模型 / 弃用口径事实在 README、docs/SECURITY.md 或 docs/INSTALL.md", () => {
 	const missing = Object.entries(README_FACTS).filter(([, needle]) => !zhCorpus.includes(needle)).map(([label]) => label);
-	if (missing.length > 0) throw new Error(`README 与 docs/SECURITY.md 都缺少：${missing.join("；")}`);
+	if (missing.length > 0) throw new Error(`README、docs/SECURITY.md 与 docs/INSTALL.md 都缺少：${missing.join("；")}`);
 	return `${Object.keys(README_FACTS).length} 条事实均在位`;
 });
 

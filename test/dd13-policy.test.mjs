@@ -60,19 +60,20 @@ test('known official profiles only, no INI override of facts',()=>{
     assert.equal(view.capabilities.engine.allow,false)
   }
 })
-test('1.3.2 desktop delegation: delegate/quarantine/repair/selfUpdate open only with a verified manager contract; market/scenarios stay later',()=>{
+test('1.3.2 desktop delegation: delegate/quarantine/repair/selfUpdate/scenarios open only with a verified manager contract; market stays later',()=>{
   const base={verified:true,probe:'ok',locked:false,form:'desktop',manager:true}
   const policy=resolvePolicy({global:ini('mode=auto')})
   const view=decide(policy,base)
   assert.equal(view.mode,'delegated')
   assert.equal(view.adapter,'official-desktop')
-  for(const k of ['delegate','quarantine','repair','selfUpdate']) assert.equal(view.capabilities[k].allow,true,k)
-  for(const k of ['local','engine','market','scenarios']) {
+  for(const k of ['delegate','quarantine','repair','selfUpdate','scenarios']) assert.equal(view.capabilities[k].allow,true,k)
+  for(const k of ['local','engine','market']) {
     assert.equal(view.capabilities[k].allow,false,k)
   }
   assert.equal(view.capabilities.engine.code,'desktop')
   assert.equal(view.capabilities.market.code,'later')
-  assert.equal(view.capabilities.scenarios.code,'later')
+  // 1.3.2-rc.3：桌面场景与委托同一套门控，不再 later。
+  assert.equal(view.capabilities.scenarios.code,'ok')
   assert.equal(view.capabilities.inspect.allow,true)
   // 没有官方管理器 / 契约不符 → 仍只读，绝不 AUTO 放行委托。
   for(const manager of [false,undefined]) {
@@ -82,6 +83,8 @@ test('1.3.2 desktop delegation: delegate/quarantine/repair/selfUpdate open only 
     assert.equal(missing.capabilities.quarantine.allow,false)
     assert.equal(missing.capabilities.repair.code,'manager')
     assert.equal(missing.capabilities.selfUpdate.code,'manager')
+    assert.equal(missing.capabilities.scenarios.code,'manager')
+    assert.equal(missing.capabilities.market.code,'manager')
   }
   // safe / bad-config / pending / failed / unverified / locked 都不能被委托绕过。
   for(const bad of [{mode:'safe'},{probe:'pending'},{probe:'failed'},{verified:false},{locked:true}]) {
@@ -90,16 +93,24 @@ test('1.3.2 desktop delegation: delegate/quarantine/repair/selfUpdate open only 
     assert.equal(v.capabilities.quarantine.allow,false,JSON.stringify(bad))
     assert.equal(v.capabilities.repair.allow,false,JSON.stringify(bad))
     assert.equal(v.capabilities.selfUpdate.allow,false,JSON.stringify(bad))
+    assert.equal(v.capabilities.scenarios.allow,false,JSON.stringify(bad))
     assert.equal(v.mode,'read-only',JSON.stringify(bad))
   }
   const mismatch=decide(resolvePolicy({global:ini('mode=web')}),base)
   assert.equal(mismatch.capabilities.delegate.allow,false)
   assert.equal(mismatch.capabilities.repair.allow,false)
   assert.equal(mismatch.capabilities.selfUpdate.allow,false)
+  assert.equal(mismatch.capabilities.scenarios.allow,false)
   // packages=off 关闭委托动作；rescue=off 关闭隔离与安全救援；selfUpdate=off 只关自更新。
   const packagesOff=decide(resolvePolicy({global:ini('packages=off')}),base)
   assert.equal(packagesOff.capabilities.delegate.code,'disabled')
   assert.equal(packagesOff.capabilities.quarantine.allow,false)
+  assert.equal(packagesOff.capabilities.scenarios.code,'disabled')
+  // 1.3.2-rc.3：scenarios=off 只关场景；委托/其它能力不受影响。market 仍 later。
+  const scenariosOff=decide(resolvePolicy({global:ini('scenarios=off')}),base)
+  assert.equal(scenariosOff.capabilities.scenarios.code,'disabled')
+  assert.equal(scenariosOff.capabilities.delegate.allow,true)
+  assert.equal(scenariosOff.capabilities.market.code,'later')
   // repair 能力本身只看 base/rescue/manager；桌面入口仍要过 delegate 门（packages=off → delegate disabled，调用被拒）。
   assert.equal(packagesOff.capabilities.delegate.code,'disabled')
   assert.equal(packagesOff.capabilities.selfUpdate.allow,false)
@@ -108,10 +119,12 @@ test('1.3.2 desktop delegation: delegate/quarantine/repair/selfUpdate open only 
   assert.equal(rescueOff.capabilities.repair.code,'disabled')
   assert.equal(rescueOff.capabilities.selfUpdate.allow,true)
   assert.equal(rescueOff.capabilities.delegate.allow,true)
+  assert.equal(rescueOff.capabilities.scenarios.allow,true)
   const selfUpdateOff=decide(resolvePolicy({global:ini('selfUpdate=off')}),base)
   assert.equal(selfUpdateOff.capabilities.selfUpdate.code,'disabled')
   assert.equal(selfUpdateOff.capabilities.repair.allow,true)
   assert.equal(selfUpdateOff.capabilities.delegate.allow,true)
+  assert.equal(selfUpdateOff.capabilities.scenarios.allow,true)
   // 外部控制器（console）上的 desktop 不能借 consolePolicy 连运行中的桌面服务；只有 repair 在已停机时才放行。
   const offline=decide(policy,{...base,surface:'console',running:false})
   assert.equal(offline.capabilities.repair.allow,true)
@@ -119,10 +132,20 @@ test('1.3.2 desktop delegation: delegate/quarantine/repair/selfUpdate open only 
   assert.equal(offline.capabilities.delegate.allow,false)
   assert.equal(offline.capabilities.selfUpdate.allow,false)
   assert.equal(offline.capabilities.selfUpdate.code,'outside')
+  assert.equal(offline.capabilities.scenarios.allow,false)
+  assert.equal(offline.capabilities.scenarios.code,'outside')
   const online=decide(policy,{...base,surface:'console',running:true})
   assert.equal(online.capabilities.repair.allow,false)
   assert.equal(online.capabilities.delegate.allow,false)
   assert.equal(online.capabilities.selfUpdate.allow,false)
+  assert.equal(online.capabilities.scenarios.allow,false)
+  assert.equal(online.capabilities.scenarios.code,'offline')
+  // web 形态保持原口径：场景/撤销仍受 local 能力；market 不因桌面放场景而变化。
+  const web=decide(resolvePolicy({global:ini('mode=auto')}),{verified:true,probe:'ok',locked:false,form:'web'})
+  assert.equal(web.mode,'local')
+  assert.equal(web.capabilities.scenarios.allow,true)
+  assert.equal(web.capabilities.market.allow,true)
+  assert.equal(web.capabilities.delegate.allow,false)
 })
 test('failed commit leaves original intact, stale writes and accidental overwrite refused',t=>{
   const {loc}=layout(t)

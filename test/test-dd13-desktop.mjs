@@ -75,7 +75,11 @@ const read = (h) => readFileSync(join(h.dir,'package.json'),'utf8')
     assert.equal(view.code,'ok')
     assert.equal(view.capabilities.delegate.allow,true)
     assert.equal(view.capabilities.quarantine.allow,true)
-    for(const k of ['local','engine','market','scenarios']) assert.equal(view.capabilities[k].allow,false,k)
+    for(const k of ['local','engine','market']) assert.equal(view.capabilities[k].allow,false,k)
+    // 1.3.2-rc.3：桌面场景与委托同一套门控开放；市场仍 later。
+    assert.equal(view.capabilities.scenarios.allow,true)
+    assert.equal(view.capabilities.scenarios.code,'ok')
+    assert.equal(view.capabilities.market.code,'later')
     // 1.3.2-rc.2：桌面 delegated 下安全救援（repair）与自更新（selfUpdate）已开放；engine/local 仍拒绝。
     assert.equal(view.capabilities.repair.allow,true)
     assert.equal(view.capabilities.selfUpdate.allow,true)
@@ -170,13 +174,22 @@ const read = (h) => readFileSync(join(h.dir,'package.json'),'utf8')
   try {
     const before=read(h)
     for(const [name,code,args] of [
-      ['resetToggles','desktop',[]], ['undoOperation','desktop',['id']], ['setSources','desktop',[[null]]],
+      ['resetToggles','desktop',[]], ['setSources','desktop',[[null]]],
       ['setSourceOverride','desktop',['demo-a',null]], ['setUpdateConfig','desktop',[{rehearsal:'single'}]],
       ['setRescueConfig','desktop',[{autoQuarantine:true}]], ['checkDownloads','desktop',[]],
-      ['scenarioSave','later',['工作']], ['marketSearch','later',['q']]
+      ['marketSearch','later',['q']]
     ]) {
       await assert.rejects(async()=>h.host[name](...args), e=>e.code===code, `${name} should be denied with ${code}`)
     }
+    // 1.3.2-rc.3：undoOperation / scenarioSave 已委托（不再按 desktop/later 拒绝）；
+    // 未知记录安全返回 ok:false，场景保存只写 sidecar（不改 profile 清单）。
+    const noRecord=await h.rpc('undoOperation','missing-id')
+    assert.equal(noRecord.ok,false)
+    assert.match(noRecord.message,/未找到该操作记录/)
+    const saved=await h.rpc('scenarioSave','桌面场景')
+    assert.equal(saved.scenarios[0].name,'桌面场景')
+    assert.equal(saved.scenarios[0].states['demo-a'],true)
+    assert.equal(read(h),before)
     // 1.3.2-rc.2：fixProfile / repairHarness / restartHarness 已加入桌面委托 —— 健康 profile 上走安全分支，不写文件、不 spawn。
     const restart=await h.rpc('restartHarness')
     assert.equal(restart.accepted,false)

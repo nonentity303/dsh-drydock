@@ -1,6 +1,6 @@
 # 使用说明：管理台 / 事务化卸载 / 下载 / 市场 / 兜底页（docs/USAGE.md）
 
-> 适用版本：**dsh-drydock 1.3.0**（web 正式版 / `latest` 通道；桌面通道预览 1.2.3-desktop.1，不含 0.3）。安装与更新见 [INSTALL.md](INSTALL.md)；救援工具链见 [RESCUE.md](RESCUE.md)；安全口径见 [SECURITY.md](SECURITY.md)。
+> 适用范围：本手册主要讲 **Web 管理台与兜底页**；当前 Web 正式通道 `latest` = 1.3.1，工作副本为 1.3.2-rc.3 本地候选。桌面委托页另有 [桌面版指南](桌面版.md)（官方可选包、撤销、场景）；安装见 [INSTALL.md](INSTALL.md)，救援见 [RESCUE.md](RESCUE.md)，安全边界见 [SECURITY.md](SECURITY.md)。部分截图来自早期 Web 版本，图注保留了拍摄时间。
 
 ## 一、载体一览
 

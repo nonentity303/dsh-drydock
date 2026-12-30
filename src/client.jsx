@@ -2548,7 +2548,7 @@ function UninstallFlow({ packageName, preview, uninstall, t, onDone }) {
 }
 
 /** 操作历史：最近 20 次操作，支持一键撤销。 */
-function HistoryPanel({ operationHistory, undoOperation, onSnapshot, t }) {
+function HistoryPanel({ operationHistory, undoOperation, onSnapshot, t, canUndo = true }) {
 	const [operations, setOperations] = useState(null);
 	const [busy, setBusy] = useState(null);
 	const [feedback, setFeedback] = useState(null);
@@ -2567,6 +2567,7 @@ function HistoryPanel({ operationHistory, undoOperation, onSnapshot, t }) {
 	}, [operationHistory, tick]);
 
 	const doUndo = async (id) => {
+		if (canUndo === false) return;
 		setBusy(id);
 		setFeedback(null);
 		try {
@@ -2602,7 +2603,7 @@ function HistoryPanel({ operationHistory, undoOperation, onSnapshot, t }) {
 									{op.at.slice(0, 16).replace("T", " ")} · {op.action}{op.undone ? ` · ${t("historyUndone")}` : ""}
 								</span>
 							</span>
-							{op.undo && !op.undone ? (
+							{canUndo !== false && op.undo && !op.undone ? (
 								<button type="button" onClick={() => doUndo(op.id)} disabled={busy !== null}
 									style={{ ...buttonStyle, flex: "none", color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)" }}>
 									{busy === op.id ? "…" : t("historyUndo")}
@@ -2617,7 +2618,7 @@ function HistoryPanel({ operationHistory, undoOperation, onSnapshot, t }) {
 }
 
 /** 场景方案：保存当前插件组合为命名场景，一键应用（应用前展示变更预览）。 */
-function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, onSnapshot, t }) {
+function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, onSnapshot, t, canWrite = true }) {
 	const [scenarios, setScenarios] = useState(null);
 	const [name, setName] = useState("");
 	const [busy, setBusy] = useState(null);
@@ -2634,6 +2635,7 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 	}, []);
 
 	const doSave = async () => {
+		if (canWrite === false) return;
 		setBusy("save");
 		setFeedback(null);
 		try {
@@ -2649,6 +2651,7 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 	};
 
 	const applyPreview = async (scenario) => {
+		if (canWrite === false) return;
 		setBusy(`preview:${scenario.id}`);
 		setFeedback(null);
 		setPreviewFor(scenario.id);
@@ -2664,6 +2667,7 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 	};
 
 	const doApply = async (scenario) => {
+		if (canWrite === false) return;
 		setApplying(scenario.id);
 		setFeedback(null);
 		try {
@@ -2683,6 +2687,7 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 	};
 
 	const doDelete = async (scenario) => {
+		if (canWrite === false) return;
 		if (!window.confirm(`${t("scenarioDeleteConfirm")} ${scenario.name}？`)) return;
 		setBusy(`delete:${scenario.id}`);
 		try {
@@ -2701,10 +2706,12 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 				<span style={{ fontSize: 13, fontWeight: 600 }}>{t("scenarioTitle")}</span>
 				<span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("scenarioHint")}</span>
 			</div>
-			<div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-				<input value={name} placeholder={t("scenarioName")} onChange={(e) => setName(e.currentTarget.value)} style={{ ...inputStyle, flex: "1 1 160px" }} />
-				<button type="button" onClick={doSave} disabled={busy !== null || name.trim() === ""} style={buttonStyle}>{t("scenarioSave")}</button>
-			</div>
+			{canWrite !== false ? (
+				<div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+					<input data-scenario-name-input="1" value={name} placeholder={t("scenarioName")} onChange={(e) => setName(e.currentTarget.value)} style={{ ...inputStyle, flex: "1 1 160px" }} />
+					<button type="button" data-scenario-save="1" onClick={doSave} disabled={busy !== null || name.trim() === ""} style={buttonStyle}>{t("scenarioSave")}</button>
+				</div>
+			) : null}
 			{feedback ? <p role="alert" style={{ margin: 0, fontSize: 12, color: feedback.severity === "error" ? "var(--dsw-alias-state-error-primary)" : feedback.severity === "warning" ? "var(--dsw-alias-state-warning-primary, #f59e0b)" : "var(--dsw-alias-state-success-primary, #22c55e)" }}>{feedback.message}</p> : null}
 			{scenarios === null ? <p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("loading")}</p> : scenarios.length === 0 ? (
 				<p style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>{t("scenarioEmpty")}</p>
@@ -2718,18 +2725,22 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 									{t("scenarioCounts")}: {scenario.counts?.enabled ?? 0}/{scenario.counts?.disabled ?? 0} · {scenario.updatedAt.slice(0, 10)}
 								</span>
 								<span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-									{previewFor === scenario.id && preview === null && busy === `preview:${scenario.id}` ? (
-										<span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("scenarioCalculating")}</span>
-									) : (
-										<button type="button" onClick={() => applyPreview(scenario)} disabled={busy !== null} style={buttonStyle}>{t("scenarioApply")}</button>
-									)}
-									<button type="button" onClick={() => scenarioUpdate(scenario.id).then((r) => setScenarios(r.scenarios ?? [])).catch((e) => setFeedback({ severity: "error", message: e.message }))} disabled={busy !== null}
-										title={t("scenarioUpdateHint")} style={buttonStyle}>{t("scenarioUpdate")}</button>
-									<button type="button" onClick={() => doDelete(scenario)} disabled={busy !== null} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t("scenarioDelete")}</button>
+									{canWrite !== false ? (
+										<>
+											{previewFor === scenario.id && preview === null && busy === `preview:${scenario.id}` ? (
+												<span style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("scenarioCalculating")}</span>
+											) : (
+												<button type="button" data-scenario-apply={scenario.id} onClick={() => applyPreview(scenario)} disabled={busy !== null} style={buttonStyle}>{t("scenarioApply")}</button>
+											)}
+											<button type="button" data-scenario-update={scenario.id} onClick={() => scenarioUpdate(scenario.id).then((r) => setScenarios(r.scenarios ?? [])).catch((e) => setFeedback({ severity: "error", message: e.message }))} disabled={busy !== null}
+												title={t("scenarioUpdateHint")} style={buttonStyle}>{t("scenarioUpdate")}</button>
+											<button type="button" data-scenario-delete={scenario.id} onClick={() => doDelete(scenario)} disabled={busy !== null} style={{ ...buttonStyle, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)" }}>{t("scenarioDelete")}</button>
+										</>
+									) : null}
 								</span>
 							</div>
-							{previewFor === scenario.id && preview !== null ? (
-								<div style={{ border: "1px dashed var(--dsw-alias-state-warning-primary, #f59e0b)", borderRadius: 6, padding: "6px 8px", display: "flex", flexDirection: "column", gap: 4 }}>
+							{canWrite !== false && previewFor === scenario.id && preview !== null ? (
+								<div data-scenario-preview={scenario.id} style={{ border: "1px dashed var(--dsw-alias-state-warning-primary, #f59e0b)", borderRadius: 6, padding: "6px 8px", display: "flex", flexDirection: "column", gap: 4 }}>
 									<p style={{ margin: 0, fontSize: 11.5, fontWeight: 600, color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }}>{t("scenarioPreviewTitle")}</p>
 									{preview.items.map((item) => (
 										<p key={item.configId} style={{ margin: 0, fontSize: 11.5 }}>
@@ -2739,13 +2750,13 @@ function ScenarioPanel({ scenarioList, scenarioSave, scenarioUpdate, scenarioDel
 										</p>
 									))}
 									<div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-										<button type="button" onClick={() => doApply(scenario)} disabled={applying !== null}
+										<button type="button" data-scenario-apply-confirm={scenario.id} onClick={() => doApply(scenario)} disabled={applying !== null}
 											// 填充式警告按钮：0.1.7 没有 warning 的「填充色」令牌，用更深的琥珀兜底，
 										// 保证白字对比度（#b45309 on #fff ≈ 5.0:1），否则会退化成白字透明底
 										style={{ ...buttonStyle, background: "var(--dsw-alias-state-warning-primary, #b45309)", color: "#fff", fontWeight: 600 }}>
 											{applying === scenario.id ? t("scenarioApplying") : t("scenarioApplyConfirm")}
 										</button>
-										<button type="button" onClick={() => { setPreview(null); setPreviewFor(null); }} disabled={applying !== null} style={buttonStyle}>{t("cancel")}</button>
+										<button type="button" data-scenario-preview-cancel={scenario.id} onClick={() => { setPreview(null); setPreviewFor(null); }} disabled={applying !== null} style={buttonStyle}>{t("cancel")}</button>
 									</div>
 								</div>
 							) : null}
@@ -3420,7 +3431,7 @@ function unwrapEngine(result) {
 	return result;
 }
 
-function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, modernSlots = false, allowThirdPartySlots = true, focusItem = null, t }) {
+function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, modernSlots = false, allowThirdPartySlots = true, focusItem = null, t, readOnly = false, readOnlyReason = null, onOpenOfficialItem = null }) {
 	const [state, setState] = useState({ status: "loading" });
 	const [busy, setBusy] = useState(null);
 	const [feedback, setFeedback] = useState(null);
@@ -3601,6 +3612,27 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, m
 		}
 	};
 
+	/**
+	 * 1.3.2-rc.3 修订：桌面官方页由官方插件管理器托管。drydock 的委托面板拿不到
+	 * plugins.item 的 renderSlot，不能在本页内渲染官方配置页；拿到官方导航服务时，
+	 * 直接请它打开对应条目的详情（pluginNavigation.openItem），避免给错「插件管理」指引。
+	 */
+	const openOfficialConfig = (item) => {
+		if (typeof onOpenOfficialItem !== "function") return;
+		let opened = false;
+		try {
+			opened = onOpenOfficialItem(item?.id) !== false;
+		} catch (error) {
+			setFeedback({ severity: "error", message: `${t("officialOpenConfigFailed")}${error instanceof Error && error.message ? `（${error.message}）` : ""}` });
+			return;
+		}
+		if (!opened) {
+			setFeedback({ severity: "error", message: t("officialOpenConfigFailed") });
+			return;
+		}
+		setFeedback(null);
+	};
+
 	/** ISO → 本地 HH:MM:SS（缓存时间提示用；解析失败返回空串，绝不显示 Invalid Date）。 */
 	const formatClock = (iso) => {
 		if (typeof iso !== "string" || iso === "") return "";
@@ -3615,6 +3647,7 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, m
 	const tileStyle = { width: 38, height: 38, flex: "0 0 auto", borderRadius: 9, background: "var(--dsw-alias-bg-layer-3)", display: "grid", placeItems: "center", fontSize: 17 };
 	const tagStyle = (color) => ({ border: `1px solid ${color ?? "var(--dsw-alias-border-l2)"}`, color: color ?? "var(--dsw-alias-label-tertiary)", borderRadius: 999, padding: "1px 7px", fontSize: 11, whiteSpace: "nowrap" });
 	const exemptionEntries = Object.entries(state.exemptions ?? {});
+	const canOpenOfficialConfig = typeof onOpenOfficialItem === "function";
 
 	if (state.status === "unavailable") {
 		return <p style={{ margin: 0, fontSize: 13, color: "var(--dsw-alias-label-tertiary)" }}>{t("officialUnavailable")}</p>;
@@ -3634,6 +3667,11 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, m
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
 			<p style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("officialIntro")}</p>
+			{readOnly === true ? (
+				<p data-official-readonly="1" role="status" style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>
+					{typeof readOnlyReason === "string" && readOnlyReason !== "" ? readOnlyReason : t("delegatedReadOnlyHint")}
+				</p>
+			) : null}
 			{/* 1.1.5：数据来源与新鲜度（宿主缓存 = 不再每次付 ~650ms；可手动强制刷新） */}
 			<div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", minHeight: 20 }}>
 				{meta?.from === "host" ? (
@@ -3689,17 +3727,19 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, m
 										<div style={{ fontSize: 11, color: "var(--dsw-alias-label-tertiary)", marginTop: 2, fontFamily: "var(--ds-font-family-code)" }}>{bundle.name}</div>
 									</div>
 									<div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, flex: "0 0 auto" }}>
-										{bundle.enabled ? (
-											<button type="button" disabled={busy !== null} onClick={() => toggle(bundle, false)}
-												style={{ ...buttonStyle, ...(busy !== null ? { opacity: 0.6, cursor: "default" } : null) }}>
-												{t("officialDisable")}
-											</button>
-										) : (
-											<button type="button" disabled={busy !== null} onClick={() => toggle(bundle, true)}
-												style={{ ...buttonStyle, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "transparent", color: "#fff", fontWeight: 600, ...(busy !== null ? { opacity: 0.6, cursor: "default" } : null) }}>
-												{installing ? t("officialInstalling") : t("officialInstall")}
-											</button>
-										)}
+										{readOnly !== true ? (
+											bundle.enabled ? (
+												<button type="button" data-official-toggle={bundle.name} disabled={busy !== null} onClick={() => toggle(bundle, false)}
+													style={{ ...buttonStyle, ...(busy !== null ? { opacity: 0.6, cursor: "default" } : null) }}>
+													{t("officialDisable")}
+												</button>
+											) : (
+												<button type="button" data-official-toggle={bundle.name} disabled={busy !== null} onClick={() => toggle(bundle, true)}
+													style={{ ...buttonStyle, background: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "transparent", color: "#fff", fontWeight: 600, ...(busy !== null ? { opacity: 0.6, cursor: "default" } : null) }}>
+													{installing ? t("officialInstalling") : t("officialInstall")}
+												</button>
+											)
+										) : null}
 									</div>
 								</div>
 								{!bundle.installed ? (
@@ -3736,7 +3776,9 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, m
 													{renderSlot("plugins.item", { view: "summary" }, { only: item.id })}
 												</div>
 											) : (
-												<div style={{ marginTop: 3, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("configMainPageHint")}</div>
+												<div data-official-config-hint={canOpenOfficialConfig ? "official" : "main"} style={{ marginTop: 3, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>
+													{canOpenOfficialConfig ? t("configOfficialPageHint") : t("configMainPageHint")}
+												</div>
 											)}
 										</div>
 										{/* W4（1.3.0）：0.3 新增 plugins.item.control（条目卡片上的第三方控制出口） */}
@@ -3748,6 +3790,10 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, m
 										{canOpen ? (
 											<button type="button" onClick={() => setOpenItem(expanded ? null : item.id)} style={buttonStyle}>
 												{expanded ? t("officialClose") : t("officialOpen")}
+											</button>
+										) : canOpenOfficialConfig ? (
+											<button type="button" data-official-open-item={item.id} aria-label={`${t("officialOpen")}: ${item.label}`} onClick={() => openOfficialConfig(item)} style={buttonStyle}>
+												{t("officialOpen")}
 											</button>
 										) : null}
 									</div>
@@ -3776,9 +3822,11 @@ function OfficialPluginsPanel({ officialApi, hostApi, itemsSource, renderSlot, m
 							<code style={{ fontFamily: "var(--ds-font-family-code)" }}>{packageVersion}</code>
 							<span style={{ color: "var(--dsw-alias-label-tertiary)" }}>←</span>
 							<code style={{ fontFamily: "var(--ds-font-family-code)" }}>{runtimeVersion}</code>
-							<button type="button" disabled={busy !== null} onClick={() => revoke(packageVersion, runtimeVersion)} style={{ ...buttonStyle, marginLeft: "auto" }}>
-								{t("exemptionRevoke")}
-							</button>
+							{readOnly !== true ? (
+								<button type="button" data-official-revoke={packageVersion} data-official-revoke-runtime={runtimeVersion} disabled={busy !== null} onClick={() => revoke(packageVersion, runtimeVersion)} style={{ ...buttonStyle, marginLeft: "auto" }}>
+									{t("exemptionRevoke")}
+								</button>
+							) : null}
 						</li>
 					)))}
 				</ul>
@@ -4692,7 +4740,7 @@ function PluginManagerProPage(props) {
 	const tabStyle = (active) => ({
 		padding: "7px 11px",
 		fontSize: 13,
-		font: "inherit",
+		fontFamily: "inherit",
 		cursor: "pointer",
 		background: "transparent",
 		border: "none",
@@ -4994,6 +5042,8 @@ const zh = {
 	configEntryHint: "打开该插件的自带配置面板（由插件自身提供）",
 	configBundleEntry: "插件配置",
 	configMainPageHint: "请在侧边栏「插件管理」页中打开该配置页。",
+	configOfficialPageHint: "该配置页由官方插件提供，请到侧边栏「插件」页打开对应条目。",
+	officialOpenConfigFailed: "未能打开官方配置页，请从侧边栏「插件」页手动打开对应条目。",
 	necessityCore: "核心组件（引擎必需，不允许禁用）",
 	badgeCore: "核心",
 	necessityBuiltin: "引擎内置组件",
@@ -5179,6 +5229,12 @@ const zh = {
 	// 1.3.2（P7）：桌面委托模式主页面
 	delegatedBadge: "桌面 · 委托模式",
 	delegatedIntro: "桌面形态下安装、启停、更新、卸载与自更新都交给官方插件管理器执行，drydock 不直接改写 profile。这里只列出你安装的插件；官方插件页仍然可用。",
+	// 1.3.2-rc.3：委托页三页签与只读提示
+	delegatedTabPlugins: "插件列表",
+	delegatedTabOfficial: "官方可选包",
+	delegatedTabOps: "操作与场景",
+	delegatedReadOnlyHint: "当前策略已关闭委托写能力：以下只显示只读列表，不提供会失败的撤销/场景操作。",
+	delegatedScenariosDisabled: "当前策略未开放场景应用。",
 	delegatedCheck: "检查更新",
 	delegatedChecking: "检查中…",
 	delegatedCount: "已安装插件包",
@@ -5195,7 +5251,7 @@ const zh = {
 	delegatedNoResult: "官方插件管理器没有返回结果。",
 	delegatedMarketManaged: "由插件市场托管（无官方写地址）",
 	delegatedMarketManagedHint: "该条目由 dshmarket 热挂载（mkt-* 行），官方 pluginManager 没有可写的 profile 补丁目标；请在插件市场里停用或卸载。",
-	delegatedHint: "本版本桌面端已开放：安装插件（检查安装源、安装、构建脚本确认、取消安装）、条目启停、插件更新（先隔离预演，通过后才经官方插件管理器更新）、卸载、管理器自更新，以及安全救援（隔离失败条目、安全修复、重启指引）。尚未开放：市场安装、场景应用、自动隔离、换源与下载目录。",
+	delegatedHint: "本版本桌面端已开放：插件安装（检查安装源、安装、构建脚本确认、取消安装）、条目启停、插件更新（先隔离预演，通过后才经官方插件管理器更新）、卸载、管理器自更新、官方可选包管理、操作历史与撤销、场景方案（写入受策略能力控制），以及安全救援（隔离失败条目、安全修复、重启指引）。尚未开放：市场安装、自动隔离、换源与下载目录。",
 	delegatedInstallTitle: "安装插件",
 	delegatedInstallHint: "支持 npm 包名、本地 tgz / 目录路径与 Git 地址。先「检查」确认安装源；只有检查通过后才能安装。所有安装都由官方插件管理器执行，drydock 不直接改写 profile。",
 	delegatedInstallPlaceholder: "npm 包名 / 本地 tgz 或目录路径 / Git 地址",
@@ -5464,6 +5520,8 @@ const en = {
 	configEntryHint: "Open this plugin's own config panel (provided by the plugin itself)",
 	configBundleEntry: "Plugin config",
 	configMainPageHint: "Open this config page from the sidebar Plugin manager entry.",
+	configOfficialPageHint: "This config page is provided by the official plugin. Open the matching item from the sidebar Plugins entry.",
+	officialOpenConfigFailed: "Could not open the official config page. Open the sidebar Plugins entry and choose the matching item.",
 	necessityCore: "Core components (engine-required — cannot be disabled)",
 	badgeCore: "Core",
 	necessityBuiltin: "Engine built-ins",
@@ -5649,6 +5707,12 @@ const en = {
 	// 1.3.2 (P7): desktop delegated main page
 	delegatedBadge: "Desktop · Delegated",
 	delegatedIntro: "On desktop, installing, enabling, updating, uninstalling and self-update are executed by the official plugin manager; drydock never rewrites the profile directly. Only the plugins you installed are listed here; the official plugins page remains available.",
+	// 1.3.2-rc.3: delegated page tabs and read-only hints
+	delegatedTabPlugins: "Plugins",
+	delegatedTabOfficial: "Official optional bundles",
+	delegatedTabOps: "Operations & scenarios",
+	delegatedReadOnlyHint: "Delegation is disabled by the current policy: only read-only lists are shown, and undo/scenario write actions are hidden.",
+	delegatedScenariosDisabled: "Scenario presets are disabled by the current policy.",
 	delegatedCheck: "Check for updates",
 	delegatedChecking: "Checking…",
 	delegatedCount: "Installed plugin packages",
@@ -5665,7 +5729,7 @@ const en = {
 	delegatedNoResult: "The official plugin manager returned no result.",
 	delegatedMarketManaged: "Managed by the plugin market (no official patch target)",
 	delegatedMarketManagedHint: "This entry is hot-mounted by dshmarket (mkt-* row). The official pluginManager has no writable profile patch target; disable or uninstall it from the market instead.",
-	delegatedHint: "Available on desktop in this version: plugin install (inspect source, install, approve build scripts, cancel), entry enable/disable, plugin updates (isolated dry-run first, then the official plugin manager applies the update), uninstall, manager self-update, and safe rescue (quarantine failing entries, safe fix, restart guidance). Not yet available: market install, scenario presets, auto-quarantine, sources and download folder.",
+	delegatedHint: "Available on desktop in this version: plugin install (inspect source, install, approve build scripts, cancel), entry enable/disable, plugin updates (isolated dry-run first, then the official plugin manager applies the update), uninstall, manager self-update, official optional bundles, operation history with undo, and scenario presets (write actions follow policy capabilities), plus safe rescue (quarantine failing entries, safe fix, restart guidance). Not yet available: market install, auto-quarantine, sources and download folder.",
 	delegatedInstallTitle: "Install plugin",
 	delegatedInstallHint: "Accepts an npm package name, a local tgz / directory path, or a Git URL. Click Inspect first; installing is only offered after inspection passes. The official plugin manager performs every install; drydock never rewrites the profile directly.",
 	delegatedInstallPlaceholder: "npm package name / local tgz or directory path / Git URL",
@@ -6101,10 +6165,22 @@ function DesktopDelegatedPanel({ api, t }) {
 	const [selfUpdateDialog, setSelfUpdateDialog] = useState(false);
 	// 1.3.2-rc.2（delegated 预演）：「预演并更新」对话框（{ mode, targets }）；null = 未打开。
 	const [shadowTarget, setShadowTarget] = useState(null);
+	// 1.3.2-rc.3：委托页三个页签；默认保留「插件列表」确保首屏与旧交互不变。
+	const [tab, setTab] = useState("list");
+	const [opsTab, setOpsTab] = useState("history");
 	const aliveRef = useRef(true);
 	const reload = () => api.list().then((value) => {
 		if (aliveRef.current && value) setSnapshot(value);
 	}, () => {});
+	/**
+	 * 操作回滚 / 场景应用成功后宿主会带回新快照：先立刻写入委托页面状态（列表立即反映），
+	 * 再重新拉一次 list 做兜底刷新。
+	 */
+	const applySnapshot = (value) => {
+		if (value === null || value === undefined) return;
+		if (aliveRef.current) setSnapshot(value);
+		reload();
+	};
 	useEffect(() => {
 		aliveRef.current = true;
 		let timer = null;
@@ -6349,8 +6425,37 @@ function DesktopDelegatedPanel({ api, t }) {
 	const list = [...groups.values()].sort((a, b) => a.packageName.localeCompare(b.packageName));
 	// 1.3.2-rc.2：安装区只在 delegate 能力允许时显示；自更新卡片只在 selfUpdate 能力允许时显示。
 	const capabilities = snapshot?.policy?.capabilities ?? null;
-	const canInstall = capabilities?.delegate?.allow === true;
+	const canDelegate = capabilities?.delegate?.allow === true;
+	const canInstall = canDelegate;
 	const canSelfUpdate = capabilities?.selfUpdate?.allow === true;
+	const canScenarios = capabilities?.scenarios?.allow === true;
+	const delegateReason = typeof capabilities?.delegate?.reason === "string" ? capabilities.delegate.reason : "";
+	const scenariosReason = typeof capabilities?.scenarios?.reason === "string" ? capabilities.scenarios.reason : "";
+	// 与网页版管理台同一套页签视觉语言（下划线选中态）；不新增样式框架。
+	const tabStyle = (active) => ({
+		padding: "7px 11px",
+		fontSize: 13,
+		font: "inherit",
+		cursor: "pointer",
+		background: "transparent",
+		border: "none",
+		borderBottom: `2px solid ${active ? "var(--dsw-alias-state-business-primary, #4f8cff)" : "transparent"}`,
+		color: active ? "var(--dsw-alias-label-primary)" : "var(--dsw-alias-label-tertiary)",
+		fontWeight: active ? 600 : 400
+	});
+	const opsTabStyle = (active) => ({
+		border: "1px solid var(--dsw-alias-border-l2)",
+		color: active ? "var(--dsw-alias-state-business-primary, #4f8cff)" : "var(--dsw-alias-label-primary)",
+		fontFamily: "inherit",
+		cursor: "pointer",
+		background: "transparent",
+		borderRadius: 6,
+		padding: "4px 10px",
+		fontSize: 12,
+		fontWeight: active ? 600 : 400,
+		// 显式给出非选中态 color/borderColor，避免 React 切换时清掉长属性回退成 currentColor。
+		borderColor: active ? "var(--dsw-alias-state-business-primary, #4f8cff)" : "var(--dsw-alias-border-l2)"
+	});
 	return (
 		<div data-drydock-delegated="1" style={{ maxWidth: 960, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
 			<header>
@@ -6360,6 +6465,19 @@ function DesktopDelegatedPanel({ api, t }) {
 				</div>
 				<p style={{ margin: "6px 0 0", fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "19px" }}>{t("delegatedIntro")}</p>
 			</header>
+			{/* 1.3.2-rc.3：桌面委托页三页签 —— 插件列表（默认）/ 官方可选包 / 操作与场景；市场仍不开放。 */}
+			<nav data-delegated-tabs="1" style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--dsw-alias-border-l2)", flexWrap: "wrap" }}>
+				{[
+					{ id: "list", label: t("delegatedTabPlugins") },
+					{ id: "official", label: t("delegatedTabOfficial") },
+					{ id: "ops", label: t("delegatedTabOps") }
+				].map((item) => (
+					<button key={item.id} type="button" role="tab" aria-selected={tab === item.id} data-delegated-tab={item.id}
+						onClick={() => setTab(item.id)} style={tabStyle(tab === item.id)}>{item.label}</button>
+				))}
+			</nav>
+			{tab === "list" ? (
+				<>
 			{/* 1.3.2-rc.2（A3）：委托安装 —— 先检查安装源，再安装；构建脚本必须用户显式确认后才重试。 */}
 			{canInstall ? (
 				<section data-delegated-install-section="1" style={{ border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
@@ -6505,6 +6623,82 @@ function DesktopDelegatedPanel({ api, t }) {
 				))}
 			</div>
 			<p style={{ margin: 0, fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "17px" }}>{t("delegatedHint")}</p>
+				</>
+			) : null}
+			{/* 1.3.2-rc.3：官方可选包 —— 复用网页版 OfficialPluginsPanel；桌面以宿主缓存为准，不托管 plugins.* 子槽位。 */}
+			{tab === "official" ? (
+				<TabBoundary>
+					<div data-delegated-official-panel="1">
+						<OfficialPluginsPanel
+							officialApi={api.officialApi}
+							hostApi={api}
+							itemsSource={api.officialItemsSource}
+							onOpenOfficialItem={typeof api.openOfficialItem === "function" ? api.openOfficialItem : null}
+							t={t}
+							readOnly={!canDelegate}
+							readOnlyReason={delegateReason}
+						/>
+					</div>
+				</TabBoundary>
+			) : null}
+			{/* 1.3.2-rc.3：操作与场景 —— 复用网页版 HistoryPanel / ScenarioPanel；按 capability 收紧写按钮。 */}
+			{tab === "ops" ? (
+				<TabBoundary>
+					<div data-delegated-ops-panel="1" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+						<div data-delegated-ops-tabs="1" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+							{[{ id: "history", label: t("history") }, { id: "scenarios", label: t("scenarios") }].map((item) => (
+								<button key={item.id} type="button" data-delegated-ops-tab={item.id} aria-pressed={opsTab === item.id}
+									onClick={() => setOpsTab(item.id)} style={opsTabStyle(opsTab === item.id)}>{item.label}</button>
+							))}
+						</div>
+						{opsTab === "history" ? (
+							<>
+								{!canDelegate ? (
+									<p data-delegated-readonly-hint="delegate" role="status" style={{ margin: 0, fontSize: 12, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>
+										{delegateReason !== "" ? delegateReason : t("delegatedReadOnlyHint")}
+									</p>
+								) : null}
+								<HistoryPanel
+									operationHistory={api.operationHistory}
+									undoOperation={api.undoOperation}
+									onSnapshot={applySnapshot}
+									t={t}
+									canUndo={canDelegate}
+								/>
+							</>
+						) : !canScenarios ? (
+							<>
+								<p data-delegated-scenarios-disabled="1" role="status" style={{ margin: 0, fontSize: 12.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "18px" }}>
+									{scenariosReason !== "" ? scenariosReason : t("delegatedScenariosDisabled")}
+								</p>
+								{!canDelegate ? (
+									<ScenarioPanel
+										scenarioList={api.scenarioList}
+										scenarioSave={api.scenarioSave}
+										scenarioUpdate={api.scenarioUpdate}
+										scenarioDelete={api.scenarioDelete}
+										scenarioApply={api.scenarioApply}
+										onSnapshot={applySnapshot}
+										t={t}
+										canWrite={false}
+									/>
+								) : null}
+							</>
+						) : (
+							<ScenarioPanel
+								scenarioList={api.scenarioList}
+								scenarioSave={api.scenarioSave}
+								scenarioUpdate={api.scenarioUpdate}
+								scenarioDelete={api.scenarioDelete}
+								scenarioApply={api.scenarioApply}
+								onSnapshot={applySnapshot}
+								t={t}
+								canWrite={canDelegate}
+							/>
+						)}
+					</div>
+				</TabBoundary>
+			) : null}
 			{/* 1.3.2-rc.2（B4）：自更新弹窗（预演通过才出现「安装并重启」；委托模式由官方插件管理器执行）。 */}
 			{selfUpdateDialog && typeof api.selfUpdateTest === "function" ? (
 				<SelfUpdateDialog
@@ -6734,6 +6928,26 @@ async function apply(ctx) {
 			officialBundlesRefresh: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.officialBundlesRefresh(), "刷新官方插件清单", 60000)),
 			officialSetBundleEnabled: async (name, enabled) => unwrap(await withTimeout(scope.remote.pluginManagerPro.officialSetBundleEnabled(name, enabled), "切换官方可选插件", 120000)),
 			officialSetVersionExemption: async (packageVersion, runtimeVersion) => unwrap(await withTimeout(scope.remote.pluginManagerPro.officialSetVersionExemption(packageVersion, runtimeVersion), "撤销版本豁免", 120000)),
+			/**
+			 * 1.3.2-rc.3 修订：桌面官方配置页留在官方「插件」页。这里只消费官方插件管理器的
+			 * pluginNavigation.openItem（不 provide、不接管），让可选包列表里的独立配置条目可直接跳转。
+			 */
+			openOfficialItem: (id) => {
+				if (typeof id !== "string" || id === "") return false;
+				let navigation = null;
+				try { navigation = typeof scope.get === "function" ? scope.get("pluginNavigation") : null; } catch { /* 服务尚未就绪，再试根上下文 */ }
+				if (!navigation) {
+					try { navigation = typeof ctx.get === "function" ? ctx.get("pluginNavigation") : null; } catch { /* 可选服务不可用 */ }
+				}
+				if (!navigation || typeof navigation.openItem !== "function") return false;
+				try {
+					navigation.openItem(id);
+					return true;
+				} catch (error) {
+					console.warn("[dsh-drydock] 打开官方插件配置页失败：", error);
+					return false;
+				}
+			},
 			// 1.1.5：自更新预演（启动很快，真正的结果靠轮询 selfUpdateTestStatus）
 			selfUpdateTest: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateTest(), "启动预演", 30000)),
 			selfUpdateTestStatus: async () => unwrap(await withTimeout(scope.remote.pluginManagerPro.selfUpdateTestStatus(), "读取预演状态", 20000)),

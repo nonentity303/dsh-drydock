@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // test/test-desktop-delegated-ui.mjs — 1.3.2（P7）：桌面「官方委托」模式的客户端渲染与交互（jsdom，真实打包产物 lib/client.js）。
 // 只跑构建产物，不 spawn、不触网。覆盖：
-//   1) delegated 快照下 PluginManagerProPage 走委托主页面：只列 origin==="user" 的包；不出现市场/场景/自更新页签；
+//   1) delegated 快照下 PluginManagerProPage 走委托主页面：默认「插件列表」页签，只列 origin==="user" 的包；
+//      出现「插件列表 / 官方可选包 / 操作与场景」三个页签，不出现市场/维护页签；切页前不提前渲染另两个面板；
 //   2) 条目启停按钮 → api.setEnabled(entryId, !enabled)；
 //   3) 只有 needsUpdate === true 的包才出现「预演并更新」按钮 → 先 modShadowTest（隔离预演对话框）→
 //      通过后才出现「立即更新」→ api.update([packageName])；预演通过前不得调 update；
@@ -169,7 +170,10 @@ ok(find(rootEl, '[data-drydock-delegated="1"]') !== null, "delegated 模式必�
 const text = rootEl.textContent;
 ok(text.includes("alpha-plugin") && text.includes("beta-plugin") && text.includes("gamma-plugin"), "委托页应列出用户安装的插件包");
 ok(!text.includes("dsh-agent"), "委托页不应列出 builtin 条目");
-ok(!text.includes("tabMarket") && !text.includes("tabOps") && !text.includes("tabMaintenance"), "委托页不应出现市场/场景/维护页签");
+ok(find(rootEl, '[data-delegated-tab="list"]') !== null && find(rootEl, '[data-delegated-tab="official"]') !== null && find(rootEl, '[data-delegated-tab="ops"]') !== null, "委托页应出现插件列表 / 官方可选包 / 操作与场景三个页签");
+ok(text.includes("delegatedTabPlugins") && text.includes("delegatedTabOfficial") && text.includes("delegatedTabOps"), "三个页签应使用 i18n 文案");
+ok(find(rootEl, '[data-delegated-tab="market"]') === null && !text.includes("tabMarket") && !text.includes("tabMaintenance"), "委托页不应出现市场/维护页签");
+ok(find(rootEl, '[data-delegated-official-panel="1"]') === null && find(rootEl, '[data-delegated-ops-panel="1"]') === null, "默认插件列表页签下不应提前渲染官方可选包 / 操作与场景面板");
 ok(find(rootEl, '[data-delegated-update="alpha-plugin"]') !== null, "可更新的包应出现更新按钮");
 ok(find(rootEl, '[data-delegated-update="beta-plugin"]') === null, "已是最新的包不应出现更新按钮");
 ok(find(rootEl, '[data-delegated-update="gamma-plugin"]') === null, "版本未知（needsUpdate=null）的包不应出现更新按钮");

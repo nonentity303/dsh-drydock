@@ -12,6 +12,29 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.2-rc.3] - 2026-12-30（预发布）
+
+> 预发布候选（本地候选，尚未发布）：`dsh-drydock@1.3.2-rc.3`，semver 低于正式版 `1.3.2`；发布后只投 npm `next`。`latest` 仍为已发布的 `1.3.1`，`desktop` 通道仍为 `1.2.3-desktop.1`，线上 `next` 目前是已发布的 `1.3.2-rc.2`。引擎范围不变：`>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`。装法（发布后）：`dsh plugin --profile web…
+
+### Added · 新增
+
+- **桌面官方可选包管理入口**：委托面板新增「官方可选包」页签，复用 Web 端同款官方清单组件与宿主 `officialBundles` / `officialBundlesRefresh` 缓存（按能力与主题门控），列出官方可选 bundle 的启停状态；开启/停用经官方 `officialSetBundleEnabled`，版本豁免/撤销豁免经官方 `officialSetVersionExemption`，由官方 `pluginManager` 执行。桌面仍**不抢占官方 `plugins` 页**：官方「插件」页照旧保留，drydock 只在自己侧边栏的「插件管理」入口里增加页签，不注册或接管官方 `plugins` id/key、不改官方页的槽位。「自带配置页的官方插件」不在 drydock 面板内重复渲染，条目标题旁改成指向官方「插件」页的准确说明，并提供「打开配置页」按钮，经官方 `pluginNavigation.openItem(id)` 跳到对应官方条目；官方导航服务不可用时如实提示到「插件」页手动打开，不显示错误的「插件管理」页指引。
+- **桌面操作历史 / 一键撤销**：委托面板新增「操作与场景」页签，复用同款 `HistoryPanel`。桌面委托成功且确实改变了状态的条目会记入历史（随 drydock 侧车 `plugin-manager.json` 持久化，跨重启保留），可按条撤销，撤销成功后用返回的 `snapshot` 立即刷新界面。覆盖的委托动作包括：条目启停（撤销恢复原启停状态）、隔离（撤销恢复被停用的条目，`RESCUE_NEVER` 保护集不动）、官方 bundle 启停（撤销恢复原状态）、安装（撤销经官方 `removeBundle` 卸载刚装上的包，校验包名/版本避免误删）、卸载（撤销经官方 `installBundle` 重装被成功卸载的包，尽量保留原 spec / 精确版本 / enabled 状态，级联卸载按依赖顺序恢复）、更新（仅在可靠知道更新前版本且来源可重装时给出撤销；经官方入口回到旧版，可能先 `removeBundle` 再 `installBundle`）。版本豁免属已接受风险的豁免，只留历史、**撤销不会自动重新授予豁免**。失败或跳过的动作不记可撤销历史；撤销调用本身失败时返回 `ok:false` + 中文说明 + 最新 `snapshot`，不标记为已撤销；已撤销记录不会二次撤销，未知记录 / 已撤销 / 无可撤销内容的记录安全返回。桌面撤销只调用官方 `pluginManager`（`setPluginEnabled` / `setBundleEnabled` / `removeBundle` / `installBundle` 等），**不 spawn pnpm、不直接写 profile 清单/patch**；来源不可恢复时不宣称可撤销，并如实提示。
+- **桌面场景方案**：委托面板的「操作与场景」页签复用同款 `ScenarioPanel`。桌面 `delegated` 下保存 / 更新 / 删除场景只写 drydock 自己的侧车（`plugin-manager.json`），不改官方 profile 清单/patch；保存与更新按当前可见条目（含桌面 loader 条目，按 `configId`）记录启停状态。应用场景时：
+- `dryRun=true` 为只读预览，返回既有形状的变更项（`configId` / `moduleName` / `enabled` / `current` / `changed` / `protected` / `reason` / `status`），不写历史、不触发 Agent 会话门控；
+- `dryRun=false` 对每个需要变更的条目经官方 `pluginManager.setPluginEnabled(entryId, target)` 执行，**不直接 `writeDesiredState`、不直接写 profile、不等 loader 收敛写盘**；protected / `RESCUE_NEVER` / 官方 `readOnlyReason`（例如 `unaddressable` 的市场托管条目 `mkt-*`）跳过并给出中文原因；成功项记为可撤销历史（撤销回到应用前状态）；返回 `{items, scenarios, snapshot}`，`status` 取 `changed` / `failed` / `skipped` / `none`，官方返回 `restart-required` 仍算 `changed` 并带原因。实际应用沿用 `serializeGuarded` 与活跃 Agent 会话空闲检查，受写锁与官方 `operation` 约束。
+
+### Changed · 变更
+
+- **桌面能力口径**：`scenarios` 在官方桌面 `delegated` 下由 `later` 改为开放（与 `delegate` / `packages` / `scenarios=off` 同一套门控）；`undoOperation`、`scenarioSave`、`scenarioUpdate`、`scenarioDelete`、`scenarioApply` 加入桌面委托可放行清单，`scenarioList` 仍为只读入口。`packages=off`（`delegate='disabled'`）、`scenarios=off`、写锁 / 官方 `operation` 进行中（`locked`）、官方 manager 缺失或契约不满足（`manager`）仍拒绝写入；排队中的请求到期复检同样按同一组能力复查。`market` 仍为 `later`（市场未开放），`local` / `engine` 仍拒绝，更新源编辑、下载目录与自动隔离开关仍不开放。
+- **桌面委托页导航**：`delegated` 委托页改为与 Web 相近的页签导航——保留原「我的插件 / 插件列表」页签（现有列表、检查更新、安装、卸载、自更新、预演并更新等交互与 `data-*` 钩子保持不变），新增「官方可选包」与「操作与场景」页签；切换页签后再渲染对应面板，不复制另一套业务逻辑。桌面不渲染市场页签；能力关闭时按 Web 同口径给出原因或隐藏会必然失败的写按钮（只读列表仍可看）。中英文案同步。
+- **宿主侧委托方法**：`lib/dd13-runtime.mjs` 的 `desktopDelegated` 加入 `undoOperation`、`scenarioSave`、`scenarioUpdate`、`scenarioDelete`、`scenarioApply`（均仍经 `protectMethod` 门控，`scenarios` 主题继续断言 `scenarios` 能力，排队复查 `checkQueued` 覆盖 `scenarios=off` / `packages=off` 收紧）；桌面撤销历史扩展为只接受受控白名单字段的官方委托步骤（防侧车注入路径 / 命令），旧记录仍可读。Web 的本地撤销、场景保存/应用、市场与管理台原能力保持不变，两种形态复用同款 UI 组件。
+- **版本口径**：README / README.en / 策略与配置 / 1.3.x 方针 / 版本与轨道 / 自更新 / RESCUE / 能力总览 / COMPATIBILITY / FAQ / docs 索引与本说明统一到 `1.3.2-rc.3`（**本地候选，尚未发布**；线上 `next` 仍为 `1.3.2-rc.2`）；`status.json` 的 `working.version` 同步（`generatedAt` 由生成器写入）。
+- 版本统一：`package.json`、`package-lock.json` 根版本与 `status.json` working.version 均 `1.3.2-rc.3`；`dd13-policy.mjs` 的 `release='1.3.2'` 保持不变；README / README.en / docs 当前口径同步；rc.1 / rc.2 历史发布说明未改。更新后重跑 `node tools/dev/release-body.mjs 1.3.2-rc.3 --check` OK、`node tools/dev/gen-changelog.mjs --check` 无差异、`test-release-body` 15/15、`test-channels` 16 checks、`test-docs` 24/24、`test-fix-g4-docs` 20/20（输出在 `evidence-1.3.2-rc.3/docs-checks.log`）。
+- 文档状态句已据本轮隔离实测与真实窗口 CUA 关键路径结果更新：不写入未实测项；完整功能人工验收仍非全覆盖。
+
+> 完整发布说明：[`docs/releases/1.3.2-rc.3.md`](docs/releases/1.3.2-rc.3.md)
+
 ## [1.3.2-rc.2] - 2026-12-28（预发布）
 
 > 预发布（已发布 npm `next`）：`dsh-drydock@1.3.2-rc.2`，semver 低于正式版 `1.3.2`；`latest` 仍为 `1.3.1`、`desktop` 通道仍为 `1.2.3-desktop.1`。装法：`dsh plugin --profile web add dsh-drydock@next`（或 `@1.3.2-rc.2`）。引擎范围不变：`>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`。 仍未做完（用户 2026-…

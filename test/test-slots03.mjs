@@ -162,7 +162,8 @@ const runApply = async ({
 	pid = "http:",
 	hostForm = "web",
 	failInject = {},
-	tabEntries = []
+	tabEntries = [],
+	pluginNavigation = null
 } = {}) => {
 	sandbox.window.location = { protocol: pid };
 	if (version === undefined) delete sandbox.window.__DSH_BOOT__;
@@ -180,6 +181,7 @@ const runApply = async ({
 	const pending = [];
 	const injectCalls = [];
 	const layoutState = { selectPanels: [], provided: null };
+	const getService = (name) => (name === "pluginNavigation" ? pluginNavigation : undefined);
 	const slots = {
 		inject: (name, callback) => {
 			injected.push(name);
@@ -221,6 +223,7 @@ const runApply = async ({
 		remote,
 		locale,
 		slots,
+		get: getService,
 		effect: (fn) => {
 			const dispose = fn();
 			return () => {
@@ -232,6 +235,7 @@ const runApply = async ({
 		remote,
 		locale,
 		slots,
+		get: getService,
 		inject: (deps, callback) => {
 			injectCalls.push(Array.isArray(deps) ? deps.join(",") : String(deps));
 			const scope = makeScope();
@@ -362,6 +366,25 @@ const desk = await runApply({ version: "0.3.0-rc.2", slotsSpec: { "settings.sect
 assertDesktopEntry(desk, "hostForm=desktop");
 const appProto = await runApply({ version: "0.3.0-rc.2", slotsSpec: { "settings.section": {} }, pid: "dsh-app:" });
 assertDesktopEntry(appProto, "dsh-app: 协议");
+// 4f) 桌面只消费官方 pluginNavigation.openItem 做跳转，不 provide/覆盖官方导航；无服务时安全返回 false。
+{
+	const navOpened = [];
+	const deskNav = await runApply({
+		version: "0.3.0-rc.2",
+		slotsSpec: { "settings.section": {} },
+		hostForm: "desktop",
+		pluginNavigation: { openItem: (id) => navOpened.push(id) }
+	});
+	const deskProps = deskNav.main.inject();
+	ok(typeof deskProps.openOfficialItem === "function", "桌面 main 注入的 api 应提供 openOfficialItem 桥接");
+	ok(deskProps.openOfficialItem("subagent") === true, "有官方 pluginNavigation 时应成功跳转到官方条目");
+	ok(JSON.stringify(navOpened) === JSON.stringify(["subagent"]), `openOfficialItem 应调用官方 openItem("subagent")，实际 ${JSON.stringify(navOpened)}`);
+	ok(deskProps.openOfficialItem("") === false, "空条目 id 不应调用官方导航");
+	ok(deskNav.layout === false && deskNav.provided === null, "消费官方 pluginNavigation 不得变成接管或 provide 官方导航");
+	const deskNoNav = await runApply({ version: "0.3.0-rc.2", slotsSpec: { "settings.section": {} }, hostForm: "desktop" });
+	const noNavProps = deskNoNav.main.inject();
+	ok(noNavProps.openOfficialItem("subagent") === false, "官方导航服务缺失时应安全返回 false，供 UI 显示失败指引");
+}
 
 // ---- 5. 渲染位（jsdom + React）：三处新槽位按 0.3 语义出槽 ----
 const { JSDOM } = await import("jsdom");
