@@ -8,7 +8,7 @@
 
 ![dsh](https://img.shields.io/badge/dsh-0.1.7%20~%200.2.x%20%2B%200.3.0--rc.x-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) [![dsh-plugin](https://img.shields.io/badge/dsh-plugin-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
-**本页对应版本：1.3.2-rc.3**（工作副本 / 本地候选，尚未发布）。社区插件，非 DSH 官方包；npm 包名 `dsh-drydock`。线上通道以三个实时徽章为准（`latest` = 1.3.1、`next` = 1.3.2-rc.2）；rc.3 只在本地，尚未上传。
+**本页对应版本：1.3.2-rc.3**（已发布预发布，npm `next`）。社区插件，非 DSH 官方包；npm 包名 `dsh-drydock`。线上通道以三个实时徽章为准（`latest` = 1.3.1、`next` = 1.3.2-rc.3）。
 
 ## 能力总览
 
@@ -35,16 +35,16 @@ dsh plugin --profile web add dsh-drydock@1.3.1
 dsh web
 ```
 
-想试已发布预发布，用 `@next`（当前 `1.3.2-rc.2`）。`1.3.2-rc.3` 是本地候选，不能从 npm 安装。
+想试预发布，用 `@next`（当前 `1.3.2-rc.3`，已发布；也可显式写 `@1.3.2-rc.3`）。
 
 ### DSH Desktop
 
 先启动一次桌面版以初始化 profile，再从系统托盘**完全退出**；用桌面安装目录自带的 CLI（全局 `dsh` 会拒绝 `--profile desktop`），安装后重新打开桌面版。
 
 ```powershell
-# DSH 0.3 Desktop 当前线上用 next（1.3.2-rc.2）；安装目录不同就改第一行
+# DSH 0.3 Desktop 当前用 next（1.3.2-rc.3）；安装目录不同就改第一行
 $dshCli = "C:\dsh\resources\runtime\cli\bin\dsh.cmd"
-& $dshCli plugin --profile desktop add dsh-drydock@1.3.2-rc.2
+& $dshCli plugin --profile desktop add dsh-drydock@1.3.2-rc.3
 ```
 
 **选版本与离线包**：DSH 0.3 桌面的官方委托从 1.3.2-rc.1 起；`latest` 1.3.1 主要验证 Web，旧 `desktop` 通道（1.2.3-desktop.1）不含 DSH 0.3。离线 `.tgz` 从 [GitHub Releases](https://github.com/nonentity303/dsh-drydock/releases) 取对应版本。完整对照见 [版本适配](docs/版本适配.md)。

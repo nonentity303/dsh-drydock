@@ -14,7 +14,7 @@
 
 ## [1.3.2-rc.3] - 2026-12-30（预发布）
 
-> 预发布候选（本地候选，尚未发布）：`dsh-drydock@1.3.2-rc.3`，semver 低于正式版 `1.3.2`；发布后只投 npm `next`。`latest` 仍为已发布的 `1.3.1`，`desktop` 通道仍为 `1.2.3-desktop.1`，线上 `next` 目前是已发布的 `1.3.2-rc.2`。引擎范围不变：`>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`。装法（发布后）：`dsh plugin --profile web…
+> 预发布（已发布 npm `next`）：`dsh-drydock@1.3.2-rc.3`，semver 低于正式版 `1.3.2`；只投 npm `next`。`latest` 仍为已发布的 `1.3.1`，`desktop` 通道仍为 `1.2.3-desktop.1`。引擎范围不变：`>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`。装法：`dsh plugin --profile web add dsh-drydock@next`（或 `@1.3.2-rc.…
 
 ### Added · 新增
 
@@ -29,7 +29,7 @@
 - **桌面能力口径**：`scenarios` 在官方桌面 `delegated` 下由 `later` 改为开放（与 `delegate` / `packages` / `scenarios=off` 同一套门控）；`undoOperation`、`scenarioSave`、`scenarioUpdate`、`scenarioDelete`、`scenarioApply` 加入桌面委托可放行清单，`scenarioList` 仍为只读入口。`packages=off`（`delegate='disabled'`）、`scenarios=off`、写锁 / 官方 `operation` 进行中（`locked`）、官方 manager 缺失或契约不满足（`manager`）仍拒绝写入；排队中的请求到期复检同样按同一组能力复查。`market` 仍为 `later`（市场未开放），`local` / `engine` 仍拒绝，更新源编辑、下载目录与自动隔离开关仍不开放。
 - **桌面委托页导航**：`delegated` 委托页改为与 Web 相近的页签导航——保留原「我的插件 / 插件列表」页签（现有列表、检查更新、安装、卸载、自更新、预演并更新等交互与 `data-*` 钩子保持不变），新增「官方可选包」与「操作与场景」页签；切换页签后再渲染对应面板，不复制另一套业务逻辑。桌面不渲染市场页签；能力关闭时按 Web 同口径给出原因或隐藏会必然失败的写按钮（只读列表仍可看）。中英文案同步。
 - **宿主侧委托方法**：`lib/dd13-runtime.mjs` 的 `desktopDelegated` 加入 `undoOperation`、`scenarioSave`、`scenarioUpdate`、`scenarioDelete`、`scenarioApply`（均仍经 `protectMethod` 门控，`scenarios` 主题继续断言 `scenarios` 能力，排队复查 `checkQueued` 覆盖 `scenarios=off` / `packages=off` 收紧）；桌面撤销历史扩展为只接受受控白名单字段的官方委托步骤（防侧车注入路径 / 命令），旧记录仍可读。Web 的本地撤销、场景保存/应用、市场与管理台原能力保持不变，两种形态复用同款 UI 组件。
-- **版本口径**：README / README.en / 策略与配置 / 1.3.x 方针 / 版本与轨道 / 自更新 / RESCUE / 能力总览 / COMPATIBILITY / FAQ / docs 索引与本说明统一到 `1.3.2-rc.3`（**本地候选，尚未发布**；线上 `next` 仍为 `1.3.2-rc.2`）；`status.json` 的 `working.version` 同步（`generatedAt` 由生成器写入）。
+- **版本口径**：README / README.en / 策略与配置 / 1.3.x 方针 / 版本与轨道 / 自更新 / RESCUE / 能力总览 / COMPATIBILITY / FAQ / docs 索引与本说明统一到 `1.3.2-rc.3`（**已发布预发布，npm `next`**）；`status.json` 的 `working.version` 同步（`generatedAt` 由生成器写入）。
 - 版本统一：`package.json`、`package-lock.json` 根版本与 `status.json` working.version 均 `1.3.2-rc.3`；`dd13-policy.mjs` 的 `release='1.3.2'` 保持不变；README / README.en / docs 当前口径同步；rc.1 / rc.2 历史发布说明未改。更新后重跑 `node tools/dev/release-body.mjs 1.3.2-rc.3 --check` OK、`node tools/dev/gen-changelog.mjs --check` 无差异、`test-release-body` 15/15、`test-channels` 16 checks、`test-docs` 24/24、`test-fix-g4-docs` 20/20（输出在 `evidence-1.3.2-rc.3/docs-checks.log`）。
 - 文档状态句已据本轮隔离实测与真实窗口 CUA 关键路径结果更新：不写入未实测项；完整功能人工验收仍非全覆盖。
 

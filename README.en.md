@@ -8,7 +8,7 @@
 
 ![dsh](https://img.shields.io/badge/dsh-0.1.7%20~%200.2.x%20%2B%200.3.0--rc.x-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) [![dsh-plugin](https://img.shields.io/badge/dsh-plugin-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
-**Current version: 1.3.2-rc.3** (working tree / local candidate, not yet published). Community plugin, not an official DSH package; npm: `dsh-drydock`. **The live badges are authoritative for channels** (`latest` = 1.3.1, `next` = 1.3.2-rc.2); rc.3 is local and not on npm yet.
+**Current version: 1.3.2-rc.3** (published prerelease, npm `next`). Community plugin, not an official DSH package; npm: `dsh-drydock`. **The live badges are authoritative for channels** (`latest` = 1.3.1, `next` = 1.3.2-rc.3).
 
 ## Capability overview
 
@@ -35,16 +35,16 @@ dsh plugin --profile web add dsh-drydock@1.3.1
 dsh web
 ```
 
-For the published preview channel use `@next` (currently `1.3.2-rc.2`). `1.3.2-rc.3` is a local candidate and cannot be installed from npm.
+For the preview channel use `@next` (currently `1.3.2-rc.3`, published; you can also pin `@1.3.2-rc.3`).
 
 ### DSH Desktop
 
 Start DSH Desktop once so it initializes the desktop profile, then **fully quit from the tray**; use the CLI bundled with the desktop installation (the global `dsh` rejects `--profile desktop`), and reopen DSH Desktop after installation.
 
 ```powershell
-# DSH 0.3 Desktop uses next (1.3.2-rc.2) from npm today; adjust the first line to your install directory
+# DSH 0.3 Desktop uses next (1.3.2-rc.3) from npm today; adjust the first line to your install directory
 $dshCli = "C:\dsh\resources\runtime\cli\bin\dsh.cmd"
-& $dshCli plugin --profile desktop add dsh-drydock@1.3.2-rc.2
+& $dshCli plugin --profile desktop add dsh-drydock@1.3.2-rc.3
 ```
 
 **Pick the right package**: official desktop delegation starts in 1.3.2-rc.1. `latest` 1.3.1 is primarily verified for Web, and the legacy `desktop` channel (1.2.3-desktop.1) does not include DSH 0.3. Download the matching `.tgz` from [GitHub Releases](https://github.com/nonentity303/dsh-drydock/releases). See [Version adaptation](docs/版本适配.md) for the full table.
