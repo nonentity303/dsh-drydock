@@ -101,7 +101,7 @@ function btnByText(rootEl, text) { return Array.from(rootEl.querySelectorAll("bu
 
 // ---- 1) 委托主页面
 let current = makeSnapshot();
-const calls = { list: 0, setEnabled: [], update: [], refresh: 0, uninstallPreview: [], uninstall: [], getUpdateConfig: 0, repair: 0, restart: 0, fixProfile: 0, verifyProfile: 0, shadowTest: [], shadowStatus: 0 };
+const calls = { list: 0, setEnabled: [], update: [], refresh: 0, uninstallPreview: [], uninstall: [], uninstallRehearse: [], uninstallRehearseStatus: [], getUpdateConfig: 0, repair: 0, restart: 0, fixProfile: 0, verifyProfile: 0, shadowTest: [], shadowStatus: 0 };
 const shadowPassFor = (packageName) => ({
 	packageName, state: "pass", ok: true, phase: "cleanup", ms: 4200, port: 33091, profile: "shadow-test",
 	spec: `${packageName}@1.2.0`, targets: [packageName], reason: null, logTail: "",
@@ -141,6 +141,15 @@ const api = {
 		calls.uninstall.push([names, options]);
 		current = makeSnapshot(current.entries.filter((e) => !names.includes(e.packageName)));
 		return { items: names.map((n) => ({ packageName: n, status: "removed", message: `已由官方插件管理器卸载 ${n}。`, verifyOk: true, removedPatchRows: 0, dependentPackages: [], residuals: [], isSelf: false, autostartCleanup: null })), snapshot: current };
+	},
+	// 1.3.2：卸载预演（用户要求「预演通过才允许确认卸载」）。委托页若宿主没有这两个 RPC（旧桌面宿主）会走 unsupported 分支。
+	modUninstallRehearse: async (packageName, options) => {
+		calls.uninstallRehearse.push([packageName, options]);
+		return { packageName, state: "pass", ok: true, phase: "cleanup", ms: 50, reason: null, logTail: "", steps: [], warnings: [] };
+	},
+	modUninstallRehearseStatus: async (packageName) => {
+		calls.uninstallRehearseStatus.push(packageName);
+		return { packageName, state: "pass", ok: true, phase: "cleanup", ms: 50, reason: null, logTail: "", steps: [], warnings: [] };
 	},
 	diagnose: async () => ({ issues: [] }),
 	verifyProfile: async () => { calls.verifyProfile += 1; return { ok: true, issues: [] }; },
@@ -221,8 +230,20 @@ ok(calls.uninstallPreview.length === 1 && JSON.stringify(calls.uninstallPreview[
 ok(find(rootEl, '[data-uninstall-flow="1"]') !== null, "应渲染 UninstallFlow 预览卡片");
 ok(calls.uninstall.length === 0, "仅点开预览时不得直接调用 uninstallPackages");
 // UninstallFlow 的确认按钮文案是 t("uninstallConfirm")；用文本定位，避免依赖按钮顺序
-const confirmBtn = Array.from(rootEl.querySelectorAll('[data-uninstall-flow="1"] button')).find((b) => b.textContent.includes("uninstallConfirm"));
-ok(confirmBtn !== undefined, "预览卡片应有确认卸载按钮");
+// 1.3.2：确认卸载前必须先「预演卸载」并通过 —— 未预演时按钮禁用；预演走 modUninstallRehearse(packageName, {cascade})。
+const confirmBefore = rootEl.querySelector('[data-uninstall-flow="1"] [data-uninstall-confirm]');
+ok(confirmBefore !== null && confirmBefore.textContent.includes("uninstallConfirm"), "预览卡片应有确认卸载按钮");
+ok(confirmBefore.disabled === true, "未预演时确认卸载必须禁用");
+ok(rootEl.querySelector('[data-uninstall-flow="1"]').getAttribute("data-mod-rehearse-gate") === "none", "未预演时闸门状态应为 none");
+const rehearseBtn = rootEl.querySelector('[data-mod-rehearse-start]');
+ok(rehearseBtn !== null, "卸载预演区块应有「预演卸载」按钮");
+await act(async () => { rehearseBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+await flush();
+ok(calls.uninstallRehearse.length === 1 && calls.uninstallRehearse[0][0] === "beta-plugin" && JSON.stringify(calls.uninstallRehearse[0][1]) === JSON.stringify({ cascade: false }), `应先调用 modUninstallRehearse("beta-plugin", {cascade:false})，实际 ${JSON.stringify(calls.uninstallRehearse)}`);
+ok(calls.uninstall.length === 0, "预演通过前不得调用 uninstallPackages");
+ok(rootEl.querySelector('[data-uninstall-flow="1"]').getAttribute("data-mod-rehearse-gate") === "pass", "预演通过后闸门应为 pass");
+const confirmBtn = rootEl.querySelector('[data-uninstall-confirm]');
+ok(confirmBtn !== null && confirmBtn.disabled === false, "预演通过后确认卸载应启用");
 await act(async () => { confirmBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 await flush();
 ok(calls.uninstall.length === 1 && JSON.stringify(calls.uninstall[0]) === JSON.stringify([["beta-plugin"], { cascade: false }]), `确认后应调用 uninstallPackages(["beta-plugin"], {cascade:false})，实际 ${JSON.stringify(calls.uninstall)}`);

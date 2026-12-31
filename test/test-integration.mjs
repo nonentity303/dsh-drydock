@@ -303,7 +303,20 @@ const resetSrc = await svc.setSourceOverride("dsh-v08-demo", null);
 ok(resetSrc.entries.find((e) => e.configId === "demo-plugin").sourceOverride === null, "setSourceOverride reset to auto");
 
 // ---- 7. 事务化卸载 dep（无依赖者）----
+// 1.3.2：Web 形态正式卸载前必须先通过隔离卸载预演（host 硬闸门）。这里直接测试「未预演 → 拒绝」，
+// 再用 runner 桩模拟隔离预演通过（真实隔离 33090 预演由 tools/dev 实测与 test-mod-uninstall-rehearse 覆盖）。
+// 注意：真实 install 在入口处已用 pnpm 装好 fixture；这里只注入隔离 runner 的「成功结果」，隔离 fs 不落盘。
+const unGated = await svc.uninstallPackages(["dsh-v08-dep"], { cascade: true });
+ok(unGated.items[0]?.status === "rehearsal-required", `1.3.2: 未预演卸载 → rehearsal-required（实际 ${unGated.items[0]?.status}）`);
+const savedBootRunner = svc.__runShadowBoot;
+svc.__runShadowBoot = async (options) => ({ ok: true, phase: "done", ms: 1, port: 33099, profile: "stub", steps: [{ phase: "uninstall", ok: true, ms: 1, detail: "stub" }], warnings: [], cleanup: { ok: true, leftovers: [], kept: false }, removePackages: options.removePackages });
+const unReh = await svc.modUninstallRehearse("dsh-v08-dep", { cascade: true });
+for (let i = 0; i < 400 && svc.uninstallRehearsalStateFor("dsh-v08-dep").state === "running"; i += 1) await sleep(5);
+ok(svc.uninstallRehearsalStateFor("dsh-v08-dep").state === "pass", `1.3.2: 卸载预演经隔离 runner 通过（state=${svc.uninstallRehearsalStateFor("dsh-v08-dep").state} / ${svc.uninstallRehearsalStateFor("dsh-v08-dep").reason ?? ""}）`);
+const unWrongPlan = await svc.uninstallPackages(["dsh-v08-dep"], { cascade: false });
+ok(unWrongPlan.items[0]?.status === "rehearsal-required", "1.3.2: 预演范围（cascade）与实际不一致 → 拒绝");
 const un = await svc.uninstallPackages(["dsh-v08-dep"], { cascade: true });
+svc.__runShadowBoot = savedBootRunner;
 const unItem = un.items[0];
 ok(unItem.status === "removed" && unItem.verifyOk === true, "transactional uninstall dep removed + verifyOk" + (unItem && unItem.status !== "removed" ? ` [${unItem.status}: ${unItem.message}]` : ""));
 const manifestAfter = JSON.parse(readFileSync(join(profileDir, "package.json"), "utf8"));
@@ -582,6 +595,14 @@ const selfSvc = new PluginManagerPro(inProfile(selfCtx), { protectedEntries: [],
 // 15a：级联卸载自身 —— 目标 l9-rival 的依赖方正是管理器自身 → removal 含 self → 先清理自启
 writeStub("process.exit(1);");
 process.env.DSH_PM_L9_PROBE = probeFile;
+// 1.3.2：卸载闸门 —— 预演覆盖「级联把管理器自身带走」的完整移除计划（隔离 runner 桩）。
+{
+	const saved = selfSvc.__runShadowBoot;
+	selfSvc.__runShadowBoot = async (options) => ({ ok: true, phase: "done", ms: 1, port: 33099, profile: "stub", steps: [], warnings: [], cleanup: { ok: true, leftovers: [], kept: false }, removePackages: options.removePackages });
+	await selfSvc.modUninstallRehearse("l9-rival", { cascade: true });
+	for (let i = 0; i < 400 && selfSvc.uninstallRehearsalStateFor("l9-rival").state === "running"; i += 1) await sleep(5);
+	selfSvc.__runShadowBoot = saved;
+}
 const cascadeSelf = await selfSvc.uninstallPackages(["l9-rival"], { cascade: true });
 const cascadeItem = cascadeSelf.items[0];
 ok(cascadeItem.status === "removed", `L9: 级联卸载自身成功（清理失败不阻断；status=${cascadeItem.status}：${cascadeItem.message}）`);
@@ -1141,6 +1162,14 @@ const b1HadBackups = existsSync(b1BackupsPath);
 if (b1HadBackups) renameSync(b1BackupsPath, b1ParkedPath);
 writeFileSync(b1BackupsPath, "blocked by test", "utf8");
 hostLogs.length = 0;
+// 1.3.2：先通过隔离卸载预演（桩 runner）再真正卸载
+{
+	const saved = svc.__runShadowBoot;
+	svc.__runShadowBoot = async (options) => ({ ok: true, phase: "done", ms: 1, port: 33099, profile: "stub", steps: [], warnings: [], cleanup: { ok: true, leftovers: [], kept: false }, removePackages: options.removePackages });
+	await svc.modUninstallRehearse("dsh-p14-rival", { cascade: false });
+	for (let i = 0; i < 400 && svc.uninstallRehearsalStateFor("dsh-p14-rival").state === "running"; i += 1) await sleep(5);
+	svc.__runShadowBoot = saved;
+}
 const b1Blocked = await svc.uninstallPackages(["dsh-p14-rival"], { cascade: false });
 const b1BlockedItem = b1Blocked.items[0];
 rmSync(b1BackupsPath, { force: true });

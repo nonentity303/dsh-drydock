@@ -113,6 +113,12 @@ const callsTo = (h, name) => h.manager.calls.filter((call) => call[0] === name)
     assert.deepEqual(callsTo(h, 'removeBundle').at(-1), ['removeBundle', 'dsh-install-demo'])
     assert.equal(h.manager.bundles.has('dsh-install-demo'), false)
 
+    // 1.3.2：桌面委托卸载前同样必须有「同移除计划」的隔离卸载预演通过记录（host 硬闸门）。
+    const gated = await h.rpc('uninstallPackages', ['dsh-restore-demo'], {cascade: false})
+    assert.equal(gated.items[0].status, 'rehearsal-required')
+    assert.equal(gated.items[0].code, 'rehearsal-required')
+    assert.equal(h.manager.bundles.has('dsh-restore-demo'), true, '未预演不得经官方 removeBundle 卸载')
+    h.host.recordUninstallRehearsalPass('dsh-restore-demo', ['dsh-restore-demo'])
     const removed = await h.rpc('uninstallPackages', ['dsh-restore-demo'], {cascade: false})
     assert.equal(removed.items[0].status, 'removed')
     assert.equal(h.manager.bundles.has('dsh-restore-demo'), false)
@@ -131,6 +137,7 @@ const callsTo = (h, name) => h.manager.calls.filter((call) => call[0] === name)
     assert.equal(installCall[2].enabled, true)
     assert.deepEqual(installCall[2].expected, {name: 'dsh-restore-demo', version: '1.4.2'})
 
+    h.host.recordUninstallRehearsalPass('dsh-local-demo', ['dsh-local-demo'])
     const local = await h.rpc('uninstallPackages', ['dsh-local-demo'], {cascade: false})
     assert.equal(local.items[0].status, 'removed')
     history = (await h.rpc('operationHistory')).operations

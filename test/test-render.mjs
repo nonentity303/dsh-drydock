@@ -299,6 +299,16 @@ const settle = async (ms = 30) => {
 	await new Promise((resolve) => setTimeout(resolve, ms));
 	await act(async () => {});
 };
+// 1.3.2（mod 卡片）：卡片的折叠菜单默认收起 —— 表格层的操作（预演更新、市场详情、配置入口、卸载、换源）都在菜单里。
+// 先点「展开详情」；若该卡已展开（aria-expanded=true）则不动（点它会 toggle 收回）。
+const expandModCard = async (container, key) => {
+	const toggle = container.querySelector(`[data-mod-card-toggle="${key}"]`);
+	if (!toggle) throw new Error(`mod card toggle missing: ${key}`);
+	if (toggle.getAttribute("aria-expanded") !== "true") {
+		await act(async () => { toggle.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+		await settle(10);
+	}
+};
 
 const root3 = document.createElement("div");
 document.body.appendChild(root3);
@@ -750,8 +760,20 @@ try {
 	await act(async () => {
 		userHeader5.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 	});
-	// 行内 summary（契约的 view:'summary'）+ 行内配置按钮
-	if (!text5().includes("ROW-SUMMARY")) throw new Error("row summary (view:'summary') not rendered: " + text5().slice(0, 300));
+	// 1.3.2（mod 卡片）：摘要与配置入口聚合到卡片折叠菜单里 —— 先点该卡的「展开详情」再断言。
+	const openCardMenu = async (container, cardKey) => {
+		const toggle = container.querySelector(`[data-mod-card-toggle="${cardKey}"]`);
+		if (!toggle) throw new Error(`mod card toggle missing: ${cardKey}`);
+		if (toggle.getAttribute("aria-expanded") !== "true") {
+			await act(async () => {
+				toggle.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+			});
+			await settle(10);
+		}
+	};
+	await openCardMenu(root5, "dsh-vision-router");
+	// 行内 summary（契约的 view:'summary'）+ 行内配置按钮（折叠菜单内的子条目行）
+	if (!text5().includes("ROW-SUMMARY")) throw new Error("row summary (view:'summary') not rendered after opening the card menu: " + text5().slice(0, 300));
 	const rowConfigBtn = Array.from(root5.querySelectorAll("button")).find((b) => b.textContent.includes("configEntry"));
 	if (!rowConfigBtn) throw new Error("row config button missing on dsh-vision-router row");
 	const bundleConfigBtn = Array.from(root5.querySelectorAll("button")).find((b) => b.textContent.includes("configBundleEntry"));
@@ -759,7 +781,9 @@ try {
 	// 未注册的插件（community-mod / pkg-no-version）不应有配置按钮：只允许 vision-router 这一行出现 2 个
 	const configBtnCount = Array.from(root5.querySelectorAll("button")).filter((b) => /configEntry|configBundleEntry/.test(b.textContent)).length;
 	if (configBtnCount !== 2) throw new Error(`expected exactly 2 config buttons (row+bundle on one entry), got ${configBtnCount}`);
-	const rowsWithConfig = Array.from(root5.querySelectorAll("li")).filter((li) => /configEntry|configBundleEntry/.test(li.textContent));
+	// 1.3.2（mod 卡片）：配置按钮在折叠菜单的子条目行（li[data-entry-row]）里；外层卡片 li[data-mod-card] 也会包含文本，
+	// 所以「按钮只属于匹配的那一行」用最内层 li 断言。
+	const rowsWithConfig = Array.from(root5.querySelectorAll("li")).filter((li) => /configEntry|configBundleEntry/.test(li.textContent) && !Array.from(li.querySelectorAll("li")).some((inner) => /configEntry|configBundleEntry/.test(inner.textContent)));
 	if (rowsWithConfig.length !== 1) throw new Error(`config buttons must be confined to the matched row, got ${rowsWithConfig.length} rows`);
 	// 展开 page 视图：行配置按钮 -> ROW-PAGE；包配置按钮 -> BUNDLE-PAGE
 	await act(async () => {
@@ -1055,12 +1079,41 @@ try {
 }
 
 // ---- 11. 行内卸载按钮：用户安装行有「卸载」，架构自带行没有 ----
-// root5 只展开了 user 分区 => 可见用户行 e3/e4/e5/e6（4 行，v5 分区重构后 e4 按 origin=user 归入 user 区）
-const uninstallBtnCount = (root5.textContent.match(/rescueUninstall/g) || []).length;
-if (uninstallBtnCount !== 4) throw new Error(`expected 4 row uninstall buttons (visible user rows e3/e4/e5/e6), got ${uninstallBtnCount}`);
-const agentRow = Array.from(root5.querySelectorAll("li")).find((li) => li.textContent.includes("agent"));
-if (agentRow !== undefined && agentRow.textContent.includes("rescueUninstall")) throw new Error("builtin row should not have uninstall button");
-console.log("RESULT: PASS - row uninstall buttons (user entries only)");
+// 1.3.2（mod 卡片）：卸载按钮从行内挪进折叠菜单 —— root5 的 user 分区已展开且 dsh-vision-router 的卡片菜单已展开（见 ---- 9.）。
+// 现在逐张点开用户插件的卡片菜单，数「卸载」按钮：用户条目（e3/e4/e5/e6）各 1 个，builtin 行没有。
+{
+	const openCardMenu11 = async (container, cardKey) => {
+		const toggle = container.querySelector(`[data-mod-card-toggle="${cardKey}"]`);
+		if (!toggle) throw new Error(`mod card toggle missing: ${cardKey}`);
+		if (toggle.getAttribute("aria-expanded") !== "true") {
+			await act(async () => { toggle.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+			await settle(10);
+		}
+	};
+	var userCardKeys11 = Array.from(root5.querySelectorAll("[data-mod-card]"))
+		.filter((li) => li.getAttribute("data-mod-card-section") === "user")
+		.map((li) => li.getAttribute("data-mod-card"));
+	// 手风琴：逐张打开用户卡片的折叠菜单 → 每张卡菜单里都有「卸载」按钮；任一时刻整页只展开一张卡（卸载按钮也只有 1 个）。
+	const openMenus11 = () => root5.querySelectorAll("[data-mod-card-menu]").length;
+	for (const key of userCardKeys11) {
+		await openCardMenu11(root5, key);
+		if (openMenus11() !== 1) throw new Error(`accordion: opening card ${key} should leave exactly 1 open menu, got ${openMenus11()}`);
+		const btn = root5.querySelector(`[data-mod-card-uninstall="${key}"]`);
+		if (!btn || !btn.textContent.includes("rescueUninstall")) throw new Error(`mod card ${key}: uninstall button missing in collapsed menu`);
+		if (root5.querySelectorAll("[data-mod-card-uninstall]").length !== 1) throw new Error("only the open card's menu may show an uninstall button");
+	}
+	const agentCard = Array.from(root5.querySelectorAll("[data-mod-card]")).find((li) => li.textContent.includes("agent"));
+	if (agentCard !== undefined && agentCard.querySelector("[data-mod-card-uninstall]") !== null) {
+		throw new Error("builtin card should not have uninstall button");
+	}
+	// 开关回折当前这张后：菜单收起、卸载按钮随之消失
+	const lastKey11 = userCardKeys11[userCardKeys11.length - 1];
+	await act(async () => { root5.querySelector(`[data-mod-card-toggle="${lastKey11}"]`).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	if (openMenus11() !== 0) throw new Error("toggle on the same card must collapse its menu");
+	// 重新展开一张用户卡，恢复给后续 ---- 12 的调用方使用的状态
+	await openCardMenu11(root5, "community-mod");
+}
+console.log("RESULT: PASS - row uninstall buttons (moved into the card's collapsible menu; user entries only; accordion)");
 
 // ---- 12. 卸载影响预览：P1-4 三类体检 + 结论行 + L9 自启清理报告 ----
 //      验收点：预览顶部有结论行（safe/caution/risky + 一句理由）；三类检查按 severity 分级渲染；
@@ -1078,10 +1131,19 @@ const expandUserSection = async (container) => {
 	}
 };
 const openUninstallFlow = async (container, rowText) => {
-	const row = Array.from(container.querySelectorAll("li")).find((li) => li.textContent.includes(rowText));
-	if (row === undefined) throw new Error(`uninstall row not found: ${rowText}`);
-	const button = Array.from(row.querySelectorAll("button")).find((b) => b.textContent.includes("rescueUninstall"));
-	if (button === undefined) throw new Error(`uninstall button not found in row: ${rowText}`);
+	// 1.3.2（mod 卡片）：「卸载」按钮在卡片折叠菜单里 —— 先找到该包名/名称对应的卡片并展开其菜单，再点卸载。
+	const card = Array.from(container.querySelectorAll("[data-mod-card]")).find((li) => li.textContent.includes(rowText));
+	if (card === undefined) throw new Error(`uninstall card not found: ${rowText}`);
+	const cardKey = card.getAttribute("data-mod-card");
+	const toggle = card.querySelector("[data-mod-card-toggle]");
+	if (toggle.getAttribute("aria-expanded") !== "true") {
+		await act(async () => {
+			toggle.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+		});
+		await settle(10);
+	}
+	const button = card.querySelector("[data-mod-card-uninstall]") ?? Array.from(card.querySelectorAll("button")).find((b) => b.textContent.includes("rescueUninstall"));
+	if (button === undefined || button === null) throw new Error(`uninstall button not found in card menu: ${rowText} (card=${cardKey})`);
 	await act(async () => {
 		button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 	});
@@ -1122,7 +1184,13 @@ try {
 				...(reportFor ?? {})
 			}],
 			snapshot: makeSnapshot()
-		})
+		}),
+		// 1.3.2：卸载预演（通过才允许确认）—— 与真实 host 同形：启动返回 running，状态轮询返回 pass。
+		modUninstallRehearse: async (packageName, options) => ({ state: "running", packageName, phase: "prepare", steps: [], warnings: [] }),
+		modUninstallRehearseStatus: async (packageName) => ({ state: "pass", packageName, phase: "cleanup", ms: 1200, steps: [
+			{ phase: "prepare", ok: true, ms: 100 }, { phase: "install", ok: true, ms: 300 }, { phase: "uninstall", ok: true, ms: 400 },
+			{ phase: "stop", ok: true, ms: 100 }, { phase: "cleanup", ok: true, ms: 100 }
+		], reason: null, logTail: "", warnings: [] })
 	};
 	await act(async () => {
 		root9Instance.render(React.createElement(PluginManagerTab, { ...impactApi, t }));
@@ -1147,6 +1215,19 @@ try {
 	console.log("RESULT: PASS - uninstall impact preview (verdict line + 3 graded checks)");
 
 	// —— 12b. 卸载报告：L9 自启清理（cleaned）+ 自我卸载提示 ——
+	// 1.3.2：确认卸载前必须先「预演卸载」并通过；未预演时按钮禁用。
+	{
+		const confirm0 = root9.querySelector("[data-uninstall-confirm]");
+		if (confirm0 === null) throw new Error("confirm button not found");
+		if (!confirm0.disabled) throw new Error("confirm uninstall must be disabled before a rehearsal passes");
+		const start9 = root9.querySelector("[data-mod-rehearse-start]");
+		if (start9 === null) throw new Error("rehearse start button missing");
+		await act(async () => { start9.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+		await settle(1800);
+		const gate9 = root9.querySelector("[data-uninstall-flow='1']");
+		if (gate9.getAttribute("data-mod-rehearse-gate") !== "pass") throw new Error("rehearsal should pass and open the gate");
+		if (root9.querySelector("[data-uninstall-confirm]").disabled) throw new Error("confirm uninstall should be enabled after rehearsal passes");
+	}
 	await act(async () => {
 		const confirm = findButton(root9, "uninstallConfirm");
 		if (confirm === null) throw new Error("confirm button not found");
@@ -1192,8 +1273,15 @@ try {
 	const selfHint = root10.querySelector("[data-self-hint]");
 	if (selfHint === null || !selfHint.textContent.includes("uninstallSelfHint")) throw new Error("self uninstall hint missing: " + root10.textContent.slice(0, 400));
 	await act(async () => {
+		const start10 = root10.querySelector("[data-mod-rehearse-start]");
+		if (start10 === null) throw new Error("rehearse start button missing (self)");
+		start10.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle(1800);
+	await act(async () => {
 		const confirm = findButton(root10, "uninstallConfirm");
 		if (confirm === null) throw new Error("confirm button not found (self)");
+		if (confirm.disabled) throw new Error("confirm (self) should be enabled after rehearsal passes");
 		confirm.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 	});
 	await settle(40);
@@ -1696,7 +1784,8 @@ try {
 		bulkHeader.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 	});
 	await settle();
-	const rowsIn = () => root17.querySelectorAll("li[data-entry-row]").length;
+	// 1.3.2（mod 卡片）：窗口按聚合后的卡片数计算（这里 220 条各 pali packageName，1 条 = 1 张卡）；每条只渲染卡片表层，子条目行在折叠菜单展开后才出现。
+	const rowsIn = () => root17.querySelectorAll("li[data-mod-card]").length;
 	const moreButton = () => Array.from(root17.querySelectorAll("button")).find((b) => b.textContent.includes("showMoreRows"));
 
 	// 1) 首屏窗口：只渲染 VISIBLE_ROWS_INITIAL 行（220 条全渲染 = A4 未生效）
@@ -1786,7 +1875,9 @@ try {
 	// 展开用户插件分区拿到行内按钮（e3 community-mod：origin=user、非 core）
 	await expandUserSection(root18);
 	await settle();
-	const row18 = Array.from(root18.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
+	await expandModCard(root18, "community-mod");
+	const card18 = root18.querySelector('[data-mod-card="community-mod"]');
+	const row18 = card18 ?? Array.from(root18.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
 	if (!row18) throw new Error("market jump: community-mod row not rendered");
 	const detailBtn18 = findButton(row18, "marketDetail");
 	if (!detailBtn18) throw new Error("market jump: marketDetail button missing on user row");
@@ -1907,7 +1998,9 @@ try {
 	// broken-mod 搜不到 → 行内打开市场面板后 query=broken-mod → 空态 + 直装按钮
 	await expandUserSection(root19);
 	await settle();
+	await expandModCard(root19, "broken-mod");
 	const row19b = Array.from(root19.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("broken-mod"))
+		?? root19.querySelector('[data-mod-card="broken-mod"]')
 		?? Array.from(root19.querySelectorAll("li")).find((li) => li.textContent.includes("broken-mod"));
 	if (!row19b) throw new Error("market fallback: broken-mod row not found after expanding sections");
 	const detailBtn19 = Array.from(row19b.querySelectorAll("button")).find((b) => b.textContent.trim() === "marketDetail")
@@ -1972,6 +2065,7 @@ try {
 	await settle();
 	await expandUserSection(root20);
 	await settle();
+	await expandModCard(root20, "community-mod");
 	const row20 = Array.from(root20.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
 	if (!row20) throw new Error("shadow update: community-mod row not rendered");
 	const rowBtn20 = row20.querySelector("[data-shadow-update-one]");
@@ -2086,6 +2180,7 @@ try {
 	await settle();
 	await expandUserSection(root22);
 	await settle();
+	await expandModCard(root22, "community-mod");
 	const row22 = Array.from(root22.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
 	await act(async () => { row22.querySelector("[data-shadow-update-one]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	await settle(60);
@@ -2111,6 +2206,7 @@ try {
 	await settle();
 	await expandUserSection(root23);
 	await settle();
+	await expandModCard(root23, "community-mod");
 	const row23 = Array.from(root23.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
 	await act(async () => { row23.querySelector("[data-shadow-update-one]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	await settle(60);
@@ -2143,6 +2239,7 @@ try {
 	await settle();
 	await expandUserSection(root24);
 	await settle();
+	await expandModCard(root24, "community-mod");
 	const row24 = Array.from(root24.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
 	await act(async () => { row24.querySelector("[data-shadow-update-one]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	await settle(60);
@@ -2167,6 +2264,8 @@ try {
 	await act(async () => { closeBtn24.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	await settle(60);
 	// 新一次更新 → 收起状态重置，提示重新出现
+	// 1.3.2（mod 卡片）：上一次点「预演并更新」时菜单已自动收起（开始操作其他 mod → 折叠），再次操作前重新展开。
+	await expandModCard(root24, "community-mod");
 	const row24b = Array.from(root24.querySelectorAll("li[data-entry-row]")).find((li) => li.textContent.includes("community-mod"));
 	await act(async () => { row24b.querySelector("[data-shadow-update-one]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 	await settle(60);
@@ -2487,9 +2586,17 @@ try {
 		const sectionHeaderN = Array.from(rootN.querySelectorAll("header")).find((h) => h.textContent.startsWith("necessity"));
 		if (sectionHeaderN) sectionHeaderN.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 	});
+	// 1.3.2（mod 卡片）：卡片表层（data-mod-card-head）用 layout.row（窄=可换行 / 宽=单行）渲染；
+	// 折叠菜单里的子条目行（data-entry-row-flex）同样用 layout.row，展开后才存在 —— 先展开第一张卡的折叠菜单。
+	const cardHeadN = rootN.querySelector("[data-mod-card-head]");
+	if (!cardHeadN || cardHeadN.style.flexWrap !== "wrap") throw new Error("窄布局下卡片表层行没有换行");
+	const firstToggleN = rootN.querySelector("[data-mod-card-toggle]");
+	if (firstToggleN) {
+		await act(async () => { firstToggleN.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+	}
 	const rowFlexN = rootN.querySelector("[data-entry-row-flex]");
 	if (!rowFlexN || rowFlexN.style.flexWrap !== "wrap") throw new Error("窄布局下插件行没有换行");
-	const sideN = rootN.querySelector("[data-entry-row-side]");
+	const sideN = rootN.querySelector("[data-mod-card-side]") ?? rootN.querySelector("[data-entry-row-side]");
 	if (!sideN || sideN.style.flexBasis !== "100%") throw new Error("窄布局下右侧按键列没有独占一行");
 	await act(async () => {
 		instanceN.unmount();

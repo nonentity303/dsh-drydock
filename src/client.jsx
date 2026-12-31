@@ -4,6 +4,7 @@ import { PolicyStatus } from "./dd13-status.jsx";
 import * as React from "react";
 import { createAgentSessionGate, runWithAgentSessionGate } from "./agent-session-gate.mjs";
 import { DRYDOCK_README_URL, DRYDOCK_REPO_URL, MARKET_PROMO_DISMISSED, MARKET_PROMO_STORAGE_KEY, marketLinkForItem } from "../lib/market-links.mjs";
+import { sectionKeyOfEntry, buildModSections, nextExpandedCard, entryStatusOf, repositoryLinkForCard, repositoryLinkFor } from "./mod-cards.mjs";
 const { useEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
 
 /**
@@ -268,25 +269,16 @@ function Elapsed({ startedAt, active, label }) {
 //   引擎内置组件 = origin=builtin 且非核心的全部条目（引擎内置 bundle，可启停，区内按名称排序）；
 //   用户插件 = origin=user 的条目（dsh plugin add / 插件市场安装）。
 // 「推荐」不再是分区，降级为行内小标签（RECOMMENDED_PACKAGE_NAMES 里的第三方推荐件，如 browser-control）。
-const CORE_PACKAGE_NAMES = new Set(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"]);
 const RECOMMENDED_PACKAGE_NAMES = new Set(["@caob23/dsh-browser-control"]);
 const MANAGER_PACKAGE_NAME = "dsh-drydock";
 const MANAGER_CONFIG_ID = "drydock";
 
-/** 条目归属哪个分区（纯函数，可单测）：核心组件 → 用户插件 → 引擎内置组件。
- * 1.1.0 起**优先采纳 host 投影的 entry.section**（lib/index.js 用官方 HIDDEN_BUNDLES / PROTECTED_PLUGINS
- * 判出来的三分区，见 lib/bundles-official.mjs）；旧 host / 单测夹具没有该字段时，
- * 退回 1.0.x 的本地规则（CORE_PACKAGE_NAMES + origin），保证零回归。
- * 为什么不直接本地判：官方已导出这两个集合（17 protected / 8 hidden），本地硬编码会漏判
- * dsh-headless / dsh-sdk-app / dsh-acp-app，且官方加项时无法跟随。 */
-function sectionKeyOfEntry(entry) {
-	const hosted = entry?.section;
-	if (hosted === "core" || hosted === "builtin" || hosted === "user") return hosted;
-	const pkg = String(entry?.packageName ?? entry?.moduleName ?? entry?.configId ?? "").toLocaleLowerCase();
-	if (CORE_PACKAGE_NAMES.has(pkg)) return "core";
-	if (entry?.origin === "user") return "user";
-	return "builtin";
-}
+/**
+ * 1.3.2（用户 2026-12-31）：mod 卡片聚合 / 折叠 / 仓库链接 的纯函数在 src/mod-cards.mjs（导入见上）。
+ * `sectionKeyOfEntry` 由那里导出（仍在本文件的 export 列表里转出，保持既有导出契约）：
+ * 优先采纳 host 投影的 entry.section（lib/index.js 用官方 HIDDEN_BUNDLES / PROTECTED_PLUGINS 判出来的三分区），
+ * 旧 host / 单测夹具没有该字段时退回本地规则（CORE_PACKAGE_NAMES + origin），保证零回归。
+ */
 
 /** 行内「推荐」小标签：仅推荐加装清单里的第三方件（browser-control 等）显示，不再决定分区。 */
 function isRecommendedEntry(entry) {
@@ -577,7 +569,7 @@ const NARROW_ROW_LAYOUT = {
 	status: { display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 64, fontSize: 12 }
 };
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, getUpdateConfig, setUpdateConfig, hostForm, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, modernSlots = false, allowThirdPartySlots = true, onOpenMarket }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, modUninstallRehearse, modUninstallRehearseStatus, getUpdateConfig, setUpdateConfig, hostForm, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, modernSlots = false, allowThirdPartySlots = true, onOpenMarket }) {
 	// 面板宽度自适应：半屏 / 小窗 / 缩放时切窄布局（见 NARROW_ROW_LAYOUT 的注释）。
 	// 用回调 ref 而非 useRef：section 要等 list() 回来才挂载，节点变化必须能重新触发观察。
 	const [panelNode, setPanelNode] = useState(null);
@@ -694,22 +686,23 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		return () => clearTimeout(timer);
 	}, [query, filterQuery]);
 
+	// 1.3.2（用户 2026-12-31）：mod 卡片 —— 同一 packageName 的多个子包/条目聚合为一张卡片，
+	// 在聚合之前先按 entry 过滤（搜索命中任一子条目就保留整张卡）；归属分区取组内重要性最高者（core > builtin > user）。
+	// 卡片当前展开的折叠菜单（手风琴：同一时刻最多一张卡展开；null = 全部收起）。
+	const [openCards, setOpenCards] = useState({});
 	const sections = useMemo(() => {
 		if (state.status !== "ready") return [];
-		const normalized = filterQuery.trim().toLocaleLowerCase();
-		const filtered = state.snapshot.entries.filter((entry) => {
-			if ((onlyUpdatable || onlyUpdatableSelf) && !(entry.needsUpdate === true && entry.managed)) return false;
-			if (originFilter !== "all" && entry.origin !== originFilter) return false;
-			if (!normalized) return true;
-			return entry.configId.toLocaleLowerCase().includes(normalized)
-				|| entry.description.toLocaleLowerCase().includes(normalized)
-				|| entry.moduleName.toLocaleLowerCase().includes(normalized);
+		return buildModSections(state.snapshot.entries, {
+			query: filterQuery,
+			originFilter,
+			onlyUpdatable: onlyUpdatable || onlyUpdatableSelf
 		});
-		return NECESSITY_ORDER.map((key) => ({
-			key,
-			entries: filtered.filter((entry) => sectionKeyOfEntry(entry) === key)
-		})).filter((section) => section.entries.length > 0);
 	}, [filterQuery, originFilter, state.snapshot?.entries, onlyUpdatable, onlyUpdatableSelf]);
+
+	/** 新一次操作 / 列表刷新 / 筛选变化 / 切分区 → 自动收起当前展开的卡片菜单（手风琴）。 */
+	const collapseCardMenu = () => setOpenCards((current) => (Object.keys(current).length === 0 ? current : {}));
+	/** 折叠菜单开关：点同一张卡的按钮 = toggle；点另一张卡 = 自动收起原来那张、展开新卡。 */
+	const toggleCardMenu = (key) => setOpenCards((current) => (current[key] === true ? {} : { [key]: true }));
 
 	/**
 	 * A4：窗口重置 —— 搜索词（防抖后的 filterQuery）/ 来源筛选 / 仅可更新变化时，各分区回到首屏 VISIBLE_ROWS_INITIAL 行。
@@ -721,6 +714,12 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	useEffect(() => {
 		setRevealed((current) => (Object.keys(current).length === 0 ? current : {}));
 	}, [filterQuery, originFilter, onlyUpdatable, onlyUpdatableSelf]);
+
+	/** 1.3.2：列表刷新 / 重新加载（快照引用变化）或筛选条件、页签变化 → 自动收起卡片折叠菜单（手风琴同时最多一张）。 */
+	useEffect(() => {
+		setOpenCards((current) => (Object.keys(current).length === 0 ? current : {}));
+		setOpenConfig((current) => (current === null ? current : null));
+	}, [state.snapshot, filterQuery, originFilter, onlyUpdatable, onlyUpdatableSelf]);
 
 	/** A4：把某个分区的窗口再放出 VISIBLE_ROWS_STEP 行（「显示更多」按钮与 IO 哨兵共用）。 */
 	const revealMore = (sectionKey) => {
@@ -785,6 +784,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	};
 
 	const run = async (key, operation) => {
+		// 1.3.2：开始任何 mod 操作（更新 / 预演 / 启停 / 换源 / 刷新…）→ 自动收起当前展开的卡片折叠菜单。
+		collapseCardMenu();
 		// 保存滚动位置：防止 setState 触发的重渲染导致父容器滚动重置到右上角
 		// 使用 typeof 检查确保非浏览器环境不崩溃（与文件内其他同类检查一致）
 		const scrollY = typeof window !== "undefined" && typeof document !== "undefined"
@@ -1502,6 +1503,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 					packageName={uninstallTarget}
 					preview={uninstallPreview}
 					uninstall={uninstallPackages}
+					rehearse={modUninstallRehearse}
+					rehearseStatus={modUninstallRehearseStatus}
 					t={t}
 					onDone={(changed) => {
 						setUninstallTarget(null);
@@ -1538,6 +1541,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 				restartHarness={restartHarness}
 				uninstallPackages={uninstallPackages}
 				uninstallPreview={uninstallPreview}
+				modUninstallRehearse={modUninstallRehearse}
+				modUninstallRehearseStatus={modUninstallRehearseStatus}
 				getRescueConfig={getRescueConfig}
 				setRescueConfig={setRescueConfig}
 				getDownloadConfig={getDownloadConfig}
@@ -1637,7 +1642,10 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 				</div>
 			) : null}
 
-			{/* 折叠分组（按必要程度） */}
+			{/* 1.3.2（用户 2026-12-31）：mod 卡片 —— 同一插件（packageName）的多个子包/条目聚合成一张卡片。
+			    卡片表层只留关键信息 + 状态点 + 启停开关 + 「展开详情」；折叠菜单（向下展开、位于卡片下方）聚合：
+			    摘要 / 子包包名（每条带启停、预演更新、配置入口、市场详情、受保护标记）/ 自选更新源 / 仓库跳转 / 卸载。
+			    手风琴：同一时刻最多一张卡展开；点另一张卡或开始任何 mod 操作/刷新/筛选/切分区都会自动收起。 */}
 			{sections.length > 1 ? (
 				<div style={{ display: "flex", gap: 6, justifyContent: "flex-end", fontSize: 12 }}>
 					<button type="button" onClick={expandAll} style={linkButtonStyle}>{t("expandAll")}</button>
@@ -1651,18 +1659,18 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 					const enabledCount = section.entries.filter((entry) => entry.enabled).length;
 					const sectionUpdatable = section.entries.filter((entry) => entry.needsUpdate === true && entry.managed).length;
 					const isOpen = searching || open.has(section.key);
-					// A4：只渲染当前窗口内的行；余量决定是否出「显示更多」按钮 / IO 哨兵。
+					// A4：窗口基于**聚合后的卡片**；余量决定是否出「显示更多」按钮 / IO 哨兵。
 					const visibleLimit = revealed[section.key] ?? VISIBLE_ROWS_INITIAL;
-					const visibleEntries = section.entries.slice(0, visibleLimit);
-					const remainingRows = section.entries.length - visibleEntries.length;
+					const visibleCards = section.cards.slice(0, visibleLimit);
+					const remainingRows = section.cards.length - visibleCards.length;
 					return (
-						<section key={section.key} style={{
+						<section key={section.key} data-mod-section={section.key} style={{
 							border: "1px solid var(--dsw-alias-border-l2)",
 							background: "var(--dsw-alias-bg-layer-3)",
 							borderRadius: 10,
 							overflow: "hidden"
 						}}>
-							<header style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", cursor: "pointer", userSelect: "none" }} onClick={() => toggleSection(section.key)}>
+							<header data-mod-section-header={section.key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", cursor: "pointer", userSelect: "none" }} onClick={() => { toggleSection(section.key); collapseCardMenu(); }}>
 								<span aria-hidden="true" style={{
 									width: 10,
 									height: 10,
@@ -1673,7 +1681,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 									opacity: isOpen ? 1 : 0.55
 								}} />
 								<span style={{ fontSize: 13.5, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t(meta.key)}</span>
-								<span style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)", flex: "none" }}>
+								<span data-mod-section-count={section.key} style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)", flex: "none" }}>
 									{enabledCount}/{section.entries.length}
 								</span>
 								{sectionUpdatable > 0 ? (
@@ -1694,8 +1702,9 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 							</header>
 							{isOpen ? (
 								<ul style={{ listStyle: "none", margin: 0, padding: "0 8px 8px", display: "flex", flexDirection: "column", gap: 6 }}>
-									{visibleEntries.map((entry) => {
-										const status = statusOf(entry);
+									{visibleCards.map((card) => {
+										const entry = card.primary;
+										const status = card.status;
 										const statusMeta = STATUS_META[status];
 										const entrySection = sectionKeyOfEntry(entry);
 										const isManager = entry.packageName === MANAGER_PACKAGE_NAME
@@ -1704,15 +1713,13 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 										const running = busy === `entry:${entry.entryId}` || busy === `update:${entry.packageName}`;
 										const updating = busy === `update:${entry.packageName}` || busy === "update:all";
 										const canUpdate = entry.needsUpdate === true && entry.managed && !updating;
-										// 第三方配置出口：只有**已注册**的键才产生按钮/出口（未注册 = 无按钮、不调用 renderSlot）
-										const entrySurfaces = canRenderSurfaces ? surfacesFor.get(entry.entryId) : undefined;
-										const rowSurface = entrySurfaces?.rows?.[0];
-										const bundleSurface = entrySurfaces?.bundles?.[0];
-										const rowPanelKey = rowSurface ? `row:${rowSurface.key}` : null;
-										const bundlePanelKey = bundleSurface ? `bundle:${bundleSurface.key}` : null;
-										const panelOpen = openConfig !== null && (openConfig === rowPanelKey || openConfig === bundlePanelKey);
+										const menuOpen = openCards[card.key] === true;
+										const repoLink = repositoryLinkForCard(card);
+										// 卸载按钮：原 rescueUninstall 仅 entry.origin==="user" 显示；卡片聚合后只要主条目是用户来源、或组内有用户条目就允许从折叠菜单发起（以 packageName 为卸载目标）。
+										const canUninstallCard = entry.origin === "user" || card.entries.some((item) => item.origin === "user");
+										const menuId = `mod-card-menu-${card.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 										return (
-											<li key={entry.entryId} data-entry-row="1" style={{
+											<li key={card.key} data-mod-card={card.key} data-mod-card-section={entrySection} data-mod-card-count={card.total} data-mod-card-open={menuOpen ? "true" : "false"} style={{
 												display: "block",
 												padding: "9px 12px",
 												border: "1px solid var(--dsw-alias-border-l2)",
@@ -1720,10 +1727,11 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 												borderRadius: 10,
 												minWidth: 0
 											}}>
-											<div data-entry-row-flex style={layout.row}>
-												{/* 1.1.6（新需求 7）：360 式批量勾选 —— 只给可更新行出勾选框 */}
+											<div data-mod-card-head style={{ ...layout.row, flexWrap: "wrap" }}>
+												{/* 360 式批量勾选：仅 managed && needsUpdate 的 entry 原有勾选框，按 packageName 集合；卡片聚合后留在表层（用主条目）。 */}
 												{entry.managed && entry.needsUpdate === true ? (
 													<input
+														data-mod-card-select={card.key}
 														type="checkbox"
 														checked={selected.has(entry.packageName)}
 														disabled={busy !== null}
@@ -1733,13 +1741,18 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 														style={{ flex: "none", width: 14, height: 14, accentColor: "var(--dsw-alias-state-business-primary, #4f8cff)", cursor: "pointer" }}
 													/>
 												) : null}
-												<span title={entry.error ?? undefined} style={{ ...layout.status, color: statusMeta.color }}>
+												<span data-mod-card-status={status} title={entry.error ?? undefined} style={{ ...layout.status, color: statusMeta.color }}>
 													<i style={{ width: 9, height: 9, borderRadius: "50%", background: statusMeta.color, display: "inline-block", flex: "none" }} />
 													{t(statusMeta.key)}
 												</span>
 												<div style={layout.main}>
 													<div style={layout.nameRow}>
 														<strong style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{entry.configId}</strong>
+														{card.total > 1 ? (
+															<span data-mod-card-member-count={card.total} style={{ flex: "none", fontSize: 11, color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap" }}>
+																{t("modCardChildren").replace("{n}", String(card.total))}
+															</span>
+														) : null}
 														{isManager ? (
 															<span title={t("managerBadge")} style={{
 																flex: "none",
@@ -1752,40 +1765,34 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 																whiteSpace: "nowrap"
 															}}>{t("managerBadge")}</span>
 														) : null}
-										{/* 分区重构 v5：行内「推荐」小标签——仅推荐加装清单（RECOMMENDED_PACKAGE_NAMES）里的第三方件显示 */}
-										{isRecommendedEntry(entry) ? (
-											<span title={t("recommendedTagHint")} style={{
-												flex: "none",
-												fontSize: 11,
-												fontWeight: 600,
-												padding: "1px 8px",
-												borderRadius: 999,
-												background: "color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 14%, transparent)",
-												color: "var(--dsw-alias-state-success-primary, #22c55e)",
-												whiteSpace: "nowrap"
-											}}>{t("recommendedTag")}</span>
-										) : null}
-														<span style={{ color: "var(--dsw-alias-label-tertiary)", fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{entry.moduleName}</span>
+														{card.entries.some((item) => isRecommendedEntry(item)) ? (
+															<span title={t("recommendedTagHint")} style={{
+																flex: "none",
+																fontSize: 11,
+																fontWeight: 600,
+																padding: "1px 8px",
+																borderRadius: 999,
+																background: "color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 14%, transparent)",
+																color: "var(--dsw-alias-state-success-primary, #22c55e)",
+																whiteSpace: "nowrap"
+															}}>{t("recommendedTag")}</span>
+														) : null}
+														<code data-mod-card-package={card.key} style={{ color: "var(--dsw-alias-label-tertiary)", fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontFamily: "var(--ds-font-family-code)" }}>{card.key}</code>
+														{entry.needsUpdate === true && entry.managed === true && card.updatableCount > 0 ? (
+															<span data-mod-card-updatable={card.updatableCount} style={{ flex: "none", fontSize: 11, fontWeight: 600, color: "var(--dsw-alias-state-warning-primary, #f59e0b)", whiteSpace: "nowrap" }}>
+																{t("modCardUpdateBadge").replace("{n}", String(card.updatableCount))}
+															</span>
+														) : null}
 													</div>
-													<p style={{ margin: "2px 0 0", color: "var(--dsw-alias-label-secondary)", fontSize: 12, lineHeight: "18px" }}>{entry.description}</p>
-													{rowSurface ? (
-														<div style={{ margin: "2px 0 0", fontSize: 11.5, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary)" }}>
-															{renderSlot("plugins.row.config", { view: "summary" }, { entryKey: rowSurface.key })}
-														</div>
-													) : null}
-													{entry.installedVersion || entry.latestVersion ? (
-														<p style={{ margin: "2px 0 0", color: "var(--dsw-alias-label-tertiary)", fontSize: 11, fontFamily: "var(--ds-font-family-code)" }}>
-															{entry.installedVersion ?? "?"}{entry.latestVersion ? ` → ${entry.latestVersion}` : ""}
-															{entry.updateSource ? ` (${entry.updateSource})` : ""}
-															{versionHint(t, entry)}
-														</p>
-													) : null}
+													<p data-mod-card-version style={{ margin: "2px 0 0", color: "var(--dsw-alias-label-tertiary)", fontSize: 11, fontFamily: "var(--ds-font-family-code)" }}>
+														{entry.installedVersion ?? "?"}{entry.latestVersion ? ` → ${entry.latestVersion}` : ""}{entry.updateSource ? ` (${entry.updateSource})` : ""}{versionHint(t, entry)}
+													</p>
 												</div>
 												{entry.needsUpdate === true && !entry.managed ? (
 													<span title={entry.moduleName} style={{ flex: "none", fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>{t("notManaged")}</span>
 												) : null}
-												{/* 右列两行：行1 = 用户安装 · 必要程度 · 启动开关；行2 = 更新源(来源选择) · 更新按键 · 锁 · 卸载（带外边框；架构自带不显示） */}
-												<div data-entry-row-side style={layout.side}>
+												{/* 右列（表层）：状态徽章 + 启停开关 + 「展开详情」按钮 */}
+												<div data-mod-card-side style={{ ...layout.side, flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
 													<div style={layout.badges}>
 														{entry.origin === "user" ? (
 															<span title={t("originUserHint")} style={{
@@ -1809,21 +1816,15 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 															border: `1px solid ${NECESSITY_META[entrySection]?.color ?? COLORS.yellow}`,
 															color: NECESSITY_META[entrySection]?.color ?? COLORS.yellow
 														}}>
-															{/* 分区重构 v5：分区归属行内徽章——核心=核心 / 内置=内置 / 用户=用户 */}
 															{t(entrySection === "core" ? "badgeCore" : entrySection === "builtin" ? "badgeBuiltin" : "badgeUser")}
 														</span>
-														{entry.archived ? (
-															<span title={entry.protectionReason} style={{
-																flex: "none",
-																fontSize: 11,
-																padding: "2px 8px",
-																borderRadius: 999,
-																border: "1px solid var(--dsw-alias-border-l2)",
-																color: "var(--dsw-alias-label-tertiary)",
-																whiteSpace: "nowrap"
-															}}>
-																{t("archived")}
+														{card.sections.length > 1 ? (
+															<span data-mod-card-merged-sections={card.sections.join(",")} title={t("modCardMergedHint")} style={{ flex: "none", fontSize: 11, padding: "2px 8px", borderRadius: 999, border: "1px dashed var(--dsw-alias-border-l2)", color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap" }}>
+																{t("modCardMerged")}
 															</span>
+														) : null}
+														{entry.protected ? (
+															<span title={entry.protectionReason} style={{ flex: "none", fontSize: 12, opacity: 0.75, cursor: "help" }}>🔒</span>
 														) : null}
 														<label
 															title={entry.protected ? entry.protectionReason : `${entry.configId}: ${entry.enabled ? t("disableEntry") : t("enableEntry")}`}
@@ -1840,7 +1841,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 																checked={entry.enabled}
 																disabled={entry.protected || running}
 																aria-label={`${entry.configId}: ${entry.enabled ? t("disableEntry") : t("enableEntry")}`}
-																onChange={() => toggle(entry)}
+																onChange={() => { collapseCardMenu(); toggle(entry); }}
 																style={{ position: "absolute", opacity: 0, pointerEvents: "none" }}
 															/>
 															<span aria-hidden="true" style={{
@@ -1865,16 +1866,166 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 															{running ? <span style={{ marginLeft: 6, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>…</span> : null}
 														</label>
 													</div>
-													{entry.origin === "user" || entry.protected || rowSurface !== undefined || bundleSurface !== undefined || entrySection !== "core" ? (
-														<div data-entry-row-actions style={layout.actions}>
-														{entry.origin === "user" ? (
-															<label title={t("sourceOverrideHint")} style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 3, fontSize: 10.5, color: "var(--dsw-alias-label-tertiary)" }}>
+													<button type="button" data-mod-card-toggle={card.key}
+														aria-expanded={menuOpen}
+														aria-controls={menuOpen ? menuId : undefined}
+														onClick={() => toggleCardMenu(card.key)}
+														title={t("modCardToggleHint")}
+														style={{ ...buttonStyle, flex: "none", fontSize: 11.5, fontWeight: 600, whiteSpace: "nowrap", color: menuOpen ? "var(--dsw-alias-state-business-primary, #4f8cff)" : "var(--dsw-alias-label-primary)", borderColor: menuOpen ? "var(--dsw-alias-state-business-primary, #4f8cff)" : "var(--dsw-alias-border-l2)" }}>
+														{menuOpen ? `${t("modCardCollapse")} ▴` : `${t("modCardExpand")} ▾`}
+													</button>
+												</div>
+											</div>
+											{menuOpen ? (
+												<div id={menuId} data-mod-card-menu={card.key} style={{ marginTop: 9, borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 9, display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+													{/* 摘要 */}
+													<div data-mod-card-summary={card.key} style={{ fontSize: 12, lineHeight: "18px", color: "var(--dsw-alias-label-secondary)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+														<span style={{ color: "var(--dsw-alias-label-primary)", fontWeight: 600, marginRight: 6 }}>{t("modCardSummary")}</span>
+														{card.summary !== "" ? card.summary : t("modCardNoSummary")}
+													</div>
+													{/* 子包包名：列出每个子条目 moduleName / configId + 版本 / 状态 + 该子条目的全部操作 */}
+													<ul data-mod-card-subpackages={card.key} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+														<span style={{ fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-label-primary)" }}>{t("modCardSubpackages").replace("{n}", String(card.total))}</span>
+														{card.entries.map((member) => {
+															const memberStatus = entryStatusOf(member);
+															const memberStatusMeta = STATUS_META[memberStatus];
+															const memberSection = sectionKeyOfEntry(member);
+															const memberRunning = busy === `entry:${member.entryId}` || busy === `update:${member.packageName}`;
+															const memberUpdating = busy === `update:${member.packageName}` || busy === "update:all";
+															const memberCanUpdate = member.needsUpdate === true && member.managed && !memberUpdating;
+															const memberSurfaces = canRenderSurfaces ? surfacesFor.get(member.entryId) : undefined;
+															const memberRowSurface = memberSurfaces?.rows?.[0];
+															const memberBundleSurface = memberSurfaces?.bundles?.[0];
+															const memberRowKey = memberRowSurface ? `row:${memberRowSurface.key}` : null;
+															const memberBundleKey = memberBundleSurface ? `bundle:${memberBundleSurface.key}` : null;
+															const memberPanelOpen = openConfig !== null && (openConfig === memberRowKey || openConfig === memberBundleKey);
+															return (
+																<li key={member.entryId} data-entry-row="1" data-mod-subpackage={member.entryId} data-mod-subpackage-name={member.moduleName ?? member.configId} data-mod-subpackage-package={member.packageName ?? ""} style={{ border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-2)", padding: "7px 9px", minWidth: 0 }}>
+																	<div data-entry-row-flex style={{ ...layout.row, flexWrap: "wrap", rowGap: 6 }}>
+																		{member.managed && member.needsUpdate === true && card.total > 1 ? (
+																			<input
+																				type="checkbox"
+																				checked={selected.has(member.packageName)}
+																				disabled={busy !== null}
+																				aria-label={`${member.configId}: 勾选以批量更新/组合预演`}
+																				onChange={() => toggleSelectRow(member.packageName)}
+																				style={{ flex: "none", width: 14, height: 14, accentColor: "var(--dsw-alias-state-business-primary, #4f8cff)", cursor: "pointer" }}
+																			/>
+																		) : null}
+																		<span title={member.error ?? undefined} style={{ ...layout.status, color: memberStatusMeta.color }}>
+																			<i style={{ width: 9, height: 9, borderRadius: "50%", background: memberStatusMeta.color, display: "inline-block", flex: "none" }} />
+																			{t(memberStatusMeta.key)}
+																		</span>
+																		<div style={layout.main}>
+																			<div style={layout.nameRow}>
+																				<strong style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{member.configId}</strong>
+																				<code data-mod-subpackage-module={member.entryId} style={{ color: "var(--dsw-alias-label-tertiary)", fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontFamily: "var(--ds-font-family-code)" }}>{member.moduleName}</code>
+																				{member.archived ? (
+																					<span title={member.protectionReason} style={{ flex: "none", fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid var(--dsw-alias-border-l2)", color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap" }}>{t("archived")}</span>
+																				) : null}
+																			</div>
+																			<p style={{ margin: "2px 0 0", color: "var(--dsw-alias-label-tertiary)", fontSize: 11, fontFamily: "var(--ds-font-family-code)" }}>
+																				{member.installedVersion ?? "?"}{member.latestVersion ? ` → ${member.latestVersion}` : ""}{member.updateSource ? ` (${member.updateSource})` : ""}{versionHint(t, member)}
+																			</p>
+																			{memberRowSurface ? (
+																				<div style={{ margin: "2px 0 0", fontSize: 11.5, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary)" }}>
+																					{renderSlot("plugins.row.config", { view: "summary" }, { entryKey: memberRowSurface.key })}
+																				</div>
+																			) : null}
+																		</div>
+																		<div data-entry-row-side style={layout.side}>
+																			<div style={layout.badges}>
+																				{member.origin === "user" ? (
+																					<span title={t("originUserHint")} style={{ flex: "none", fontSize: 11, padding: "2px 8px", borderRadius: 999, border: "1px solid var(--dsw-alias-state-business-primary, #4f8cff)", color: "var(--dsw-alias-state-business-primary, #4f8cff)", whiteSpace: "nowrap" }}>{t("originUser")}</span>
+																				) : null}
+																				<span style={{ flex: "none", fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999, border: `1px solid ${NECESSITY_META[memberSection]?.color ?? COLORS.yellow}`, color: NECESSITY_META[memberSection]?.color ?? COLORS.yellow }}>
+																					{t(memberSection === "core" ? "badgeCore" : memberSection === "builtin" ? "badgeBuiltin" : "badgeUser")}
+																				</span>
+																				{member.protected ? (
+																					<span title={member.protectionReason} style={{ flex: "none", fontSize: 12, opacity: 0.75, cursor: "help" }}>🔒</span>
+																				) : null}
+																				<label
+																					title={member.protected ? member.protectionReason : `${member.configId}: ${member.enabled ? t("disableEntry") : t("enableEntry")}`}
+																					style={{ flex: "none", display: "inline-flex", alignItems: "center", cursor: member.protected || memberRunning ? "not-allowed" : "pointer", opacity: member.protected ? 0.55 : 1 }}
+																				>
+																					<input
+																						data-mod-subpackage-toggle={member.entryId}
+																						type="checkbox"
+																						checked={member.enabled}
+																						disabled={member.protected || memberRunning}
+																						aria-label={`${member.configId}: ${member.enabled ? t("disableEntry") : t("enableEntry")}`}
+																						onChange={() => { collapseCardMenu(); toggle(member); }}
+																						style={{ position: "absolute", opacity: 0, pointerEvents: "none" }}
+																					/>
+																					<span aria-hidden="true" style={{ position: "relative", width: 36, height: 20, borderRadius: 999, background: member.enabled ? "var(--dsw-alias-state-business-primary, #4f8cff)" : "var(--dsw-alias-border-l2)", transition: "background 120ms ease" }}>
+																						<i style={{ position: "absolute", top: 2, left: member.enabled ? 18 : 2, width: 16, height: 16, borderRadius: "50%", background: "#fff", transition: "left 120ms ease" }} />
+																					</span>
+																					{memberRunning ? <span style={{ marginLeft: 6, fontSize: 12, color: "var(--dsw-alias-label-tertiary)" }}>…</span> : null}
+																				</label>
+																			</div>
+																			<div data-entry-row-actions style={layout.actions}>
+																				{memberCanUpdate ? (
+																					<>
+																						<button type="button" data-shadow-update-one onClick={() => { collapseCardMenu(); openShadowUpdateOne(member); }} disabled={busy !== null}
+																							title={t("updateWithShadowHint")}
+																							style={{ ...buttonStyle, flex: "none", fontWeight: 600, color: "var(--dsw-alias-state-warning-primary, #f59e0b)", borderColor: "var(--dsw-alias-state-warning-primary, #f59e0b)", whiteSpace: "nowrap" }}>
+																							{t("updateWithShadow")}
+																						</button>
+																						<button type="button" onClick={() => { collapseCardMenu(); updateOneInternal(member); }} disabled={busy !== null}
+																							title={t("updateInternalHint")}
+																							style={{ ...buttonStyle, flex: "none", fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>
+																							{t("updateInternal")}
+																						</button>
+																					</>
+																				) : null}
+																				{memberSection !== "core" ? (
+																					<button type="button" data-mod-subpackage-market={member.entryId} onClick={() => { collapseCardMenu(); openMarketFor(member); }} disabled={busy !== null}
+																						title={t("marketDetailHint")}
+																						style={{ ...buttonStyle, flex: "none", fontSize: 11, whiteSpace: "nowrap" }}>
+																						{t("marketDetail")}
+																					</button>
+																				) : null}
+																				{memberRowSurface ? (
+																					<button type="button" onClick={() => setOpenConfig(openConfig === memberRowKey ? null : memberRowKey)}
+																						title={`${t("configEntryHint")} · ${memberRowSurface.key}`}
+																						aria-expanded={openConfig === memberRowKey}
+																						style={{ ...buttonStyle, flex: "none", fontWeight: 600, fontSize: 11, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", whiteSpace: "nowrap" }}>
+																						⚙ {openConfig === memberRowKey ? t("officialClose") : t("configEntry")}
+																					</button>
+																				) : null}
+																				{memberBundleSurface ? (
+																					<button type="button" onClick={() => setOpenConfig(openConfig === memberBundleKey ? null : memberBundleKey)}
+																						title={`${t("configEntryHint")} · ${memberBundleSurface.key}`}
+																						aria-expanded={openConfig === memberBundleKey}
+																						style={{ ...buttonStyle, flex: "none", fontWeight: 600, fontSize: 11, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", whiteSpace: "nowrap" }}>
+																						⚙ {openConfig === memberBundleKey ? t("officialClose") : t("configBundleEntry")}
+																					</button>
+																				) : null}
+																			</div>
+																		</div>
+																	</div>
+																	{memberPanelOpen ? (
+																		<div data-plugin-config-entry={openConfig} style={{ marginTop: 8, border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, padding: "10px 12px", background: "var(--dsw-alias-bg-layer-1)", minWidth: 0 }}>
+																			{openConfig === memberRowKey && memberRowSurface ? renderSlot("plugins.row.config", { view: "page" }, { entryKey: memberRowSurface.key }) : null}
+																			{openConfig === memberBundleKey && memberBundleSurface ? renderSlot("plugins.bundle.config", { view: "page" }, { entryKey: memberBundleSurface.key }) : null}
+																		</div>
+																	) : null}
+																</li>
+															);
+														})}
+													</ul>
+													{/* 自选更新源：沿用原行内 sourceOverride select（auto/npm/github/local/builtin）；按 packageName 持久化。 */}
+													<div data-mod-card-actions={card.key} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 8 }}>
+														{canUninstallCard ? (
+															<label title={t("sourceOverrideHint")} style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, color: "var(--dsw-alias-label-secondary)" }}>
+																<span>{t("modCardSourceLabel")}</span>
 																<select
+																	data-mod-card-source={card.key}
 																	value={entry.sourceOverride ?? (entry.source ?? "npm")}
-																	onChange={(e) => changeSource(entry, e.currentTarget.value)}
+																	onChange={(e) => { collapseCardMenu(); changeSource(entry, e.currentTarget.value); }}
 																	disabled={busy !== null}
 																	aria-label={`${entry.configId}: ${t("sourceOverrideHint")}`}
-																	style={{ fontSize: 10.5, borderRadius: 5, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", color: "var(--dsw-alias-label-secondary)", padding: "1px 2px", maxWidth: 76, cursor: "pointer" }}
+																	style={{ fontSize: 11.5, borderRadius: 5, border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-layer-1)", color: "var(--dsw-alias-label-secondary)", padding: "2px 4px", cursor: "pointer" }}
 																>
 																	<option value="auto">{t("sourceAuto")}</option>
 																	<option value="npm">{t("sourceNpm")}</option>
@@ -1884,71 +2035,24 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 																</select>
 															</label>
 														) : null}
-														{canUpdate ? (
-															<>
-																{/* 1.1.6：行内「预演并更新」——弹窗先隔离预演，通过后一键更新（复用自更新弹窗 UI） */}
-																<button type="button" data-shadow-update-one onClick={() => openShadowUpdateOne(entry)} disabled={busy !== null}
-																	title={t("updateWithShadowHint")}
-																	style={{ ...buttonStyle, flex: "none", fontWeight: 600, color: "var(--dsw-alias-state-warning-primary, #f59e0b)", borderColor: "var(--dsw-alias-state-warning-primary, #f59e0b)", whiteSpace: "nowrap" }}>
-																	{t("updateWithShadow")}
-																</button>
-																<button type="button" onClick={() => updateOneInternal(entry)} disabled={busy !== null}
-																	title={t("updateInternalHint")}
-																	style={{ ...buttonStyle, flex: "none", fontSize: 11, color: "var(--dsw-alias-label-tertiary)" }}>
-																	{t("updateInternal")}
-																</button>
-															</>
+														{repoLink !== null ? (
+															<a data-mod-repo-link={card.key} data-mod-repo-kind={repoLink.kind}
+																href={repoLink.href}
+																target="_blank"
+																rel="noopener noreferrer"
+																title={repoLink.kind === "npm" ? t("modCardRepoNpmHint") : t("modCardRepoHint")}
+																style={{ ...linkButtonStyle, display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, padding: "4px 8px", border: "1px solid var(--dsw-alias-state-business-primary, #4f8cff)", borderRadius: 6, textDecoration: "none", whiteSpace: "nowrap" }}>
+																{repoLink.kind === "npm" ? t("modCardRepoNpm") : t("modCardRepo")} ↗
+															</a>
 														) : null}
-														{entry.protected ? (
-															<span title={entry.protectionReason} style={{ flex: "none", fontSize: 12, opacity: 0.75, cursor: "help" }}>🔒</span>
-														) : null}
-														{entry.origin === "user" ? (
-															<button type="button" onClick={() => setUninstallTarget(entry.packageName)} disabled={busy !== null}
+														{canUninstallCard ? (
+															<button type="button" data-mod-card-uninstall={card.key} onClick={() => { collapseCardMenu(); setUninstallTarget(entry.packageName); }} disabled={busy !== null}
 																title={t("uninstallRowHint")}
-																style={{ ...buttonStyle, flex: "none", fontWeight: 600, fontSize: 11, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)", whiteSpace: "nowrap" }}>
+																style={{ ...buttonStyle, flex: "none", fontWeight: 600, fontSize: 11.5, color: "var(--dsw-alias-state-error-primary)", borderColor: "var(--dsw-alias-state-error-primary)", whiteSpace: "nowrap", marginLeft: "auto" }}>
 																{t("rescueUninstall")}
 															</button>
 														) : null}
-														{/* 新设计：行内「市场详情」——预取目录后带包名关键词打开市场面板（核心组件行不显示） */}
-														{entrySection !== "core" ? (
-															<button type="button" onClick={() => openMarketFor(entry)} disabled={busy !== null}
-																title={t("marketDetailHint")}
-																style={{ ...buttonStyle, flex: "none", fontSize: 11, whiteSpace: "nowrap" }}>
-																{t("marketDetail")}
-															</button>
-														) : null}
-														{/* 第三方自带配置入口：只有注册过的槽位键才有按钮（未注册 = 无按钮、不调用 renderSlot） */}
-														{rowSurface ? (
-															<button type="button" onClick={() => setOpenConfig(openConfig === rowPanelKey ? null : rowPanelKey)}
-																title={`${t("configEntryHint")} · ${rowSurface.key}`}
-																aria-expanded={openConfig === rowPanelKey}
-																style={{ ...buttonStyle, flex: "none", fontWeight: 600, fontSize: 11, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", whiteSpace: "nowrap" }}>
-																⚙ {openConfig === rowPanelKey ? t("officialClose") : t("configEntry")}
-															</button>
-														) : null}
-														{bundleSurface ? (
-															<button type="button" onClick={() => setOpenConfig(openConfig === bundlePanelKey ? null : bundlePanelKey)}
-																title={`${t("configEntryHint")} · ${bundleSurface.key}`}
-																aria-expanded={openConfig === bundlePanelKey}
-																style={{ ...buttonStyle, flex: "none", fontWeight: 600, fontSize: 11, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", whiteSpace: "nowrap" }}>
-																⚙ {openConfig === bundlePanelKey ? t("officialClose") : t("configBundleEntry")}
-															</button>
-														) : null}
-														</div>
-													) : null}
-												</div>
-											</div>
-											{panelOpen ? (
-												<div data-plugin-config-entry={openConfig} style={{
-													marginTop: 8,
-													border: "1px solid var(--dsw-alias-border-l2)",
-													borderRadius: 8,
-													padding: "10px 12px",
-													background: "var(--dsw-alias-bg-layer-2)",
-													minWidth: 0
-												}}>
-													{openConfig === rowPanelKey && rowSurface ? renderSlot("plugins.row.config", { view: "page" }, { entryKey: rowSurface.key }) : null}
-													{openConfig === bundlePanelKey && bundleSurface ? renderSlot("plugins.bundle.config", { view: "page" }, { entryKey: bundleSurface.key }) : null}
+													</div>
 												</div>
 											) : null}
 											</li>
@@ -2059,7 +2163,7 @@ async function resolveLauncherHealthUrl() {
 }
 
 /** 救援面板：诊断 → 隔离/卸载问题插件 → 修复/重启引擎 → 自动隔离配置 → 启动前自检 → 下载目录。 */
-function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, verifyProfile, fixProfile, managed, t, hostForm, delegated = false, capabilities = null }) {
+function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, modUninstallRehearse, modUninstallRehearseStatus, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, verifyProfile, fixProfile, managed, t, hostForm, delegated = false, capabilities = null }) {
 	// 1.3.0：桌面形态（页面协议 dsh-app: 或宿主 hostForm==="desktop"，与 shouldTakeOverPluginPage 同口径）
 	// 不启动 3081 体检页：隐藏「🩺 mod 体检」按钮与说明，文案改为提示用启动前自检/诊断。
 	const desktopHost = hostForm === "desktop"
@@ -2256,6 +2360,8 @@ function RescuePanel({ diagnose, quarantine, repairHarness, restartHarness, unin
 					packageName={uninstallTarget}
 					preview={uninstallPreview}
 					uninstall={uninstallPackages}
+					rehearse={modUninstallRehearse}
+					rehearseStatus={modUninstallRehearseStatus}
 					t={t}
 					onDone={(changed) => {
 						setUninstallTarget(null);
@@ -2388,14 +2494,28 @@ const AUTOSTART_META = {
 	timeout: { key: "uninstallAutostartTimeout", color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }
 };
 
-/** 事务化卸载流程：影响预览 → 确认（可选级联） → 执行 → 卸载报告（自主校验 + 残留）。 */
-function UninstallFlow({ packageName, preview, uninstall, t, onDone }) {
+/** 事务化卸载流程：影响预览 + 隔离卸载预演（通过才允许确认） → 确认（可选级联） → 执行 → 卸载报告（自主校验 + 残留）。 */
+function UninstallFlow({ packageName, preview, uninstall, rehearse, rehearseStatus, t, onDone }) {
 	const [data, setData] = useState(null);
 	const [loadError, setLoadError] = useState(null);
 	const [cascade, setCascade] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [report, setReport] = useState(null);
+	// 1.3.2（用户 2026-12-31）：把隔离预演推广到卸载 —— 真正卸载前必须先「预演卸载」并拿到 pass。
+	// - 预演结果带「目标 + cascade」签名：cascade/packageName 一变，旧 pass 立即作废（需要重新预演）；
+	// - 宿主没有 modUninstallRehearse / modUninstallRehearseStatus（旧宿主）：禁用最终确认并明示不支持，
+	//   绝不静默跳过预演直卸（真撤前 host 侧也有一道同口径闸门）。
+	const [rehearsal, setRehearsal] = useState({ phase: "none", result: null, message: null, error: null, startedAt: null });
+	const [elapsedTick, setElapsedTick] = useState(0);
+	const flowAlive = useRef(true);
+	const runIdRef = useRef(0);
 	const rootRef = useRef(null);
+	const rehearseTarget = `${packageName}\u0000${cascade ? "1" : "0"}`;
+
+	useEffect(() => {
+		flowAlive.current = true;
+		return () => { flowAlive.current = false; };
+	}, []);
 
 	// 1.3.0 打磨（用户 15:16）：卸载按钮在长列表里，确认卡片渲染在列表上方 —— 卡片出现即自动滚到可见处，
 	// 不让用户点完「卸载」后还要手动往回翻。只在挂载时滚一次（换包名重新挂载由 React 处理或再次 scroll）。
@@ -2418,7 +2538,65 @@ function UninstallFlow({ packageName, preview, uninstall, t, onDone }) {
 		};
 	}, [preview, packageName]);
 
+	// 预演目标（packageName / cascade 勾选）变化 → 作废旧的预演通过状态（含在途请求的结果：runId 递增）。
+	useEffect(() => {
+		runIdRef.current += 1;
+		setRehearsal({ phase: "none", result: null, message: null, error: null, startedAt: null });
+	}, [rehearseTarget]);
+
+	// 预演进行中：每 500ms 让「已用 Ns」文案刷新（不向宿主发请求；真正的状态轮询在 doRehearse 的循环里）。
+	useEffect(() => {
+		if (rehearsal.phase !== "running") return undefined;
+		const timer = setTimeout(() => setElapsedTick((value) => value + 1), 500);
+		return () => clearTimeout(timer);
+	}, [rehearsal.phase, elapsedTick]);
+
+	const hasRehearseApi = typeof rehearse === "function" && typeof rehearseStatus === "function";
+	const pass = rehearsal.phase === "pass";
+	const running = rehearsal.phase === "running";
+
+	const doRehearse = async () => {
+		if (running) return;
+		if (!hasRehearseApi) {
+			setRehearsal({ phase: "unsupported", result: null, message: null, error: t("uninstallRehearseUnsupported"), startedAt: null });
+			return;
+		}
+		const myRun = runIdRef.current + 1;
+		runIdRef.current = myRun;
+		setRehearsal({ phase: "running", result: { state: "running", phase: "prepare", steps: [], logs: [], logTail: "" }, message: null, error: null, startedAt: Date.now() });
+		setElapsedTick(0);
+		const alive = () => flowAlive.current && runIdRef.current === myRun;
+		try {
+			let current = await rehearse(packageName, { cascade });
+			if (!alive()) return;
+			setRehearsal((prev) => (prev.phase !== "running" ? prev : { ...prev, result: current }));
+			// 与 ShadowUpdateDialog 同口径的轮询：1.5s 一拍，单拍带退避重试，最多 6 分钟（宿主侧默认 6 分钟预算）。
+			const deadline = Date.now() + 360000;
+			while (current?.state === "running" && Date.now() < deadline && alive()) {
+				await sleepVisible(1500, { get current() { return alive(); } });
+				if (!alive()) return;
+				current = await pollRpcWithRetry(() => rehearseStatus(packageName), { get current() { return alive(); } });
+				if (!alive()) return;
+				setRehearsal((prev) => (prev.phase !== "running" ? prev : { ...prev, result: current }));
+			}
+			if (!alive()) return;
+			if (current?.state === "running") {
+				setRehearsal((prev) => ({ ...prev, phase: "fail", result: { ...current, reason: t("uninstallRehearseTimeout") }, error: null }));
+				return;
+			}
+			if (current?.state === "pass") {
+				setRehearsal((prev) => ({ ...prev, phase: "pass", result: current, error: null }));
+			} else {
+				setRehearsal((prev) => ({ ...prev, phase: "fail", result: current, error: null }));
+			}
+		} catch (error) {
+			if (!alive()) return;
+			setRehearsal((prev) => ({ ...prev, phase: "fail", result: { ...(prev.result ?? {}), state: "fail", reason: String(error?.message ?? error) }, error: String(error?.message ?? error) }));
+		}
+	};
+
 	const doUninstall = async () => {
+		if (busy || !pass) return;
 		setBusy(true);
 		setReport(null);
 		try {
@@ -2436,9 +2614,28 @@ function UninstallFlow({ packageName, preview, uninstall, t, onDone }) {
 	const verdict = VERDICT_META[data?.verdict ?? "safe"] ?? VERDICT_META.safe;
 	const autostart = report?.autostartCleanup ?? null;
 	const autostartMeta = autostart === null ? null : AUTOSTART_META[autostart.status] ?? AUTOSTART_META.failed;
+	const rehearsalResult = rehearsal.result;
+	const rehearsalSteps = Array.isArray(rehearsalResult?.steps) ? rehearsalResult.steps : [];
+	const rehearsalLogs = typeof rehearsalResult?.logTail === "string" && rehearsalResult.logTail !== ""
+		? rehearsalResult.logTail
+		: Array.isArray(rehearsalResult?.logs) ? rehearsalResult.logs.join("\n") : "";
+	const REHEARSAL_PHASES = [
+		["prepare", "selfUpdatePhasePrepare"],
+		["install", "selfUpdatePhaseInstall"],
+		["uninstall", "uninstallRehearsePhaseUninstall"],
+		["stop", "selfUpdatePhaseStop"],
+		["cleanup", "selfUpdatePhaseCleanup"]
+	];
+	const rehearsalCurrentPhase = typeof rehearsalResult?.phase === "string" ? rehearsalResult.phase : "prepare";
+	const rehearsalReason = rehearsalResult?.reason ?? rehearsal.message;
+	const elapsedSec = rehearsal.startedAt ? Math.max(0, Math.round((Date.now() - rehearsal.startedAt) / 1000)) : 0;
+	// 未通过预演时「确认卸载」的禁用原因（与 data-mod-rehearse-gate 机器可读值一致）：
+	//   unsupported（宿主缺 RPC） / none（尚未预演） / running（预演中） / fail（预演未通过）
+	const gateState = !hasRehearseApi ? "unsupported" : running ? "running" : pass ? "pass" : rehearsal.phase === "fail" ? "fail" : "none";
+	const gateReasonKey = gateState === "unsupported" ? "uninstallRehearseUnsupported" : gateState === "fail" ? "uninstallRehearseFailed" : "uninstallRehearseNotRun";
 
 	return (
-		<div ref={rootRef} data-uninstall-flow="1" style={{ border: "1px solid var(--dsw-alias-state-warning-primary, #f59e0b)", background: "color-mix(in srgb, var(--dsw-alias-state-warning-primary, #f59e0b) 8%, transparent)", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
+		<div ref={rootRef} data-uninstall-flow="1" data-mod-rehearse-gate={gateState} style={{ border: "1px solid var(--dsw-alias-state-warning-primary, #f59e0b)", background: "color-mix(in srgb, var(--dsw-alias-state-warning-primary, #f59e0b) 8%, transparent)", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
 			<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 				<span style={{ fontSize: 13, fontWeight: 600, color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }}>{t("uninstallTitle")}: {packageName}</span>
 				<button type="button" onClick={() => onDone(false)} disabled={busy} style={linkButtonStyle}>{t("cancel")}</button>
@@ -2495,7 +2692,7 @@ function UninstallFlow({ packageName, preview, uninstall, t, onDone }) {
 											</p>
 										))}
 										<label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, cursor: "pointer" }}>
-											<input type="checkbox" checked={cascade} disabled={busy} onChange={(e) => setCascade(e.currentTarget.checked)} />
+											<input type="checkbox" data-uninstall-cascade="1" checked={cascade} disabled={busy || running} onChange={(e) => setCascade(e.currentTarget.checked)} />
 											{t("uninstallCascade")}（{data.dependents.filter((d) => true).length}）
 										</label>
 									</div>
@@ -2505,9 +2702,68 @@ function UninstallFlow({ packageName, preview, uninstall, t, onDone }) {
 							{data.isSelf === true ? (
 								<p data-self-hint="1" style={{ margin: 0, fontSize: 11.5, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }}>{t("uninstallSelfHint")}</p>
 							) : null}
-							<div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-								<button type="button" onClick={doUninstall} disabled={busy}
-									style={{ ...buttonStyle, background: "var(--dsw-alias-state-error-primary)", color: "#fff", fontWeight: 600 }}>
+							{/* 1.3.2：隔离卸载预演区块 —— 位于影响预览（verdict/checks/dependents/级联复选框）下方、最终确认上方。 */}
+							<div data-mod-rehearse={rehearsal.phase} style={{ borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+								<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+									<span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--dsw-alias-label-primary)" }}>{t("uninstallRehearseTitle")}</span>
+									{pass ? <span data-mod-rehearse-result="pass" style={{ fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-state-success-primary, #22c55e)" }}>✓ {t("uninstallRehearsePassed")}</span> : null}
+									{running ? <span data-mod-rehearse-result="running" style={{ fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-state-business-primary, #4f8cff)" }}>{t("uninstallRehearseRunning")}（{t("uninstallRehearseElapsed")} {elapsedSec}s）</span> : null}
+									{rehearsal.phase === "fail" ? <span data-mod-rehearse-result="fail" role="alert" style={{ fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-state-error-primary)" }}>✕ {t("uninstallRehearseFailed")}</span> : null}
+								</div>
+								<p style={{ margin: 0, fontSize: 11.5, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary)" }}>{t("uninstallRehearseIntro")}</p>
+								{!hasRehearseApi ? (
+									<p data-mod-rehearse-unsupported="1" role="alert" style={{ margin: 0, fontSize: 12, lineHeight: "18px", color: "var(--dsw-alias-state-error-primary)" }}>{t("uninstallRehearseUnsupported")}</p>
+								) : null}
+								<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+									{hasRehearseApi ? (
+										<button type="button" data-mod-rehearse-start onClick={() => void doRehearse()} disabled={running || busy}
+											title={t("uninstallRehearseIntro")}
+											style={{ ...buttonStyle, fontWeight: 600, color: "var(--dsw-alias-state-business-primary, #4f8cff)", borderColor: "var(--dsw-alias-state-business-primary, #4f8cff)", whiteSpace: "nowrap" }}>
+											{running ? t("uninstallRehearseRunning") : pass || rehearsal.phase === "fail" ? t("uninstallRehearseRetry") : t("uninstallRehearseStart")}
+										</button>
+									) : null}
+									{rehearsal.phase === "none" || rehearsal.phase === "stale" ? (
+										<span data-mod-rehearse-hint="1" style={{ fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)", lineHeight: "17px" }}>{hasRehearseApi ? t("uninstallRehearseNotRun") : null}</span>
+									) : null}
+									{pass ? <span data-mod-rehearse-hint="1" style={{ fontSize: 11.5, color: "var(--dsw-alias-state-success-primary, #22c55e)", lineHeight: "17px" }}>{t("uninstallRehearsePassHint")}</span> : null}
+								</div>
+								{running || rehearsal.phase === "fail" ? (
+									<div data-mod-rehearse-phases="1" style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+										{REHEARSAL_PHASES.map(([id, labelKey], index) => {
+											const step = rehearsalSteps.find((item) => item?.phase === id) ?? null;
+											const done = step?.ok === true || (pass && index < REHEARSAL_PHASES.length);
+											const active = running && id === rehearsalCurrentPhase;
+											const failed = rehearsal.phase === "fail" && id === rehearsalCurrentPhase;
+											return (
+												<div key={id} data-mod-rehearse-step={id} data-mod-rehearse-step-state={failed ? "fail" : done ? "ok" : active ? "running" : "pending"} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: failed ? "var(--dsw-alias-state-error-primary)" : done ? "var(--dsw-alias-label-primary)" : "var(--dsw-alias-label-tertiary)" }}>
+													<span aria-hidden="true" style={{ width: 14, textAlign: "center" }}>{failed ? "✕" : done ? "✓" : active ? "◐" : "○"}</span>
+													<span>{id === "uninstall" ? t(labelKey) : t(labelKey)}</span>
+													{active ? <span style={{ color: "var(--dsw-alias-label-tertiary)" }}>{t("selfUpdateRunningNow")}</span> : null}
+													{step !== null && Number.isFinite(step.ms) ? <span style={{ color: "var(--dsw-alias-label-tertiary)", marginLeft: "auto" }}>{Math.round(step.ms / 100) / 10}s</span> : null}
+												</div>
+											);
+										})}
+									</div>
+								) : null}
+								{rehearsalReason && (rehearsal.phase === "fail" || rehearsal.phase === "unsupported") ? (
+									<p data-mod-rehearse-reason="1" role="alert" style={{ margin: 0, fontSize: 12, lineHeight: "18px", color: "var(--dsw-alias-state-error-primary)", whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 140, overflowY: "auto" }}>{rehearsalReason}</p>
+								) : null}
+								{rehearsalLogs !== "" ? (
+									<details data-mod-rehearse-log="1">
+										<summary style={{ cursor: "pointer", fontSize: 11.5, color: "var(--dsw-alias-label-tertiary)" }}>{t("uninstallRehearseLog")}</summary>
+										<pre style={{ margin: "4px 0 0", maxHeight: 140, overflow: "auto", fontSize: 11, whiteSpace: "pre-wrap", fontFamily: "var(--ds-font-family-code)" }}>{rehearsalLogs}</pre>
+									</details>
+								) : null}
+							</div>
+							<div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap" }}>
+								{!pass ? (
+									<span data-mod-rehearse-gate-reason="1" style={{ fontSize: 11.5, color: gateState === "unsupported" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-tertiary)", lineHeight: "17px", flex: "1 1 auto" }}>
+										{gateState === "running" ? t("uninstallRehearseRunning") : t(gateReasonKey)}
+									</span>
+								) : null}
+								<button type="button" data-uninstall-confirm onClick={doUninstall} disabled={busy || !pass}
+									title={pass ? t("uninstallConfirm") : t(gateReasonKey)}
+									style={{ ...buttonStyle, background: pass ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-border-l2)", borderColor: pass ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-border-l2)", color: "#fff", fontWeight: 600, opacity: pass ? 1 : 0.55, cursor: pass ? "pointer" : "not-allowed", whiteSpace: "nowrap" }}>
 									{busy ? t("uninstalling") : t("uninstallConfirm")}
 								</button>
 							</div>
@@ -2528,6 +2784,10 @@ function UninstallFlow({ packageName, preview, uninstall, t, onDone }) {
 							{report.dependentPackages.length > 0 ? <p style={{ margin: 0 }}>{t("uninstallReportCascade")}: {report.dependentPackages.join(", ")}</p> : null}
 							{report.residuals.length > 0 ? <p style={{ margin: 0, color: "var(--dsw-alias-state-warning-primary, #f59e0b)" }}>{t("uninstallResiduals")}: {report.residuals.join(", ")}</p> : null}
 						</>
+					) : null}
+					{/* 1.3.2：宿主闸门拒绝（rehearsal-required）时如实展示，并提示重新预演（不假装已卸载）。 */}
+					{report.status === "rehearsal-required" ? (
+						<p data-uninstall-rehearsal-required="1" style={{ margin: 0, color: "var(--dsw-alias-state-error-primary)", lineHeight: "17px" }}>{report.message ?? ""}</p>
 					) : null}
 					{/* L9：开机自启清理结果（仅卸载管理器自身时出现；失败/超时也如实展示） */}
 					{autostartMeta !== null && autostart !== null ? (
@@ -4937,6 +5197,8 @@ function PluginManagerProPage(props) {
 							restartHarness={props.restartHarness}
 							uninstallPackages={props.uninstallPackages}
 							uninstallPreview={props.uninstallPreview}
+							modUninstallRehearse={props.modUninstallRehearse}
+							modUninstallRehearseStatus={props.modUninstallRehearseStatus}
 							getRescueConfig={props.getRescueConfig}
 							setRescueConfig={props.setRescueConfig}
 							getDownloadConfig={props.getDownloadConfig}
@@ -5336,6 +5598,7 @@ const zh = {
 	uninstallStatusrolledback: "已回滚",
 	uninstallStatusfailed: "失败",
 	"uninstallStatusnot-managed": "无法卸载",
+	"uninstallStatusrehearsal-required": "需先预演卸载",
 	uninstallVerifyOk: "卸载后自检通过，重启 profile 后生效。",
 	uninstallReportRows: "清理的开关行",
 	uninstallReportCascade: "级联卸载",
@@ -5344,6 +5607,40 @@ const zh = {
 	uninstallLocalBlocked: "本地包请用 dsh plugin --profile <name> remove 卸载。",
 	done: "完成",
 	cancel: "取消",
+	// —— 1.3.2：mod 卡片（「全部插件」页聚合折叠）——
+	modCardExpand: "展开详情",
+	modCardCollapse: "收起详情",
+	modCardToggleHint: "展开 / 收起该插件的详情折叠菜单（同一时刻只展开一张卡片）",
+	modCardChildren: "{n} 个子包",
+	modCardSummary: "摘要",
+	modCardNoSummary: "（无摘要）",
+	modCardSubpackages: "子包 / 条目（{n}）",
+	modCardSourceLabel: "自选更新源",
+	modCardRepo: "仓库",
+	modCardRepoNpm: "npm 页",
+	modCardRepoHint: "在新标签页打开插件仓库",
+	modCardRepoNpmHint: "该条目没有提供仓库地址，在新标签页打开 npm 包页",
+	modCardUpdateBadge: "{n} 项可更新",
+	modCardMerged: "跨分区合并",
+	modCardMergedHint: "同一插件的条目分布在多个分区（核心 / 内置 / 用户），已合并到本卡片，按重要性最高的分区展示",
+	// —— 1.3.2：卸载预演（把隔离预演推广到卸载）——
+	uninstallRehearseTitle: "卸载预演",
+	uninstallRehearseIntro: "先在隔离目录与临时端口还原当前 profile 的依赖集并执行一次移除与校验（全程不碰当前引擎）；通过后才会出现并启用「确认卸载」。",
+	uninstallRehearseStart: "预演卸载",
+	uninstallRehearseRetry: "重新预演",
+	uninstallRehearseRunning: "预演中…",
+	uninstallRehearsePassed: "预演通过",
+	uninstallRehearseFailed: "预演未通过",
+	uninstallRehearseNotRun: "尚未预演：请先点「预演卸载」；预演通过前不能真正卸载。",
+	uninstallRehearsePassHint: "预演通过：现在可以确认卸载（目标与级联范围已锁定）。",
+	uninstallRehearseStale: "卸载目标或级联选项已变化，旧的预演结果已作废：请重新预演。",
+	uninstallRehearseUnsupported: "当前宿主不支持卸载预演（缺少 modUninstallRehearse / modUninstallRehearseStatus RPC）：为安全起见已禁用「确认卸载」，请升级宿主后再试。",
+	uninstallRehearseTimeout: "卸载预演超时（超过 6 分钟仍未结束）；可稍后重试或查看预演日志。",
+	uninstallRehearsePhaseRunning: "进行中…",
+	uninstallRehearsePhaseUninstall: "隔离卸载",
+	uninstallRehearsePhaseDone: "完成",
+	uninstallRehearseLog: "查看预演日志",
+	uninstallRehearseElapsed: "已用",
 	// —— 操作历史 ——
 	history: "历史",
 	historyTitle: "操作历史",
@@ -5814,6 +6111,7 @@ const en = {
 	uninstallStatusrolledback: "Rolled back",
 	uninstallStatusfailed: "Failed",
 	"uninstallStatusnot-managed": "Not managed",
+	"uninstallStatusrehearsal-required": "Uninstall rehearsal required",
 	uninstallVerifyOk: "Post-uninstall health check passed; it takes effect after a profile restart.",
 	uninstallReportRows: "Patch rows cleaned",
 	uninstallReportCascade: "Cascade removed",
@@ -5822,6 +6120,40 @@ const en = {
 	uninstallLocalBlocked: "Local package — use `dsh plugin --profile <name> remove`.",
 	done: "Done",
 	cancel: "Cancel",
+	// —— 1.3.2: mod cards (aggregated / collapsible rows on the All plugins page) ——
+	modCardExpand: "Show details",
+	modCardCollapse: "Hide details",
+	modCardToggleHint: "Expand / collapse this plugin's detail menu (only one card is open at a time)",
+	modCardChildren: "{n} sub-packages",
+	modCardSummary: "Summary",
+	modCardNoSummary: "(no summary)",
+	modCardSubpackages: "Sub-packages / entries ({n})",
+	modCardSourceLabel: "Update source",
+	modCardRepo: "Repository",
+	modCardRepoNpm: "npm page",
+	modCardRepoHint: "Open the plugin repository in a new tab",
+	modCardRepoNpmHint: "This entry provides no repository URL; open the npm package page in a new tab",
+	modCardUpdateBadge: "{n} updatable",
+	modCardMerged: "Merged across sections",
+	modCardMergedHint: "Entries of this plugin are spread across sections (core / builtin / user); they are merged into this card and shown under the highest-priority section",
+	// —— 1.3.2: uninstall rehearsal (extend the isolated rehearsal to uninstall) ——
+	uninstallRehearseTitle: "Uninstall rehearsal",
+	uninstallRehearseIntro: "First restores this profile's dependencies in an isolated directory and temporary port, then removes the target and verifies the result (the live engine is untouched). \"Confirm uninstall\" only becomes available after the rehearsal passes.",
+	uninstallRehearseStart: "Rehearse uninstall",
+	uninstallRehearseRetry: "Rehearse again",
+	uninstallRehearseRunning: "Rehearsing…",
+	uninstallRehearsePassed: "Rehearsal passed",
+	uninstallRehearseFailed: "Rehearsal failed",
+	uninstallRehearseNotRun: "Not rehearsed yet: click \"Rehearse uninstall\" first; the real uninstall stays disabled until a rehearsal passes.",
+	uninstallRehearsePassHint: "Rehearsal passed: you can now confirm the uninstall (target and cascade scope are locked).",
+	uninstallRehearseStale: "The uninstall target or cascade option changed, so the previous rehearsal result is void: rehearse again.",
+	uninstallRehearseUnsupported: "This host does not support uninstall rehearsal (no modUninstallRehearse / modUninstallRehearseStatus RPC): \"Confirm uninstall\" is disabled for safety; upgrade the host and try again.",
+	uninstallRehearseTimeout: "Uninstall rehearsal timed out (still running after 6 minutes); retry later or check the rehearsal log.",
+	uninstallRehearsePhaseRunning: "running…",
+	uninstallRehearsePhaseUninstall: "Isolated uninstall",
+	uninstallRehearsePhaseDone: "Done",
+	uninstallRehearseLog: "Show rehearsal log",
+	uninstallRehearseElapsed: "elapsed",
 	// —— Operation history ——
 	history: "History",
 	historyTitle: "Operation history",
@@ -6120,6 +6452,8 @@ function RescueDockPanel({ api, t, hostForm }) {
 				restartHarness={api.restartHarness}
 				uninstallPackages={api.uninstallPackages}
 				uninstallPreview={api.uninstallPreview}
+				modUninstallRehearse={api.modUninstallRehearse}
+				modUninstallRehearseStatus={api.modUninstallRehearseStatus}
 				getRescueConfig={api.getRescueConfig}
 				setRescueConfig={api.setRescueConfig}
 				getDownloadConfig={api.getDownloadConfig}
@@ -6583,6 +6917,8 @@ function DesktopDelegatedPanel({ api, t }) {
 					packageName={uninstallTarget}
 					preview={api.uninstallPreview}
 					uninstall={api.uninstallPackages}
+					rehearse={typeof api.modUninstallRehearse === "function" ? api.modUninstallRehearse : undefined}
+					rehearseStatus={typeof api.modUninstallRehearseStatus === "function" ? api.modUninstallRehearseStatus : undefined}
 					t={t}
 					onDone={(changed) => {
 						setUninstallTarget(null);
@@ -6972,7 +7308,23 @@ async function apply(ctx) {
 			/** 能力探测：预演 RPC 是否齐备（页面据此决定「预演并更新」还是退回直更 + 明说原因）。 */
 			modShadowTestSupport: () => (typeof scope.remote?.pluginManagerPro?.modShadowTest === "function" && typeof scope.remote?.pluginManagerPro?.modShadowTestStatus === "function"
 				? { available: true, reason: null }
-				: { available: false, reason: "当前宿主没有预演 RPC（modShadowTest），已跳过预演直接更新；升级宿主后可用「预演并更新」。" })
+				: { available: false, reason: "当前宿主没有预演 RPC（modShadowTest），已跳过预演直接更新；升级宿主后可用「预演并更新」。" }),
+			// —— 1.3.2（用户 2026-12-31）：把隔离预演推广到卸载 ——
+			// 契约：modUninstallRehearse(packageName, options{cascade}) 启动（返回 running 投影），
+			// modUninstallRehearseStatus(packageName) 轮询（与 modShadowTestStatus 同形：state/phase/steps/reason/logTail/warnings…）。
+			// 宿主 remote 描述符把 options 声明成必填参数 → 恒传第二个参数（null 或 { cascade }）。
+			modUninstallRehearse: async (packageName, options) => {
+				if (typeof scope.remote?.pluginManagerPro?.modUninstallRehearse !== "function") throw new Error("当前宿主不支持卸载预演（缺少 modUninstallRehearse RPC），请升级宿主后再试。");
+				return unwrap(await withTimeout(scope.remote.pluginManagerPro.modUninstallRehearse(packageName, options ?? null), "启动卸载预演", 30000));
+			},
+			modUninstallRehearseStatus: async (packageName) => {
+				if (typeof scope.remote?.pluginManagerPro?.modUninstallRehearseStatus !== "function") throw new Error("当前宿主不支持卸载预演状态查询（缺少 modUninstallRehearseStatus RPC），请升级宿主后再试。");
+				return unwrap(await withTimeout(scope.remote.pluginManagerPro.modUninstallRehearseStatus(packageName), "读取卸载预演状态", 20000));
+			},
+			/** 能力探测：卸载预演 RPC 是否齐备（旧宿主没有 → 最终「确认卸载」禁用并明示需升级宿主，绝不静默跳过预演）。 */
+			modUninstallRehearseSupport: () => (typeof scope.remote?.pluginManagerPro?.modUninstallRehearse === "function" && typeof scope.remote?.pluginManagerPro?.modUninstallRehearseStatus === "function"
+				? { available: true, reason: null }
+				: { available: false, reason: "当前宿主不支持卸载预演（缺少 modUninstallRehearse / modUninstallRehearseStatus RPC）：已禁用确认卸载，请升级宿主后再试。" })
 		};
 		// 1.3.1-rc.2：只在宿主以 agent-sessions-* 拒绝真正写入后弹出选择，纯读/预览不打扰用户。
 		const sessionGate = createAgentSessionGate({
@@ -7428,4 +7780,4 @@ async function apply(ctx) {
 	};
 }
 
-export { PluginManagerTab, PluginManagerProPage, DesktopDelegatedPanel, RescueDockPanel, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, shouldTakeOverPluginPage, detectModernPluginSlots, pluginSlotChildren, safeSlotInject, safeRenderSlot, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT };
+export { PluginManagerTab, UninstallFlow, PluginManagerProPage, DesktopDelegatedPanel, RescueDockPanel, MarketPanel, OfficialPluginsPanel, SettingsEntryPanel, SelfUpdateDialog, ShadowUpdateDialog, apply, inject, entryInstalled, configSurfacesFor, sectionKeyOfEntry, shouldDebounceSearch, shouldTakeOverPluginPage, detectModernPluginSlots, pluginSlotChildren, safeSlotInject, safeRenderSlot, SEARCH_DEBOUNCE_MS, VISIBLE_ROWS_INITIAL, VISIBLE_ROWS_STEP, NARROW_PANEL_WIDTH, WIDE_ROW_LAYOUT, NARROW_ROW_LAYOUT };

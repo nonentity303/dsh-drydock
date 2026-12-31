@@ -91,7 +91,7 @@ import {
 	emptyWatchdogState, isOwnLauncherOwner, normalizeWatchdogState, watchdogStatus
 } from "../lib/watchdog.mjs";
 // 1.1.0：官方 bundle 目录（三分区）+ 核心组件判定，与 3080 管理台同源（不再两页各算一套）。
-import { DRYDOCK_LOCKED_CORE_PACKAGES, FALLBACK_HIDDEN_BUNDLES, bundleNameOf, classifyBundle, isEngineProvidedBundle, officialCatalog } from "../lib/bundles-official.mjs";
+import { DRYDOCK_LOCKED_CORE_PACKAGES, FALLBACK_HIDDEN_BUNDLES, FALLBACK_OPTIONAL_BUNDLES, bundleNameOf, classifyBundle, isEngineProvidedBundle, officialCatalog } from "../lib/bundles-official.mjs";
 // 1.1.0：启动配置快照 + 启动前差异告警（对齐 docs/review/DESIGN_1.0.5_启动配置差异感知.md）
 import { captureEngineState, classifyDiff, diffEngineState, engineKeyOf, readBootSnapshot, updateEngineSnapshot, writeBootSnapshot } from "../lib/boot-snapshot.mjs";
 // 1.1.0：首启环境探测（把宿主形态写进 `<DSH_HOME>/.drydock/host-profile.json`，供各进程按形态剥离模块）。
@@ -2487,6 +2487,9 @@ const BUNDLES_BACKUP_KEEP = 5;
  * 取值顺序：启动时 `refreshOfficialCatalog()` 尽力动态 import 官方包；拿不到就用静态回落副本（并记来源）。
  */
 let OFFICIAL_HIDDEN = new Set(FALLBACK_HIDDEN_BUNDLES);
+// 1.3.2（issue #28）：官方 OPTIONAL_BUNDLES（0.3.0-rc.5 为 19 个）同样由全局 DSH 安装目录供给；
+// 未传/空集时用静态回落副本（与 isEngineProvidedBundle 的默认口径一致）。
+let OFFICIAL_OPTIONAL = new Set(FALLBACK_OPTIONAL_BUNDLES);
 let OFFICIAL_META = { source: "fallback", reason: "尚未加载官方目录（使用静态回落副本）" };
 
 /** 启动时刷新一次官方目录（失败不抛：兜底页不能因为读不到官方包就打不开）。 */
@@ -2495,6 +2498,8 @@ async function refreshOfficialCatalog() {
 		const catalog = await officialCatalog();
 		const hidden = catalog?.hidden instanceof Set ? catalog.hidden : new Set(Array.isArray(catalog?.hidden) ? catalog.hidden : []);
 		if (hidden.size > 0) OFFICIAL_HIDDEN = hidden;
+		const optional = catalog?.optional instanceof Set ? catalog.optional : new Set(Array.isArray(catalog?.optional) ? catalog.optional : []);
+		if (optional.size > 0) OFFICIAL_OPTIONAL = optional;
 		OFFICIAL_META = { source: catalog?.source === "official" ? "official" : "fallback", reason: catalog?.reason ?? null };
 	} catch (error) {
 		OFFICIAL_META = { source: "fallback", reason: `动态 import 官方目录失败：${error instanceof Error ? error.message : String(error)}` };
@@ -2521,7 +2526,7 @@ function isCoreBundle(name) {
  *   - `disabled` 装但没声明 → 引擎不加载（3080 那一侧现在也补了只读行）
  *   - `dangling` 声明了但没装 → 引擎加载报错（两页都该标红）
  */
-function classifyProfileBundles(manifest, { hiddenSet = OFFICIAL_HIDDEN } = {}) {
+function classifyProfileBundles(manifest, { hiddenSet = OFFICIAL_HIDDEN, optionalSet = OFFICIAL_OPTIONAL } = {}) {
 	const declared = Array.isArray(manifest?.dsh?.profile?.bundles) ? manifest.dsh.profile.bundles : [];
 	const deps = manifest?.dependencies ?? {};
 	const installed = Object.keys(deps);
@@ -2532,8 +2537,9 @@ function classifyProfileBundles(manifest, { hiddenSet = OFFICIAL_HIDDEN } = {}) 
 		const isDeclared = declared.includes(raw);
 		const origin = inDeps ? "user" : "builtin";
 		const section = classifyBundle(name, { coreSet: DRYDOCK_LOCKED_CORE_PACKAGES, protectedSet: null, hiddenSet, origin });
-		// 引擎自带的 bundle（core / hidden）本来就不在 dependencies 里 —— 不能因此判成悬空。
-		const provided = isEngineProvidedBundle(name, { hiddenSet });
+		// 引擎自带的 bundle（core / hidden / 官方 optional）本来就不在 dependencies 里 —— 不能因此判成悬空。
+		// 1.3.2（issue #28）：官方 optional 集也纳入了 isEngineProvidedBundle（否则 3 个官方可选包被标 dangling）。
+		const provided = isEngineProvidedBundle(name, { hiddenSet, optionalSet });
 		rows.push({
 			name,
 			enabled: isDeclared,
@@ -2670,7 +2676,7 @@ function listBundles(profile) {
 	return {
 		ok: true,
 		profile,
-		catalog: { source: OFFICIAL_META.source, reason: OFFICIAL_META.reason, hiddenCount: OFFICIAL_HIDDEN.size },
+		catalog: { source: OFFICIAL_META.source, reason: OFFICIAL_META.reason, hiddenCount: OFFICIAL_HIDDEN.size, optionalCount: OFFICIAL_OPTIONAL.size },
 		// 1.1.0（DESIGN_1.0.5）：最近一次"启动前发现配置变了"的记录，供兜底页展示（没有则为 null）
 		bootDiff: readBootSnapshot({ profileDir: profile })?.lastDiff ?? null,
 		// 兼容旧客户端/页面：继续给 name / enabled / core；新增字段供页面显示状态与分区
