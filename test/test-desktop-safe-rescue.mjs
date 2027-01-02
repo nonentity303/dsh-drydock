@@ -299,7 +299,10 @@ const backupsOf = (dir) => readdirSync(dir).filter((name) => name.includes('.res
   }), {entries: []})
   try {
     await h.host.dd.ready
-    writeManifest(h.dir, ['@deepseek-ai/dsh-base'], {'@deepseek-ai/dsh-base': '0.3.0-rc.5'})
+    // 夹具用必然不可解析的假 bundle：不要用 @deepseek-ai/dsh-base —— 开发机全局 DSH 若自带 dsh-base（如 0.3.0-rc.5），
+    // verifyProfileNow 会通过 npm 全局根把它判为可解析 → before.issues=[]，本段就测不到 management-required 分支
+    // （基线 c399441 / 3771b16 在带全局 DSH 的本机上都因此失败）。官方 setBundleEnabled 仍返回 management-required 桩。
+    writeManifest(h.dir, ['dd-locked-bundle'], {'dd-locked-bundle': '1.0.0'})
     const beforeManifest = read(h.dir, 'package.json')
     const beforePatch = read(h.dir, 'cordis.patch.yml')
     const r = await h.rpc('fixProfile')

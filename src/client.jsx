@@ -4,7 +4,7 @@ import { PolicyStatus } from "./dd13-status.jsx";
 import * as React from "react";
 import { createAgentSessionGate, runWithAgentSessionGate } from "./agent-session-gate.mjs";
 import { DRYDOCK_README_URL, DRYDOCK_REPO_URL, MARKET_PROMO_DISMISSED, MARKET_PROMO_STORAGE_KEY, marketLinkForItem } from "../lib/market-links.mjs";
-import { sectionKeyOfEntry, buildModSections, nextExpandedCard, entryStatusOf, repositoryLinkForCard, repositoryLinkFor } from "./mod-cards.mjs";
+import { sectionKeyOfEntry, buildModSections, groupModCards, nextExpandedCard, entryStatusOf, repositoryLinkForCard, repositoryLinkFor } from "./mod-cards.mjs";
 const { useEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
 
 /**
@@ -103,10 +103,54 @@ function sleepVisible(ms, aliveRef) {
 }
 
 /**
+ * 卸载预演轮询的等待：预演已经在宿主启动后，页面隐藏只能影响视觉动画，不能冻结结论回流。
+ * 与 sleepVisible 不同，这里始终按真实时间到点（不扣减隐藏时间）；页面恢复可见时立即结束等待，
+ * 让调用方马上补一拍 rehearseStatus。仍然每 250ms 检查 aliveRef，取消/切换目标能尽快退出。
+ */
+function sleepRehearsalPoll(ms, aliveRef) {
+	return new Promise((resolve) => {
+		const total = Math.max(0, Number(ms) || 0);
+		const until = Date.now() + total;
+		let timer = null;
+		let done = false;
+		const doc = typeof document !== "undefined" ? document : null;
+		const finish = () => {
+			if (done) return;
+			done = true;
+			if (timer !== null) clearTimeout(timer);
+			timer = null;
+			if (doc && typeof doc.removeEventListener === "function") {
+				try { doc.removeEventListener("visibilitychange", onVisibility); } catch { /* 非浏览器测试桩 */ }
+			}
+			resolve();
+		};
+		const onVisibility = () => {
+			if (done) return;
+			if (aliveRef && aliveRef.current === false) { finish(); return; }
+			// 恢复可见立即唤醒；进入隐藏不结束，普通定时仍按真实时间推进。
+			if (!isPageHidden()) finish();
+		};
+		if (total <= 0 || (aliveRef && aliveRef.current === false)) { finish(); return; }
+		if (doc && typeof doc.addEventListener === "function") {
+			try { doc.addEventListener("visibilitychange", onVisibility); } catch { /* 非浏览器测试桩 */ }
+		}
+		const step = () => {
+			timer = null;
+			if (done) return;
+			if (aliveRef && aliveRef.current === false) { finish(); return; }
+			const remaining = until - Date.now();
+			if (remaining <= 0) { finish(); return; }
+			timer = setTimeout(step, Math.min(250, remaining));
+		};
+		timer = setTimeout(step, Math.min(250, total));
+	});
+}
+
+/**
  * 单拍状态 RPC 失败重试：最多重试 3 次，退避 300/600/1200ms（总等待有上限），
  * 全部失败才把最后一次错误抛出（调用方据此进入可重试终态）。
  */
-async function pollRpcWithRetry(fn, aliveRef) {
+async function pollRpcWithRetry(fn, aliveRef, waitFn = sleepVisible) {
 	let lastError = null;
 	for (let attempt = 0; attempt <= POLL_RETRY_DELAYS_MS.length; attempt += 1) {
 		if (aliveRef && aliveRef.current === false) {
@@ -119,7 +163,7 @@ async function pollRpcWithRetry(fn, aliveRef) {
 		} catch (error) {
 			lastError = error;
 			if (attempt >= POLL_RETRY_DELAYS_MS.length) break;
-			await sleepVisible(POLL_RETRY_DELAYS_MS[attempt], aliveRef);
+			await waitFn(POLL_RETRY_DELAYS_MS[attempt], aliveRef);
 		}
 	}
 	throw lastError;
@@ -298,6 +342,12 @@ const EMPTY_CONFIG_SOURCE = Object.freeze({
 const EMPTY_ITEMS = Object.freeze([]);
 const EMPTY_ITEMS_SOURCE = Object.freeze({
 	getSnapshot: () => EMPTY_ITEMS,
+	subscribe: () => () => {}
+});
+// 1.3.2：摘要语言订阅源的空实现 —— 无槽位 locale（单测 / 设置入口）时 useSyncExternalStore 仍须有稳定引用。
+const EMPTY_LOCALE_SNAPSHOT = Object.freeze({ active: "", locales: EMPTY_ITEMS, revision: 0 });
+const EMPTY_LOCALE_SOURCE = Object.freeze({
+	getSnapshot: () => EMPTY_LOCALE_SNAPSHOT,
 	subscribe: () => () => {}
 });
 
@@ -569,7 +619,7 @@ const NARROW_ROW_LAYOUT = {
 	status: { display: "inline-flex", alignItems: "center", gap: 5, flex: "none", width: 64, fontSize: 12 }
 };
 
-function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, modUninstallRehearse, modUninstallRehearseStatus, getUpdateConfig, setUpdateConfig, hostForm, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, modernSlots = false, allowThirdPartySlots = true, onOpenMarket }) {
+function PluginManagerTab({ list, refresh, setEnabled, update, setSources, resetToggles, diagnose, quarantine, repairHarness, restartHarness, uninstallPackages, uninstallPreview, operationHistory, undoOperation, setSourceOverride, scenarioList, scenarioSave, scenarioUpdate, scenarioDelete, scenarioApply, getRescueConfig, setRescueConfig, getDownloadConfig, checkDownloads, updateBrowser, verifyProfile, fixProfile, marketSearch, marketInstall, marketRehearse, marketRehearseStatus, marketCommitInstall, marketRehearseSupport, selfUpdateStatus, selfUpdatePrepare, selfUpdateDecide, selfUpdateTest, selfUpdateTestStatus, updateProgress, modShadowTest, modShadowTestStatus, modShadowTestSupport, modUninstallRehearse, modUninstallRehearseStatus, getUpdateConfig, setUpdateConfig, hostForm, t, embedded = false, onlyUpdatable = false, renderSlot, configSurfaces, modernSlots = false, allowThirdPartySlots = true, onOpenMarket, localeRuntime }) {
 	// 面板宽度自适应：半屏 / 小窗 / 缩放时切窄布局（见 NARROW_ROW_LAYOUT 的注释）。
 	// 用回调 ref 而非 useRef：section 要等 list() 回来才挂载，节点变化必须能重新触发观察。
 	const [panelNode, setPanelNode] = useState(null);
@@ -638,6 +688,23 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	);
 	const canRenderSurfaces = typeof renderSlot === "function";
 
+	// 1.3.2（用户反馈：摘要不跟随系统语言）—— 订阅官方 LocaleRuntime 的 revision；切换语言即重算卡片摘要。
+	// 没有 localeRuntime（旧夹具 / 设置入口 / 旧宿主）时用空源；摘要回退到 description / descriptionFull 旧语义。
+	const localeSource = useMemo(() => {
+		if (localeRuntime === null || localeRuntime === undefined
+			|| typeof localeRuntime.getSnapshot !== "function" || typeof localeRuntime.subscribe !== "function") return EMPTY_LOCALE_SOURCE;
+		return {
+			getSnapshot: () => localeRuntime.getSnapshot(),
+			subscribe: (listener) => localeRuntime.subscribe(listener)
+		};
+	}, [localeRuntime]);
+	const localeSnapshot = useSyncExternalStore(localeSource.subscribe, localeSource.getSnapshot, localeSource.getSnapshot);
+	const summaryLocale = typeof localeSnapshot?.active === "string" ? localeSnapshot.active : "";
+	const resolveSummaryLocaleText = useMemo(() => {
+		if (localeRuntime && typeof localeRuntime.resolveText === "function") return (value) => localeRuntime.resolveText(value);
+		return undefined;
+	}, [localeRuntime]);
+
 	// 1.2.5（P1-8）：卸载统一清场 —— 停掉所有托管轮询/后台监视、清零散定时器与 rAF，
 	// 并解除「等待下载落盘」的 Promise（否则 updateOne 会永远挂起）。
 	useEffect(() => () => {
@@ -686,23 +753,35 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		return () => clearTimeout(timer);
 	}, [query, filterQuery]);
 
-	// 1.3.2（用户 2026-12-31）：mod 卡片 —— 同一 packageName 的多个子包/条目聚合为一张卡片，
-	// 在聚合之前先按 entry 过滤（搜索命中任一子条目就保留整张卡）；归属分区取组内重要性最高者（core > builtin > user）。
+	// 1.3.2（用户 2026-12-31）：mod 卡片 —— 用户安装 bundle 的全部子条目聚合为一张卡片（真实子包 packageName 各不相同），
+	// 主包缺失时退回 packageName；来源筛选按主条目、搜索命中任一子条目即保留整张卡。
 	// 卡片当前展开的折叠菜单（手风琴：同一时刻最多一张卡展开；null = 全部收起）。
 	const [openCards, setOpenCards] = useState({});
+	// 1.3.2（用户 2026-12-31）：详情里的 mod 摘要默认只预览 3 行，按卡片单独控制展开/收起。
+	const [expandedSummaries, setExpandedSummaries] = useState({});
 	const sections = useMemo(() => {
 		if (state.status !== "ready") return [];
 		return buildModSections(state.snapshot.entries, {
 			query: filterQuery,
 			originFilter,
-			onlyUpdatable: onlyUpdatable || onlyUpdatableSelf
+			onlyUpdatable: onlyUpdatable || onlyUpdatableSelf,
+			locale: summaryLocale,
+			resolveText: resolveSummaryLocaleText
 		});
-	}, [filterQuery, originFilter, state.snapshot?.entries, onlyUpdatable, onlyUpdatableSelf]);
+	}, [filterQuery, originFilter, state.snapshot?.entries, onlyUpdatable, onlyUpdatableSelf, summaryLocale, localeSnapshot, resolveSummaryLocaleText]);
 
 	/** 新一次操作 / 列表刷新 / 筛选变化 / 切分区 → 自动收起当前展开的卡片菜单（手风琴）。 */
-	const collapseCardMenu = () => setOpenCards((current) => (Object.keys(current).length === 0 ? current : {}));
+	const collapseCardMenu = () => {
+		setOpenCards((current) => (Object.keys(current).length === 0 ? current : {}));
+		setExpandedSummaries((current) => (Object.keys(current).length === 0 ? current : {}));
+	};
 	/** 折叠菜单开关：点同一张卡的按钮 = toggle；点另一张卡 = 自动收起原来那张、展开新卡。 */
-	const toggleCardMenu = (key) => setOpenCards((current) => (current[key] === true ? {} : { [key]: true }));
+	const toggleCardMenu = (key) => {
+		setOpenCards((current) => (current[key] === true ? {} : { [key]: true }));
+		setExpandedSummaries((current) => (Object.keys(current).length === 0 ? current : {}));
+	};
+	/** 摘要的展开/收起互不影响卡片详情本身；收起详情或切换卡片时恢复默认的 3 行预览。 */
+	const toggleSummaryExpanded = (key) => setExpandedSummaries((current) => (current[key] === true ? {} : { [key]: true }));
 
 	/**
 	 * A4：窗口重置 —— 搜索词（防抖后的 filterQuery）/ 来源筛选 / 仅可更新变化时，各分区回到首屏 VISIBLE_ROWS_INITIAL 行。
@@ -718,6 +797,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 	/** 1.3.2：列表刷新 / 重新加载（快照引用变化）或筛选条件、页签变化 → 自动收起卡片折叠菜单（手风琴同时最多一张）。 */
 	useEffect(() => {
 		setOpenCards((current) => (Object.keys(current).length === 0 ? current : {}));
+		setExpandedSummaries((current) => (Object.keys(current).length === 0 ? current : {}));
 		setOpenConfig((current) => (current === null ? current : null));
 	}, [state.snapshot, filterQuery, originFilter, onlyUpdatable, onlyUpdatableSelf]);
 
@@ -729,16 +809,18 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 		}));
 	};
 
-	/** 来源统计（chips 数量）。 */
+	/** 来源统计（chips 数量，按卡片计：壁纸引擎的 10 个 bundle 行只算一张用户插件卡，不按子包重复计数）。 */
 	const originCounts = useMemo(() => {
-		if (state.status !== "ready") return { builtin: 0, user: 0 };
+		if (state.status !== "ready") return { all: 0, builtin: 0, user: 0 };
+		let all = 0;
 		let builtin = 0;
 		let user = 0;
-		for (const entry of state.snapshot.entries) {
-			if (entry.origin === "user") user += 1;
+		for (const card of groupModCards(state.snapshot.entries)) {
+			all += 1;
+			if (card.primary?.origin === "user") user += 1;
 			else builtin += 1;
 		}
-		return { builtin, user };
+		return { all, builtin, user };
 	}, [state.snapshot?.entries]);
 
 	/**
@@ -1561,7 +1643,7 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 				<span style={{ fontSize: 12, color: "var(--dsw-alias-label-tertiary)", fontWeight: 600 }}>{t("originLegend")}:</span>
 				<button type="button" onClick={() => setOriginFilter("all")}
 					style={{ ...chipStyle, ...(originFilter === "all" ? chipOnStyle : null) }}>
-					{t("originAll")} ({state.snapshot.entries.length})
+					{t("originAll")} ({originCounts.all})
 				</button>
 				<button type="button" onClick={() => setOriginFilter("builtin")}
 					style={{ ...chipStyle, ...(originFilter === "builtin" ? chipOnStyle : null) }}>
@@ -1714,10 +1796,15 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 										const updating = busy === `update:${entry.packageName}` || busy === "update:all";
 										const canUpdate = entry.needsUpdate === true && entry.managed && !updating;
 										const menuOpen = openCards[card.key] === true;
+										const summaryExpanded = expandedSummaries[card.key] === true;
+										// 只有完整摘要比**同一界面语言**的短简介更丰富时才需要展开按钮；
+										// 短摘要 / 内置简介 / 旧宿主不显示无效死按钮（不能拿英文 summary 与中文短简介比较）。
+										const summaryHasMore = card.summary !== "" && card.summary !== card.summaryShort;
 										const repoLink = repositoryLinkForCard(card);
 										// 卸载按钮：原 rescueUninstall 仅 entry.origin==="user" 显示；卡片聚合后只要主条目是用户来源、或组内有用户条目就允许从折叠菜单发起（以 packageName 为卸载目标）。
 										const canUninstallCard = entry.origin === "user" || card.entries.some((item) => item.origin === "user");
 										const menuId = `mod-card-menu-${card.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+										const summaryTextId = `mod-card-summary-text-${card.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 										return (
 											<li key={card.key} data-mod-card={card.key} data-mod-card-section={entrySection} data-mod-card-count={card.total} data-mod-card-open={menuOpen ? "true" : "false"} style={{
 												display: "block",
@@ -1879,9 +1966,23 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 											{menuOpen ? (
 												<div id={menuId} data-mod-card-menu={card.key} style={{ marginTop: 9, borderTop: "1px solid var(--dsw-alias-border-l2)", paddingTop: 9, display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
 													{/* 摘要 */}
-													<div data-mod-card-summary={card.key} style={{ fontSize: 12, lineHeight: "18px", color: "var(--dsw-alias-label-secondary)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-														<span style={{ color: "var(--dsw-alias-label-primary)", fontWeight: 600, marginRight: 6 }}>{t("modCardSummary")}</span>
-														{card.summary !== "" ? card.summary : t("modCardNoSummary")}
+													<div data-mod-card-summary={card.key} data-mod-card-summary-expanded={summaryExpanded ? "true" : "false"} style={{ fontSize: 12, lineHeight: "18px", color: "var(--dsw-alias-label-secondary)", minWidth: 0 }}>
+														<div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2, flexWrap: "wrap" }}>
+															<span style={{ color: "var(--dsw-alias-label-primary)", fontWeight: 600 }}>{t("modCardSummary")}</span>
+															{summaryHasMore ? (
+																<button type="button" data-mod-card-summary-toggle={card.key}
+																	aria-expanded={summaryExpanded}
+																	aria-controls={summaryTextId}
+																	onClick={() => toggleSummaryExpanded(card.key)}
+																	title={summaryExpanded ? t("modCardSummaryCollapseHint") : t("modCardSummaryExpandHint")}
+																	style={{ ...buttonStyle, flex: "none", fontSize: 11, fontWeight: 600, padding: "1px 7px", whiteSpace: "nowrap" }}>
+																	{summaryExpanded ? `${t("modCardSummaryCollapse")} ▴` : `${t("modCardSummaryExpand")} ▾`}
+																</button>
+															) : null}
+														</div>
+														<div id={summaryTextId} data-mod-card-summary-text={card.key} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: summaryExpanded ? "none" : "54px", overflow: summaryExpanded ? "visible" : "hidden" }}>
+															{card.summary !== "" ? card.summary : t("modCardNoSummary")}
+														</div>
 													</div>
 													{/* 子包包名：列出每个子条目 moduleName / configId + 版本 / 状态 + 该子条目的全部操作 */}
 													<ul data-mod-card-subpackages={card.key} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
@@ -1902,7 +2003,8 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 															return (
 																<li key={member.entryId} data-entry-row="1" data-mod-subpackage={member.entryId} data-mod-subpackage-name={member.moduleName ?? member.configId} data-mod-subpackage-package={member.packageName ?? ""} style={{ border: "1px solid var(--dsw-alias-border-l2)", borderRadius: 8, background: "var(--dsw-alias-bg-layer-2)", padding: "7px 9px", minWidth: 0 }}>
 																	<div data-entry-row-flex style={{ ...layout.row, flexWrap: "wrap", rowGap: 6 }}>
-																		{member.managed && member.needsUpdate === true && card.total > 1 ? (
+																		{/* 仅可更新过滤后主包可能不在可见成员里（primary 仍是 canonical 主包）→ 唯一成员也要给勾选框 */}
+																		{member.managed && member.needsUpdate === true && (card.total > 1 || member.entryId !== entry.entryId) ? (
 																			<input
 																				type="checkbox"
 																				checked={selected.has(member.packageName)}
@@ -1938,9 +2040,15 @@ function PluginManagerTab({ list, refresh, setEnabled, update, setSources, reset
 																				{member.origin === "user" ? (
 																					<span title={t("originUserHint")} style={{ flex: "none", fontSize: 11, padding: "2px 8px", borderRadius: 999, border: "1px solid var(--dsw-alias-state-business-primary, #4f8cff)", color: "var(--dsw-alias-state-business-primary, #4f8cff)", whiteSpace: "nowrap" }}>{t("originUser")}</span>
 																				) : null}
-																				<span style={{ flex: "none", fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999, border: `1px solid ${NECESSITY_META[memberSection]?.color ?? COLORS.yellow}`, color: NECESSITY_META[memberSection]?.color ?? COLORS.yellow }}>
-																					{t(memberSection === "core" ? "badgeCore" : memberSection === "builtin" ? "badgeBuiltin" : "badgeUser")}
-																				</span>
+																				{member.bundleName === card.key && member.entryId !== entry.entryId ? (
+																					<span title={t("modSubpackageHint")} style={{ flex: "none", fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999, border: "1px solid var(--dsw-alias-border-l2)", color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap" }}>
+																						{t("badgeSubpackage")}
+																					</span>
+																				) : (
+																					<span style={{ flex: "none", fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999, border: `1px solid ${NECESSITY_META[memberSection]?.color ?? COLORS.yellow}`, color: NECESSITY_META[memberSection]?.color ?? COLORS.yellow }}>
+																						{t(memberSection === "core" ? "badgeCore" : memberSection === "builtin" ? "badgeBuiltin" : "badgeUser")}
+																					</span>
+																				)}
 																				{member.protected ? (
 																					<span title={member.protectionReason} style={{ flex: "none", fontSize: 12, opacity: 0.75, cursor: "help" }}>🔒</span>
 																				) : null}
@@ -2563,7 +2671,10 @@ function UninstallFlow({ packageName, preview, uninstall, rehearse, rehearseStat
 		}
 		const myRun = runIdRef.current + 1;
 		runIdRef.current = myRun;
-		setRehearsal({ phase: "running", result: { state: "running", phase: "prepare", steps: [], logs: [], logTail: "" }, message: null, error: null, startedAt: Date.now() });
+		// 预算从点击这一刻按真实时间计（不是「可见时间」，也不是启动 RPC 返回后才起算）。
+		const startedAt = Date.now();
+		const deadline = startedAt + 360000;
+		setRehearsal({ phase: "running", result: { state: "running", phase: "prepare", steps: [], logs: [], logTail: "" }, message: null, error: null, startedAt });
 		setElapsedTick(0);
 		const alive = () => flowAlive.current && runIdRef.current === myRun;
 		try {
@@ -2571,11 +2682,11 @@ function UninstallFlow({ packageName, preview, uninstall, rehearse, rehearseStat
 			if (!alive()) return;
 			setRehearsal((prev) => (prev.phase !== "running" ? prev : { ...prev, result: current }));
 			// 与 ShadowUpdateDialog 同口径的轮询：1.5s 一拍，单拍带退避重试，最多 6 分钟（宿主侧默认 6 分钟预算）。
-			const deadline = Date.now() + 360000;
 			while (current?.state === "running" && Date.now() < deadline && alive()) {
-				await sleepVisible(1500, { get current() { return alive(); } });
+				// 隐藏页不能被 sleepVisible 无限冻结：按真实 deadline 等待，恢复可见立刻补拍。
+				await sleepRehearsalPoll(Math.min(1500, Math.max(0, deadline - Date.now())), { get current() { return alive(); } });
 				if (!alive()) return;
-				current = await pollRpcWithRetry(() => rehearseStatus(packageName), { get current() { return alive(); } });
+				current = await pollRpcWithRetry(() => rehearseStatus(packageName), { get current() { return alive(); } }, sleepRehearsalPoll);
 				if (!alive()) return;
 				setRehearsal((prev) => (prev.phase !== "running" ? prev : { ...prev, result: current }));
 			}
@@ -5312,6 +5423,8 @@ const zh = {
 	badgeBuiltin: "内置",
 	necessityUser: "用户插件",
 	badgeUser: "用户",
+	badgeSubpackage: "子包",
+	modSubpackageHint: "随所属 bundle 一起安装的子包 / 组件；此处的开关只影响本条目",
 	recommendedTag: "推荐",
 	recommendedTagHint: "推荐加装：管理器建议安装的第三方增强插件",
 	managerBadge: "管理器",
@@ -5614,6 +5727,10 @@ const zh = {
 	modCardChildren: "{n} 个子包",
 	modCardSummary: "摘要",
 	modCardNoSummary: "（无摘要）",
+	modCardSummaryExpand: "展开摘要",
+	modCardSummaryCollapse: "收起摘要",
+	modCardSummaryExpandHint: "展开完整摘要（点击后显示全部内容）",
+	modCardSummaryCollapseHint: "收起摘要（恢复三行预览）",
 	modCardSubpackages: "子包 / 条目（{n}）",
 	modCardSourceLabel: "自选更新源",
 	modCardRepo: "仓库",
@@ -5622,7 +5739,7 @@ const zh = {
 	modCardRepoNpmHint: "该条目没有提供仓库地址，在新标签页打开 npm 包页",
 	modCardUpdateBadge: "{n} 项可更新",
 	modCardMerged: "跨分区合并",
-	modCardMergedHint: "同一插件的条目分布在多个分区（核心 / 内置 / 用户），已合并到本卡片，按重要性最高的分区展示",
+	modCardMergedHint: "同一插件聚合的子条目来自不同分区（核心 / 内置 / 用户）；卡片归属跟随主包所在分区",
 	// —— 1.3.2：卸载预演（把隔离预演推广到卸载）——
 	uninstallRehearseTitle: "卸载预演",
 	uninstallRehearseIntro: "先在隔离目录与临时端口还原当前 profile 的依赖集并执行一次移除与校验（全程不碰当前引擎）；通过后才会出现并启用「确认卸载」。",
@@ -5825,6 +5942,8 @@ const en = {
 	badgeBuiltin: "Built-in",
 	necessityUser: "User plugins",
 	badgeUser: "User",
+	badgeSubpackage: "Sub-package",
+	modSubpackageHint: "A sub-package / component installed with its bundle; this switch affects only this row",
 	recommendedTag: "Recommended",
 	recommendedTagHint: "Recommended add-on: a third-party enhancement plugin suggested by the manager",
 	managerBadge: "Manager",
@@ -6127,6 +6246,10 @@ const en = {
 	modCardChildren: "{n} sub-packages",
 	modCardSummary: "Summary",
 	modCardNoSummary: "(no summary)",
+	modCardSummaryExpand: "Show summary",
+	modCardSummaryCollapse: "Hide summary",
+	modCardSummaryExpandHint: "Show the full summary",
+	modCardSummaryCollapseHint: "Hide the summary and restore the three-line preview",
 	modCardSubpackages: "Sub-packages / entries ({n})",
 	modCardSourceLabel: "Update source",
 	modCardRepo: "Repository",
@@ -6135,7 +6258,7 @@ const en = {
 	modCardRepoNpmHint: "This entry provides no repository URL; open the npm package page in a new tab",
 	modCardUpdateBadge: "{n} updatable",
 	modCardMerged: "Merged across sections",
-	modCardMergedHint: "Entries of this plugin are spread across sections (core / builtin / user); they are merged into this card and shown under the highest-priority section",
+	modCardMergedHint: "Sub-entries of this plugin span multiple sections (core / builtin / user); the card stays with the main package's section",
 	// —— 1.3.2: uninstall rehearsal (extend the isolated rehearsal to uninstall) ——
 	uninstallRehearseTitle: "Uninstall rehearsal",
 	uninstallRehearseIntro: "First restores this profile's dependencies in an isolated directory and temporary port, then removes the target and verifies the result (the live engine is untouched). \"Confirm uninstall\" only becomes available after the rehearsal passes.",
@@ -7505,6 +7628,8 @@ async function apply(ctx) {
 		const pagePropsInjected = () => ({
 			...api,
 			t,
+			// 1.3.2：摘要按当前 DSH 界面语言解析 + 订阅切换（scope.locale.getSnapshot/subscribe/resolveText）。
+			localeRuntime: scope.locale,
 			officialApi: engineRemote.api,
 			officialItemsSource,
 			modernSlots,

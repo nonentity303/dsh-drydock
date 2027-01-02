@@ -8,7 +8,7 @@
 
 ![dsh](https://img.shields.io/badge/dsh-0.1.7%20~%200.2.x%20%2B%200.3.0--rc.x-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) [![dsh-plugin](https://img.shields.io/badge/dsh-plugin-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
-**本页对应版本：1.3.2-rc.3**（已发布预发布，npm `next`）。社区插件，非 DSH 官方包；npm 包名 `dsh-drydock`。线上通道以三个实时徽章为准（`latest` = 1.3.1、`next` = 1.3.2-rc.3）。
+**本页对应版本：1.3.2**（正式版，2027-01-02 发布到 `latest`；包含桌面 0.3 委托、Web 全部插件卡片 / 卸载预演与三项 P1 回归修复。预发布通道仍为 `1.3.2-rc.3`，旧 `desktop` 通道为 `1.2.3-desktop.1`；线上实际状态以三个实时徽章为准）。社区插件，非 DSH 官方包；npm 包名 `dsh-drydock`。
 
 ## 能力总览
 
@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | **独立救援工具链** | 3081 启动器 / 兜底页与 3082 备份守护独立于引擎；引擎起不来也能检查、修复、启停。 | [RESCUE](docs/RESCUE.md) |
 | **更新前预演** | 先在隔离环境把目标包装一遍、起一遍，通过才更新；失败可回滚。**预演不是沙箱：候选代码以当前用户权限运行**。 | [自更新](docs/自更新.md) |
-| **事务化卸载 / 回滚 / 撤销** | 卸载前先给影响预览并备份，失败自动回滚；操作历史可一键撤销，启停组合可存为场景。 | [USAGE](docs/USAGE.md) |
+| **事务化卸载 / 回滚 / 撤销** | 卸载前先给影响预览，并可在隔离环境预演卸载；备份、失败自动回滚，操作历史可一键撤销，启停组合可存为场景。 | [USAGE](docs/USAGE.md) |
 | **更新源信任模型 + provenance** | registry 权威、自定义源默认兜底；http 源明确标风险；下载目录安装必须对得上内容摘要与 provenance。 | [SECURITY](docs/SECURITY.md) |
 | **3081 兜底页 + 看门狗** | 引擎挂了也能启停 / 更新 / 卸载；连续 2 次不健康自动拉起，你手动停止时它不插手。 | [USAGE](docs/USAGE.md) |
 | **运维内核** | `doctor` 查宿主、兼容门禁与要重放的补丁；`verify` 产出 30 天有效证据。 | [兼容门禁](docs/兼容门禁-reviewed-hosts.md) · [补丁清点](docs/补丁清点与升级.md) |
@@ -31,23 +31,23 @@
 
 ```sh
 # 当前正式版；显式版本号可避开新发布包的 24 小时冷静期
-dsh plugin --profile web add dsh-drydock@1.3.1
+dsh plugin --profile web add dsh-drydock@1.3.2
 dsh web
 ```
 
-想试预发布，用 `@next`（当前 `1.3.2-rc.3`，已发布；也可显式写 `@1.3.2-rc.3`）。
+想试预发布，用 `@next`（当前 `1.3.2-rc.3`，已发布；也可显式写 `@1.3.2-rc.3`）。1.3.2 是当前正式版；刚发布时可用显式版本号避开 pnpm 的 24 小时新版本冷静期。
 
 ### DSH Desktop
 
 先启动一次桌面版以初始化 profile，再从系统托盘**完全退出**；用桌面安装目录自带的 CLI（全局 `dsh` 会拒绝 `--profile desktop`），安装后重新打开桌面版。
 
 ```powershell
-# DSH 0.3 Desktop 当前用 next（1.3.2-rc.3）；安装目录不同就改第一行
+# DSH 0.3 Desktop 使用已包含官方委托的正式版 1.3.2；安装目录不同就改第一行
 $dshCli = "C:\dsh\resources\runtime\cli\bin\dsh.cmd"
-& $dshCli plugin --profile desktop add dsh-drydock@1.3.2-rc.3
+& $dshCli plugin --profile desktop add dsh-drydock@1.3.2
 ```
 
-**选版本与离线包**：DSH 0.3 桌面的官方委托从 1.3.2-rc.1 起；`latest` 1.3.1 主要验证 Web，旧 `desktop` 通道（1.2.3-desktop.1）不含 DSH 0.3。离线 `.tgz` 从 [GitHub Releases](https://github.com/nonentity303/dsh-drydock/releases) 取对应版本。完整对照见 [版本适配](docs/版本适配.md)。
+**选版本与离线包**：DSH 0.3 桌面的官方委托从 1.3.2-rc.1 起，当前正式版 1.3.2 已继承；旧 `desktop` 通道（1.2.3-desktop.1）不含 DSH 0.3。离线 `.tgz` 从 [GitHub Releases](https://github.com/nonentity303/dsh-drydock/releases) 取对应版本。完整对照见 [版本适配](docs/版本适配.md)。
 
 ## 文档导航
 

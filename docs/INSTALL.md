@@ -1,11 +1,13 @@
 # 安装 / 更新 / 卸载 / 回退（docs/INSTALL.md）
 
+> **状态注记（2027-01-02）**：1.3.2 正式版已发布到 npm `latest`。下文仍出现的 r2/r4/r5、最终候选或旧候选指纹为发布前历史记录；当前安装命令 `dsh plugin --profile web add dsh-drydock@1.3.2`。
+
 **先看四件事**：这份文档只讲安装、升级、回退与卸载；怎么用看 [USAGE](USAGE.md) 或 [桌面版指南](桌面版.md)，环境和安全见 [COMPATIBILITY](COMPATIBILITY.md) / [SECURITY](SECURITY.md)。
 
-- **当前版本**：`1.3.2-rc.3` 已发布为 npm `next` 预发布（GitHub Pre-release）；npm 上 `latest` = 1.3.1、`next` = 1.3.2-rc.3、`desktop` = 1.2.3-desktop.1。实时通道以 `npm view dsh-drydock dist-tags` 为准。
-- **选版本**：Web 正式版装 `@1.3.1`。DSH 0.3 桌面的官方委托自 `1.3.2-rc.1` 起，当前用 `@next`（1.3.2-rc.3）；**不要用旧的 `@desktop` 通道（停在 1.2.3-desktop.1，不含 0.3）**。`latest` 1.3.1 的 0.3 适配主要验证 Web。
-- **DSH 0.3 要先有适配版**：DSH 0.3.0-rc.1 起由 drydock 1.3.0+ 适配；1.2.x 会被 0.3 宿主跳过。Web/引擎先装 `latest` 1.3.1，0.3 桌面委托用 `next` 1.3.2-rc.3（1.3.2-rc.1 起），再升引擎。DSH 0.3 自身还要求 Node `^24.22.3 || >=26.13.1`。
-- **桌面实测进度**：rc.3 新增能力在 0.3.0-rc.5 隔离桌面实测；真实 Electron 已做关键路径人工验收（5 个独立配置页入口 + 卸载影响预览后取消，未覆盖全部写操作）。升级前清单见 [FAQ](FAQ.md)「0.3 升级前检查清单」。
+- **当前版本**：`1.3.2` **正式版，2027-01-02 已发布到 npm `latest`**；Web 与 DSH 0.3 桌面均可显式安装 `dsh-drydock@1.3.2`。`next` 仍是 `1.3.2-rc.3`，旧 `desktop` 通道停在 `1.2.3-desktop.1`。实时通道以 `npm view dsh-drydock dist-tags` 为准。
+- **选版本**：Web 正式版装 `@1.3.2`。DSH 0.3 桌面的官方委托自 `1.3.2-rc.1` 起并由正式版继承；**不要用旧的 `@desktop` 通道（停在 1.2.3-desktop.1，不含 0.3）**。
+- **DSH 0.3 要先有适配版**：DSH 0.3.0-rc.1 起由 drydock 1.3.0+ 适配；1.2.x 会被 0.3 宿主跳过。Web/引擎与 0.3 桌面都可用正式版 1.3.2。DSH 0.3 自身还要求 Node `^24.22.3 || >=26.13.1`。
+- **桌面实测进度**：rc.3 新增能力在 0.3.0-rc.5 隔离桌面实测；真实 Electron 已做关键路径人工验收（5 个独立配置页入口 + 卸载影响预览后取消，未覆盖全部写操作）。1.3.2 正式版的新增减项在隔离 Web / Firefox 实机、卸载预演、真实卸载与 Windows 回归中验证；详见 [1.3.2 发布说明](releases/1.3.2.md)。升级前清单见 [FAQ](FAQ.md)「0.3 升级前检查清单」。
 
 ## 一、推荐方式：用 `dsh plugin` 装进 profile
 

@@ -1,6 +1,8 @@
 # 使用说明：管理台 / 事务化卸载 / 下载 / 市场 / 兜底页（docs/USAGE.md）
 
-> 适用范围：本手册主要讲 **Web 管理台与兜底页**；当前 Web 正式通道 `latest` = 1.3.1，`next` 预发布 = 1.3.2-rc.3（已发布）。桌面委托页另有 [桌面版指南](桌面版.md)（官方可选包、撤销、场景）；安装见 [INSTALL.md](INSTALL.md)，救援见 [RESCUE.md](RESCUE.md)，安全边界见 [SECURITY.md](SECURITY.md)。部分截图来自早期 Web 版本，图注保留了拍摄时间。
+> **状态注记（2027-01-02）**：1.3.2 正式版已发布到 npm `latest`。下文仍出现的 r4/r5、最终候选、`latest = 1.3.1` 或 855491 B 旧指纹等为发布前的历史候选记录，非最终发布物；当前通道与最终构建见 [1.3.2 发布说明](releases/1.3.2.md)。
+
+> 适用范围：本手册主要讲 **Web 管理台与兜底页**；当前工作版本 `1.3.2` **正式版 1.3.2（2027-01-02 已发布到 latest）**；线上 Web 正式通道 `latest` = 1.3.1，`next` 预发布 = 1.3.2-rc.3（已发布）。1.3.2 新增「全部插件」页 mod 卡片 / 折叠菜单与卸载隔离预演（L1 单测通过；r4 定向 `test-mod-cards-ui` 111/111、`test-mod-cards` 16/16、`test-mod-bundle-owners` 10/10、`test-launcher-identity` 12/12 通过（r5 仅 README 文本更新、代码相同）（A 搜索含 `descriptionFull`、B `summaryHasMore` 才显示摘要按钮已收紧）；r4 全量 `npm test` 103 段 EXIT=0（286s，2027-01-01 16:00:39–16:05:26，5858 行，全链到底；r5 仅 README 文本更新、代码/测试字节相同）；过渡候选 r2 的 321s 全量与 25/25 隔离 / gate-check 证据仅历史，不是最终；隔离实测发现并修复卸载预演误传 install-only 参数；旧 `0a9f` / r2(4d1f) 均被替代；r5 最终候选 855491 B / 86 files / SHA-256 `012D3CF6…` 已完成本地验收（未安装到 live 3081））。桌面委托页另有 [桌面版指南](桌面版.md)（官方可选包、撤销、场景）；安装见 [INSTALL.md](INSTALL.md)，救援见 [RESCUE.md](RESCUE.md)，安全边界见 [SECURITY.md](SECURITY.md)。部分截图来自早期 Web 版本，图注保留了拍摄时间。
 
 ## 一、载体一览
 
@@ -40,7 +42,7 @@
 ### 2.2 页签
 
 - **官方内置（可选）**：引擎自带、默认未启用的组合包一键启用 / 停用 + 版本豁免
-- **全部插件**：插件清单（见分区模型）
+- **全部插件**：按用户安装的 bundle 归属聚合的卡片清单（同一 bundle 的子条目一张卡，见 §2.2.1 与分区模型）
 - **插件市场**：按关键词搜 npm 上的 DSH 插件，一键安装（见 §5）
 - **操作与场景**：事务化卸载与影响预览、**卸载前体检**、操作历史一键撤销、场景方案
 - **维护**：更新源与刷新、启动前自检、救援中心入口、下载目录
@@ -48,6 +50,15 @@
 行内操作：启停开关（写前自动备份）、市场详情、卸载（卸载前体检预览）、配置页（运行时 slot 注册的插件）。
 
 第三方配置入口有落点：插件行内一行摘要，展开即是它自己的完整配置卡片（`plugins.row.config` / `plugins.bundle.config` 槽位）；未注册槽位的插件不会出现空按钮。
+
+### 2.2.1 mod 卡片与折叠菜单（1.3.2 起）
+
+- 「全部插件」按**用户安装的 bundle 归属**聚合，不再按 packageName 硬拼：host 只读 `dsh.profile.bundles ∩ profile.dependencies` 的用户 bundle，从磁盘上它的 `dsh.bundle.patch` 顶层 `insert` 行建立 entry → bundle 归属（entry 投影上的 `bundleName`）；不运行期调用 `listBundles`。patch 只接受 bundle 目录内的相对路径（绝对路径、`..` 越界、realpath 符号链接越界都拒绝）；同 id 同 name 跨 bundle 视为歧义、不归属；host 缓存签名含依赖规格、bundle `package.json` 与各声明 patch 的 `mtimeMs:size`（缺失 / 非法也记入），原地改 patch 也会失效。取不到归属（旧宿主、解析失败、core / builtin）时退回按 packageName 聚合。子包的真实 packageName 往往各不相同，也会归进同一张 bundle 卡。
+- **子包**：子包按真实 profile 依赖仍是 builtin origin，但非主包成员在菜单里带「子包」徽章（提示「随所属 bundle 一起安装；此处的开关只影响本条目」）。卡片的分区、来源筛选与来源计数按**主条目（primary）**判定（主条目优先与 bundle 同名的包）；同一 bundle 的多条目只算一张卡。
+- 卡片表层只放关键信息、状态、启停开关与「展开详情」；向下展开的折叠菜单里是摘要、子包包名、每个子条目的启停 / 预演更新 / 市场详情 / 配置槽位、自选更新源（auto / npm / github / local / builtin）、仓库链接与卸载。
+- **摘要预览**：菜单里的 mod 摘要默认只预览 **3 行（54px，超出隐藏）**；仅当 `card.summary !== "" && card.summary !== entry.description`（`summaryHasMore`）时才有独立的「展开摘要 ▾ / 收起摘要 ▴」按钮（`aria-expanded`、`aria-controls` 指向摘要正文，带 `data-mod-card-summary-toggle`）——完整短摘要 / 内置简介 / 旧宿主无完整全文不显示无效按钮。展开后不受高度限制（`maxHeight:none`）显示完整摘要——完整全文来自宿主投影的 `descriptionFull`（不截断；`description` 仍是 80 字短简介）；旧宿主 / 旧快照没有 `descriptionFull` 时回退短 `description`；再点「收起摘要」、收起详情、切换卡片、执行操作或筛选 / 刷新后恢复三行预览。
+- 手风琴：同时只展开一张卡，点另一张自动折叠；执行任何操作（启停、换源、预演更新、卸载、配置入口）、快照变化或切换搜索 / 来源 / 仅可更新筛选时自动收起。
+- 搜索命中任一成员（configId / description / **descriptionFull** / moduleName / packageName / bundleName）时保留整张卡——**80 字短简介之后的全文词也能搜到整卡**；「仅可更新」按条目裁剪，只显示 managed 且 needsUpdate 的成员（卡片可能只剩部分成员或整卡不出现）；但卡片的 primary、分区、摘要与来源仍按裁剪前 bundle 卡的 canonical 主条目（只裁剪 entries / total 等可见成员），只剩一个可见可更新成员时也有自己的勾选框。仓库链接只接受 http(s)，无仓库时回退 npm 包页。
 
 ### 2.3 管理器自身的禁用与卸载（统一口径）
 
@@ -58,6 +69,7 @@
 ## 三、事务化卸载、历史与场景
 
 - **卸载影响预览**：卸载前展示「影响范围」——依赖该包的已安装插件（`dependencies` / `peerDependencies` 反向图）、将移除的插件条目、将清理的开关行、bundles 声明。
+- **卸载隔离预演（1.3.2 起）**：确认卸载前先在隔离环境按**同一移除计划（含级联展开）**装依赖 → `dsh plugin remove` → 清理隔离 profile 的依赖 / bundles / patch → 后置条件检查 → 启隔离引擎到就绪。通过才启用确认按钮；通过记录 10 分钟内有效，宿主重启后失效。只动隔离目录，不碰当前 profile、不杀当前引擎。Web 与桌面委托共用这道硬闸门；旧宿主缺该 RPC 时显示不支持并禁用确认，不静默直卸。管理器自身不走预演。
 - **事务化卸载**：备份 `package.json` + `cordis.patch.yml`（`.rescue-bak-*`）→ `pnpm remove` + 清理补丁条目 + 移除 bundles / 开关行 → 逐项验证 → **任何失败自动回滚**；Windows 文件锁残留目录登记 `pendingRemovals`，下次启动自动清理。
 - **加固（1.0）**：`pnpm remove` 超时或进程状态不明时**不**盲目回滚——标记「未知」请人工确认，避免把半删状态变成更坏状态；EBUSY 引导（引擎运行中且目标启用时拒绝硬删，提示「先禁用 → 重启引擎 → 再操作」）。
 - **卸载报告**：自检结果、清理开关行数、级联卸载包、残留列表；支持级联卸载依赖它的可卸载包。

@@ -119,6 +119,9 @@ await check("A1 ② host selfUpdateStatus() 不再调用 CLI、耗时 < 50ms", a
 			reflect: { provide: () => {} }
 		};
 		const svc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 50, preheat: false });
+		// 1.3.2：host 的 currentVersion 已固定取当前加载模块的 manifest（真实为仓库 1.3.2）。
+		// 这里只验证「状态计算不 spawn CLI」的性能契约，用实例级覆盖模拟该模块的已装版本。
+		svc.selfInstalledVersion = () => "1.1.3";
 		let cliCalls = 0;
 		svc.runSelfUpdateCli = async () => {
 			cliCalls += 1;
@@ -162,6 +165,7 @@ await check("A1 ④ host 按首启画像的形态裁决 canApply（desktop 形�
 			reflect: { provide: () => {} }
 		};
 		const svc = new PluginManagerPro(ctx, { protectedEntries: [], settleTimeoutMs: 50, preheat: false });
+		svc.selfInstalledVersion = () => "1.1.3";
 		const desktop = await svc.selfUpdateStatus();
 		if (desktop?.pending?.targetVersion !== "1.1.4") throw new Error(`desktop：pending=${JSON.stringify(desktop?.pending)}`);
 		if (desktop?.canApply !== false) throw new Error(`desktop：canApply=${desktop?.canApply}（桌面形态不得给「现在升级」）`);

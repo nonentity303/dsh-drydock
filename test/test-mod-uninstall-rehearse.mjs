@@ -177,7 +177,9 @@ console.log("== 2. 真实 runShadowBoot 卸载预演（假进程/假 fsx） ==")
 	const addCall = calls.find((c) => c.args.includes("add") && c.args.includes("plugin"));
 	ok(!!addCall && addCall.args.includes("--os") && addCall.args.includes("--cpu") && addCall.args.includes("--prefer-offline"), "安装参数带平台裁剪 --os/--cpu 与 --prefer-offline（issue #29）");
 	const removeCall = calls.find((c) => c.args.includes("remove") && c.args.includes("plugin"));
-	ok(!!removeCall && removeCall.args.includes("pkg-a") && removeCall.args.includes("--prefer-offline"), "remove 调用只移除目标包并带隔离参数");
+	ok(!!removeCall && removeCall.args.includes("pkg-a"), "remove 调用移除目标包");
+	ok(!!removeCall && removeCall.args.includes("--config.minimumReleaseAge=0") && removeCall.args.some((arg) => arg.startsWith("--config.store-dir=")), "remove 保留隔离 store-dir 与 minimumReleaseAge=0 基础参数");
+	ok(!!removeCall && !removeCall.args.includes("--os") && !removeCall.args.includes("--cpu") && !removeCall.args.includes("--prefer-offline"), "remove 不携带 install 专用 --os/--cpu/--prefer-offline（真实 pnpm remove 不接受这些选项）");
 	ok(!JSON.parse(readFileSync(manifestPath, "utf8")).dependencies["pkg-a"], "隔离清单中 pkg-a 已摘除");
 	ok(!JSON.parse(readFileSync(manifestPath, "utf8")).dsh.profile.bundles.includes("pkg-a"), "隔离 bundles 中 pkg-a 已摘除");
 	ok(!readFileSync(patchPath, "utf8").includes("pkg-a"), "隔离 patch 中 pkg-a 开关行已清理");

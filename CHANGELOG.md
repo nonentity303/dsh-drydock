@@ -12,6 +12,35 @@
 
 > 尚未发布的改动不在本文件；开发中的版本号见 `package.json` 的 `version`（发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
+## [1.3.2] - 2027-01-02
+
+> `dsh-drydock@1.3.2` 是 1.3.x 桌面功能主干的正式版，发布到 npm `latest` 并作为 GitHub Release 的稳定版。它在继承 `1.3.2-rc.1`～`1.3.2-rc.3` 的官方桌面委托能力之上，补齐 issue #28/#29 的修复与部分安装加速、Web「全部插件」的 bundle 卡片与折叠菜单、卸载隔离预演，以及隐藏标签预演收敛、管理器自身版本口径、场景撤销持久性三项修复。`market` 仍不开放，留待 1.3.3。
+
+### Changed · 变更
+
+- **委托面板**：drydock 自有侧边栏入口进入官方 `pluginManager` 委托面板，保留官方「插件」页。桌面 `mode=delegated` 下启停、更新、隔离、安装、卸载、官方可选包与版本豁免交由官方执行；`local` / `engine` / `market` 仍不开放。
+- **安装、自更新与安全救援**：`inspectInstall` 只读检查，`installBundle` / `cancelInstall` 走委托；自更新先隔离预演，再经官方 `updateBundle`；`fixProfile` / `repairHarness` 只通过官方修复路径，`restartHarness` 只给出手动重启指引。
+- **操作历史、撤销与场景**：委托面板提供官方可选包、操作与场景页签。可撤销启停、隔离、官方 bundle 开关、安装、卸载、更新与场景应用；场景保存在 drydock 侧车，应用前预览，确认后逐条走官方 `setPluginEnabled`。详细边界见 [1.3.2-rc.3 发布说明](1.3.2-rc.3.md)。
+- **按用户安装的 bundle 聚合卡片**：从磁盘读取已声明的用户 bundle 及其 `dsh.bundle.patch` 顶层 `insert` 行，建立 entry → bundle 归属；不依赖运行期 `listBundles`。bundle patch 只允许包内相对路径，跨 bundle 的歧义归属不猜测；取不到归属时回退按 packageName 聚合。子包保持各自 origin，显示「子包」徽章；分区、来源计数和摘要取 canonical 主条目。
+- **向下展开与手风琴**：卡片菜单展示摘要、子包包名、逐条目的启停 / 更新预演 / 市场详情 / 配置槽位 / 自选更新源 / 仓库链接 / 卸载。同一时间只展开一张卡；操作、快照变更或切换筛选后自动收起。
+- **摘要跟随界面语言、支持全文**：摘要按宿主当前 locale 读取包内官方 `locale/<lang>.json`，切换语言即时重渲染。默认显示三行（54px）预览；仅当完整摘要确实比短简介更丰富时显示展开按钮，展开可读全文。搜索覆盖各语言摘要及 `descriptionFull`；「仅可更新」不改变卡片的 canonical 主条目、分区或摘要。
+- **隔离卸载预演**：Web 增加 `modUninstallRehearse` / `modUninstallRehearseStatus`，桌面委托也接入同一通过记录。预演在隔离目录按真实卸载的移除计划执行：装依赖、运行 `dsh plugin remove`、清理隔离 profile 的依赖 / bundles / patch、自检并验证可启动；通过才解锁确认卸载，记录 10 分钟有效且计划变化即失效。管理器自身不经此预演。
+- **隐藏标签也能收敛**：卸载预演在前台切到后台时仍按真实截止时间轮询终态；主页保持正常时显示「预演中…」，宿主已通过则回到前台立即可确认；取消后重新打开必须重新预演。
+- **管理器自身版本**：自身版本以当前 profile 已安装的权威 manifest 为准，不受 registry 旧 latest 或缓存影响；刷新 / 切标签保持 `1.3.2`，隔离预演默认目标为当前版本。
+- **场景撤销真实落盘**：撤销后回读 desired 配置与历史侧车，确认真实回退才标成功；Web 失败不标已撤销、桌面委托只有实际 changed 才标成功，重载后状态一致。
+- **预演与卸载参数分离**：隔离 `remove` 只带 `--config.store-dir` 与 `--config.minimumReleaseAge=0`；`--os/--cpu/--prefer-offline` 只用于 `install` / `add`。
+- **超时回收与恢复**：自更新 worker 与隔离预演超时按进程树结束并等待退出；安装失败、回滚撞锁也恢复引擎；回滚失败如实返回。
+- **陈旧锁、看门狗维护窗口与官方可选包**：`busyState` 解析锁内 PID 判活且不删锁；更新期间写维护意图，让看门狗在窗口内让路；官方可选包不再误报为声明缺失。
+- **3081 启动器**：`/rescue` 慢启动沿用调用方的 `waitMs`（默认 90s）；回收旧启动器前校验命令行中的脚本、端口与 profile，降低 PID 复用误杀面；POSIX 与 `--uninstall` 路径的残余风险见「已知限制」。
+- **安装加速（issue #29 部分）**：安装 / 回滚 / 隔离预演使用 `--config.minimumReleaseAge=0`、平台裁剪与 `--prefer-offline`；未加 `--offline`、`--trust-lockfile` 或 `--ignore-scripts`。
+- **兼容口径**：Node `>=22.12.0`；DSH `>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`。
+- **发布物**：最终修复源码树的 `npm pack` tgz（文件名 `dsh-drydock-1.3.2.tgz`，86 files）；以 CI `verify` 打包、`publish` 上传的同一 sha256/512 为准。`lib/index.js` = `E6BE8A52A2DD84E28E03AA3895608FE5879C3A58B3E4DA476D8C7D4D6731FEE9`（454077 B）；`lib/client.js` = `983586571FF6940D4B397E1181D447D58B75112EC4A29003233392D140CC3D2A`（310577 B）。这些是接管 r4/r5 的最终 P1 修复构建，不再是 r5 的旧哈希。
+- **三项 P1 回归（最终源码）**：`test/test-regression-a-uninstall-flow.mjs` 44/44、`test/test-regression-b-self-version.mjs` 23/23、`test/test-regression-c-undo.mjs` 59/59；修复前源码上均有可复现的失败断言（B 修复前 11 条失败）。r4 全量 103 段 EXIT=0 是此前快照；最终工作树还改变了源码与测试，以下最终发布门禁/全量结果覆盖最终字节。最终全量链包含 `test-security-provenance.mjs`、`test-downloader.mjs`、`test-ux.mjs`、`test-launcher.mjs`、`test-docs.mjs` 以及其余构建 / 契约 / 集成 / UI / 桌面适配套件；结果见下条。
+- **实测更迭**：Edge 159 隔离 Web 覆盖隐藏预演、取消重开、场景应用/撤销/reload、真实卸载预演与确认，详见 `dev-docs/drydock-1.3.2-追加验收-20270102/报告.md`；Firefox 162.0.2 最终实机 A/B/C 通过、系统常规安装版经交互会话启动，详见 `dev-docs/drydock-1.3.2-firefox补测-20270102/报告.md`。billion-context@0.1.219 只是隔离后置条件测试，不加入发布物依赖。
+- **最终字节验证**：在最终源码树的隔离工作副本执行 `npm ci`、`node build.mjs`（两个 lib 哈希与上列最终哈希一致）与全量 `npm test`：EXIT=0，321.6s，6004 行（含安全溯源、下载、UX、启动器、文档与其余全部套件）；随后 `test/test-docs.mjs` 24/24。版本/发布正文/生成物与 CI 发布门禁结果在发布完成后回填。
+
+> 完整发布说明：[`docs/releases/1.3.2.md`](docs/releases/1.3.2.md)
+
 ## [1.3.2-rc.3] - 2026-12-30（预发布）
 
 > 预发布（已发布 npm `next`）：`dsh-drydock@1.3.2-rc.3`，semver 低于正式版 `1.3.2`；只投 npm `next`。`latest` 仍为已发布的 `1.3.1`，`desktop` 通道仍为 `1.2.3-desktop.1`。引擎范围不变：`>=0.1.7-rc.2 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0`。装法：`dsh plugin --profile web add dsh-drydock@next`（或 `@1.3.2-rc.…

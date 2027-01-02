@@ -5,8 +5,9 @@
  * 原先「按 entry 一行」的渲染会把同一 packageName 的条目拆散在核心 / 内置 / 用户多个分区里。
  * 这里提供：
  *   - sectionKeyOfEntry / sectionRank：分区判定（优先级 core > builtin > user）；
- *   - groupModCards：按 packageName 聚合为一张卡片，取最高优先级分区作为归属分区，选中「主条目」；
- *   - buildModSections：在聚合之前先按 entry 过滤（搜索/来源/仅可更新）；搜索命中任一子条目就保留整张卡；
+ *   - groupModCards：有 bundleName 的条目按**所属 bundle** 聚合（子包的真实 packageName 各不相同），
+ *     否则退回按 packageName 聚合；bundle 卡的主条目优先取主包本身，卡片分区跟随主条目；
+ *   - buildModSections：先做仅可更新裁剪，再聚合成卡片；来源筛选按卡片（主条目来源）做，搜索命中任一子条目就保留整张卡；
  *   - nextExpandedCard：手风琴折叠状态（同一时刻最多一张卡展开；点同一张卡 = toggle）；
  *   - safeExternalUrl / npmPackageUrl / repositoryLinkFor：仓库跳转链接（只允许 http/https，缺仓库时退回 npm 页）。
  */
@@ -39,9 +40,12 @@ export function sectionRank(section) {
 	return typeof rank === "number" ? rank : 99;
 }
 
-/** 卡片的聚合键：同一 packageName 的条目进同一张卡；缺 packageName 的旧夹具退回 moduleName / configId / entryId。 */
+/**
+ * 卡片的聚合键：host 标明了用户 bundle 归属时按 bundleName（子包的真实 packageName 各不相同）；
+ * 否则退回旧规则 packageName（兼容 core/内置与旧夹具）；再缺就 moduleName / configId / entryId。
+ */
 export function modCardKey(entry) {
-	for (const field of ["packageName", "moduleName", "configId", "entryId"]) {
+	for (const field of ["bundleName", "packageName", "moduleName", "configId", "entryId"]) {
 		const value = entry?.[field];
 		if (typeof value === "string" && value.trim() !== "") return value;
 	}
@@ -70,27 +74,96 @@ export function cardStatusOf(entries) {
 	return "disabled";
 }
 
-/** 卡片摘要：主条目的 description 优先，否则取组内第一条非空 description。 */
-export function cardSummaryOf(entries, primary) {
-	const own = typeof primary?.description === "string" ? primary.description.trim() : "";
-	if (own !== "") return primary.description;
-	for (const entry of entries) {
-		if (typeof entry?.description === "string" && entry.description.trim() !== "") return entry.description;
+/** locale 文本 map 必须是非数组的普通对象；任何异常结构都按「没有本地化摘要」处理。 */
+function isLocaleTextMap(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** 取 map 某语言的文本：优先让官方 LocaleRuntime.resolveText（按 active 的 fallback 链）解析；
+ *  没给 resolver 时按 active → 主语言子标签 → en 的同一兜底顺序找。只返回非空字符串。 */
+function localizedTextOf(map, locale, resolveText) {
+	if (!isLocaleTextMap(map)) return "";
+	const active = typeof locale === "string" ? locale.trim().toLowerCase() : "";
+	if (typeof resolveText === "function" && active !== "") {
+		try {
+			const resolved = resolveText(map);
+			if (typeof resolved === "string" && resolved.trim() !== "") return resolved;
+		} catch { /* 旧 runtime / 坏 map：退回内置候选链 */ }
+	}
+	const candidates = [];
+	if (active !== "") {
+		candidates.push(active);
+		const primary = active.split("-")[0];
+		if (primary !== active) candidates.push(primary);
+	}
+	if (!candidates.includes("en")) candidates.push("en");
+	for (const key of candidates) {
+		const text = map[key];
+		if (typeof text === "string" && text.trim() !== "") return text;
 	}
 	return "";
 }
 
 /**
- * 把（已过滤的）条目按 packageName 聚合为卡片。
- *  - 归属分区 = 组内条目里重要性最高者（core > builtin > user）；跨分区分组的条目也收进同一张卡；
- *  - 主条目 = 组内第一个属于归属分区的条目（没有则取组内第一条），用于卡片表层的名称 / 开关 / 版本；
+ * 条目的可展开摘要：有 locale 时先取 descriptionFullByLocale（按当前界面语言），再取旧 descriptionFull；
+ * 旧宿主没有 locale map / descriptionFull 时退回 description。返回值永远是字符串（不把 map 交给 React）。
+ */
+function summaryOfEntry(entry, options = {}) {
+	const active = typeof options.locale === "string" ? options.locale.trim() : "";
+	if (active !== "") {
+		const localizedFull = localizedTextOf(entry?.descriptionFullByLocale, active, options.resolveText);
+		if (localizedFull !== "") return localizedFull;
+	}
+	if (typeof entry?.descriptionFull === "string" && entry.descriptionFull.trim() !== "") return entry.descriptionFull;
+	if (active !== "") {
+		const localizedShort = localizedTextOf(entry?.descriptionByLocale, active, options.resolveText);
+		if (localizedShort !== "") return localizedShort;
+	}
+	if (typeof entry?.description === "string" && entry.description.trim() !== "") return entry.description;
+	return "";
+}
+
+/** 与卡片摘要同一语言的「短简介」，供 summaryHasMore（是否需要展开按钮）比较；无 locale 时等同旧 entry.description。 */
+function shortSummaryOfEntry(entry, options = {}) {
+	const active = typeof options.locale === "string" ? options.locale.trim() : "";
+	if (active !== "") {
+		const localizedShort = localizedTextOf(entry?.descriptionByLocale, active, options.resolveText);
+		if (localizedShort !== "") return localizedShort;
+	}
+	return typeof entry?.description === "string" ? entry.description : "";
+}
+
+/** 卡片摘要：主条目的完整摘要优先，否则取组内第一条非空摘要。 */
+export function cardSummaryOf(entries, primary, options = {}) {
+	const own = summaryOfEntry(primary, options);
+	if (own !== "") return own;
+	for (const entry of entries) {
+		const summary = summaryOfEntry(entry, options);
+		if (summary !== "") return summary;
+	}
+	return "";
+}
+
+/** locale map 的所有非空字符串值（用于与界面语言无关的搜索）。 */
+function localizedValues(map) {
+	if (!isLocaleTextMap(map)) return [];
+	return Object.values(map).filter((value) => typeof value === "string" && value.trim() !== "");
+}
+
+/**
+ * 把（已过滤的）条目按 bundleName / packageName 聚合为卡片。
+ *  - bundle 卡：主条目优先 packageName === bundleName 的主包本身；卡片分区跟随主条目
+ *    （例如用户安装壁纸引擎的主包归 user，不能因为子包被 host 标成 builtin 就把整张卡挪到内置）；
+ *  - 非 bundle 卡（core/内置/旧夹具）：归属分区 = 组内条目里重要性最高者（core > builtin > user）；
+ *    主条目 = 组内第一个属于归属分区的条目；
  *  - 卡片顺序 = 组内第一条在输入里出现的顺序（稳定）。
  * @param entries 条目数组
- * @param options { sectionOf?: (entry) => "core"|"builtin"|"user" }
- * @returns [{ key, packageName, section, primary, entries, total, enabledCount, updatableCount, hasUserEntry, hasBuiltinEntry, status, summary, sections }]
+ * @param options { sectionOf?: (entry) => "core"|"builtin"|"user", locale?: string, resolveText?: (map) => string }
+ * @returns [{ key, packageName, section, primary, entries, total, enabledCount, updatableCount, hasUserEntry, hasBuiltinEntry, status, summary, summaryShort, sections }]
  */
 export function groupModCards(entries, options = {}) {
 	const sectionOf = typeof options.sectionOf === "function" ? options.sectionOf : sectionKeyOfEntry;
+	const summaryOptions = { locale: options.locale, resolveText: options.resolveText };
 	const groups = new Map();
 	for (const entry of Array.isArray(entries) ? entries : []) {
 		if (entry === null || entry === undefined) continue;
@@ -104,15 +177,29 @@ export function groupModCards(entries, options = {}) {
 	}
 	const cards = [];
 	for (const [key, bucket] of groups) {
-		let best = null;
+		const isBundleCard = bucket.some((entry) => typeof entry?.bundleName === "string" && entry.bundleName === key);
 		const sections = [];
 		for (const entry of bucket) {
 			const section = sectionOf(entry);
 			if (!sections.includes(section)) sections.push(section);
-			if (best === null || sectionRank(section) < sectionRank(best)) best = section;
 		}
-		const section = best ?? "builtin";
-		const primary = bucket.find((entry) => sectionOf(entry) === section) ?? bucket[0];
+		let primary;
+		let section;
+		if (isBundleCard) {
+			primary = bucket.find((entry) => entry.packageName === key)
+				?? bucket.find((entry) => entry.moduleName === key)
+				?? bucket.find((entry) => entry.configId === key)
+				?? bucket[0];
+			section = sectionOf(primary) ?? "builtin";
+		} else {
+			let best = null;
+			for (const entry of bucket) {
+				const candidate = sectionOf(entry);
+				if (best === null || sectionRank(candidate) < sectionRank(best)) best = candidate;
+			}
+			section = best ?? "builtin";
+			primary = bucket.find((entry) => sectionOf(entry) === section) ?? bucket[0];
+		}
 		const total = bucket.length;
 		const enabledCount = bucket.filter((entry) => entry.enabled === true).length;
 		const updatableCount = bucket.filter((entry) => entry.needsUpdate === true && entry.managed === true).length;
@@ -129,7 +216,9 @@ export function groupModCards(entries, options = {}) {
 			hasUserEntry: bucket.some((entry) => entry.origin === "user"),
 			hasBuiltinEntry: bucket.some((entry) => entry.origin !== "user"),
 			status: cardStatusOf(bucket),
-			summary: cardSummaryOf(bucket, primary)
+			summary: cardSummaryOf(bucket, primary, summaryOptions),
+			// summaryHasMore 与 summary 必须同一语言：英文 summary 不能拿中文短简介比长度。
+			summaryShort: shortSummaryOfEntry(primary, summaryOptions)
 		});
 	}
 	return cards;
@@ -137,8 +226,13 @@ export function groupModCards(entries, options = {}) {
 
 /**
  * 搜索 / 来源 / 仅可更新 过滤 + 聚合。
- * 过滤放在分组之前、按 entry 做（沿用旧规则：configId / description / moduleName 包含关键字）；
- * 搜索命中组内任一子条目 → 该组在来源/可更新过滤后剩下的**全部**条目一起呈现（整张卡保留，不漏掉其它子包）。
+ * - 仅可更新：仍按 entry 裁剪（只有 managed 且 needsUpdate 的条目）；但 bundle 卡的身份不随裁剪漂移 ——
+ *   若主包本身不在可更新子集里，卡的 primary / 分区 / 来源仍取未过滤时那张 bundle 卡的 canonical 主条目
+ *   （否则只剩一个可更新子包时，卡会改叫子包名、换区，originFilter=user 时整卡消失）；
+ * - 来源：按卡片主条目判定（子包的 origin=builtin 不把用户安装的主卡挪进内置筛选项）；
+ * - 搜索：对卡片内任一条目的 configId / description / descriptionFull / 所有语言的 locale 摘要 /
+ *   moduleName / packageName / bundleName 匹配（搜索与界面语言无关：中英关键词都能找），
+ *   命中后保留组内当前可见的**全部**条目（整张卡保留，不漏掉其它子包）。
  * 返回按 core → builtin → user 排序的分区数组（每个分区含 cards 与 entries 扁平列表，便于计数）。
  */
 export function buildModSections(entries, options = {}) {
@@ -147,22 +241,33 @@ export function buildModSections(entries, options = {}) {
 	const query = typeof options.query === "string" ? options.query.trim().toLocaleLowerCase() : "";
 	const originFilter = typeof options.originFilter === "string" ? options.originFilter : "all";
 	const onlyUpdatable = options.onlyUpdatable === true;
-	const eligible = list.filter((entry) => {
-		if (onlyUpdatable && !(entry.needsUpdate === true && entry.managed === true)) return false;
-		if (originFilter !== "all" && entry.origin !== originFilter) return false;
-		return true;
-	});
-	let visible = eligible;
-	if (query !== "") {
-		const hitKeys = new Set();
-		for (const entry of eligible) {
-			const hit = [entry.configId, entry.description, entry.moduleName].some((value) =>
-				String(value ?? "").toLocaleLowerCase().includes(query));
-			if (hit) hitKeys.add(modCardKey(entry));
-		}
-		visible = eligible.filter((entry) => hitKeys.has(modCardKey(entry)));
+	const summaryOptions = { locale: options.locale, resolveText: options.resolveText };
+	let visible = onlyUpdatable
+		? list.filter((entry) => entry.needsUpdate === true && entry.managed === true)
+		: list;
+	let cards = groupModCards(visible, { sectionOf, ...summaryOptions });
+	if (onlyUpdatable) {
+		const canonical = new Map(groupModCards(list, { sectionOf, ...summaryOptions }).map((card) => [card.key, card]));
+		cards = cards.map((card) => {
+			const whole = canonical.get(card.key);
+			const isBundleCard = card.entries.some((entry) => typeof entry?.bundleName === "string" && entry.bundleName === card.key);
+			if (whole === undefined || !isBundleCard || whole.primary === card.primary) return card;
+			return {
+				...card,
+				primary: whole.primary,
+				section: whole.section,
+				summary: cardSummaryOf(card.entries, whole.primary, summaryOptions),
+				summaryShort: shortSummaryOfEntry(whole.primary, summaryOptions)
+			};
+		});
 	}
-	const cards = groupModCards(visible, { sectionOf });
+	if (originFilter !== "all") cards = cards.filter((card) => card.primary?.origin === originFilter);
+	if (query !== "") {
+		cards = cards.filter((card) => card.entries.some((entry) =>
+			[entry.configId, entry.description, entry.descriptionFull, entry.moduleName, entry.packageName, entry.bundleName,
+				...localizedValues(entry.descriptionByLocale), ...localizedValues(entry.descriptionFullByLocale)].some((value) =>
+				String(value ?? "").toLocaleLowerCase().includes(query))));
+	}
 	return MOD_SECTION_ORDER.map((key) => {
 		const inSection = cards.filter((card) => card.section === key);
 		return {

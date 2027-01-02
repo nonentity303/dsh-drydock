@@ -313,8 +313,15 @@ svc.__runShadowBoot = async (options) => ({ ok: true, phase: "done", ms: 1, port
 const unReh = await svc.modUninstallRehearse("dsh-v08-dep", { cascade: true });
 for (let i = 0; i < 400 && svc.uninstallRehearsalStateFor("dsh-v08-dep").state === "running"; i += 1) await sleep(5);
 ok(svc.uninstallRehearsalStateFor("dsh-v08-dep").state === "pass", `1.3.2: 卸载预演经隔离 runner 通过（state=${svc.uninstallRehearsalStateFor("dsh-v08-dep").state} / ${svc.uninstallRehearsalStateFor("dsh-v08-dep").reason ?? ""}）`);
-const unWrongPlan = await svc.uninstallPackages(["dsh-v08-dep"], { cascade: false });
-ok(unWrongPlan.items[0]?.status === "rehearsal-required", "1.3.2: 预演范围（cascade）与实际不一致 → 拒绝");
+// 1.3.2：闸门按「展开后的移除计划」比对（不按 cascade 布尔值）。dsh-v08-dep 没有依赖者，
+// cascade:true/false 的移除计划同样是 [dsh-v08-dep]，拿它演练「范围不符」会被正确放行并消耗 pass → 后续卸载连环 not-managed。
+// 改用有依赖者的 dsh-v08-demo：先白盒登记一条只含 [demo] 的通过记录，再以 cascade:true（实际计划 [demo, dsh-v08-dep]）请求，
+// 必须被拒且不改 profile；随后 dep 的 cascade:true 通过路径保持不变。
+svc.recordUninstallRehearsalPass("dsh-v08-demo", ["dsh-v08-demo"]);
+const unWrongPlan = await svc.uninstallPackages(["dsh-v08-demo"], { cascade: true });
+ok(unWrongPlan.items[0]?.status === "rehearsal-required", `1.3.2: 预演范围（级联展开后）与实际不一致 → 拒绝（实际 ${unWrongPlan.items[0]?.status}）`);
+ok(JSON.parse(readFileSync(join(profileDir, "package.json"), "utf8")).dependencies["dsh-v08-demo"] !== undefined, "1.3.2: 范围不符被拒后 demo 未被卸载");
+svc.consumeUninstallRehearsalPass("dsh-v08-demo");
 const un = await svc.uninstallPackages(["dsh-v08-dep"], { cascade: true });
 svc.__runShadowBoot = savedBootRunner;
 const unItem = un.items[0];

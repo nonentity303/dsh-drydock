@@ -1,5 +1,7 @@
 # 架构（dsh-drydock，原名 dsh-plugin-manager-pro）
 
+> **状态注记（2027-01-02）**：1.3.2 正式版已发布到 npm `latest`；下文候选/history 字样与旧指纹均属发布前记录，最终发布物见 [1.3.2 发布说明](releases/1.3.2.md)。
+
 > 面向读者：想知道「它由哪些进程、文件、槽位组成，边界在哪」的人。
 > 命令与退出码见 [LAUNCHER.md](LAUNCHER.md)；发布与打包见 [RELEASING.md](RELEASING.md)；使用说明见仓库根 [README.md](../README.md)；版本变更见 [CHANGELOG.md](../CHANGELOG.md)。
 >
@@ -191,6 +193,8 @@
 | `lib/index.js` | host 侧：清单/启停、事务化卸载与体检、历史/场景、市场、更新源聚合、`/rescue` 路由 |
 | `lib/remote.js` | Typert 远程契约（客户端 ↔ host 的方法与载荷） |
 | `lib/client.js` | 客户端 bundle（由 `src/client.jsx` 经 `node build.mjs` 打包生成，**不手改**） |
+| `lib/readme-intro.js` | **插件简介提取（1.3.2 摘要全文）**：`extractIntro` / `readmeIntro` 仍是 80 字短简介（+ `…`）；`extractIntroFull` / `readmeIntroFull` / `readmeIntroInfo` 返回不截断全文，short / full 共用同一「文件@mtime」缓存（README zh → `package.json.description` → README.md 同优先级）；host `project` / `list` / `snapshot` 同时投影 `description`（80 字短）与 `descriptionFull`（不截断；旧宿主无该字段） |
+| `lib/bundle-owner-rows.mjs` · `src/mod-cards.mjs` | **1.3.2「全部插件」页 mod 卡片**：`bundle-owner-rows` 只读用户已声明 bundle 的 `dsh.bundle.patch` 顶层 insert 行，按 `configId` / `moduleName` 定 entry → bundle 归属（不运行期调 `listBundles`；`resolveBundlePatchFile` 拒绝对路径、`..` 与 realpath 符号链接越界；同 id 同 name 跨 bundle → `null`；坏文件只退回无归属；host 缓存签名含依赖规格、bundle `package.json` 与各 patch 的 `mtimeMs:size`，缺失 / 非法也记入）；`src/mod-cards.mjs` 是客户端纯函数（`modCardKey` / `groupModCards` / `buildModSections` / 手风琴 / 仓库链接；`onlyUpdatable` 只裁剪可见成员，bundle 卡 canonical primary / section / summary / 来源不漂移），被 `src/client.jsx` import，也可 `node --test` 直接单测；`cardSummaryOf` 优先 `descriptionFull`，缺失 / 空白回退 `description`；`buildModSections` 搜索含 `descriptionFull`；客户端仅 `summaryHasMore`（`card.summary !== "" && card.summary !== entry.description`）时显示摘要按钮（完整短摘要 / 内置简介 / 旧宿主无完整全文不显示） |
 | `lib/preflight.mjs` | standalone 自检/修复/隔离（无引擎依赖） |
 | `lib/uninstall-verify.mjs` | **卸载口径同步（1.2.0）**：3080 host 与 3081 open-boot 共用的后置条件（依赖 / bundles / patch 残留 / 仅新增问题才失败；残留只 warning）+ `pnpmRemoveArgs`（卸载排除 24h 冷静期） |
 | `lib/enginectl.mjs` | 引擎探测/拉起/停止、PID 文件、写接口防护共享件 |
@@ -210,7 +214,7 @@
 | `lib/watchdog.mjs` | **引擎"外灾"看门狗（纯函数）**：连续 N 次不健康才拉起、`intent=stop/restart` 让路、退避与每小时上限、两条身份判据（占 3081 的是不是自己 / 端口主人能不能收养）；由 `bin/open-boot.mjs --supervise` 执行，`test-watchdog.mjs` 用假时钟覆盖 |
 | `lib/bundles-official.mjs` | 官方 bundle 目录（保护集 / 隐藏集 / 模板）：纯函数 + 静态回落副本，host 侧唯一允许新增的静态依赖 |
 | `lib/official-cache.mjs` | **官方内置清单缓存（1.1.5）**：内存 Map + 单飞 + stale-while-revalidate（TTL 60s）+ 写操作后失效；不写盘、不发网络。宿主 `ctx.inject(["pluginManager"])` 注入引擎服务，四条快 RPC（`officialBundles` / `officialBundlesRefresh` / `officialSetBundleEnabled` / `officialSetVersionExemption`）把 UI 与引擎 `listBundles()` 的 ~650ms 隔开 |
-| `lib/shadow-boot.mjs` | **自更新预演（1.1.5）**：隔离 `DSH_HOME` + 临时端口建 profile → 装目标版本 → 起引擎 → 就绪判据 → 停进程树 → 清理；端口守卫（拒绝 3080/3081/33080）与 `~/.dsh` 守卫、`keep` 保留现场、日志脱敏；`drydock-update --test` 与「管理器自身」卡片的「测试」按钮共用 |
+| `lib/shadow-boot.mjs` | **自更新预演（1.1.5）**：隔离 `DSH_HOME` + 临时端口建 profile → 装目标版本 → 起引擎 → 就绪判据 → 停进程树 → 清理；端口守卫（拒绝 3080/3081/33080）与 `~/.dsh` 守卫、`keep` 保留现场、日志脱敏；`drydock-update --test` 与「管理器自身」卡片的「测试」按钮共用。隔离 pnpm 参数分两组：`isolatedPnpmFlags`（store-dir + `minimumReleaseAge=0`，add / remove 共用）与 `isolatedPnpmInstallFlags`（另加 `--os/--cpu/--prefer-offline`，仅 install/add 用） |
 | `lib/diagnostics.mjs` | 离线只读诊断报告（不写盘、不碰锁、不启停进程）；1.2.0 A3 增 `crashAttribution` / `presetDangling`，A1 增 `lastGood` 只读段，E3 增 `backup` 探测段 |
 | `lib/crash-signatures.mjs` | **崩溃归因签名表（1.2.0 A3）**：正式签名每条带脱敏样例与 sha256，`PROVISIONAL` 候选不进 doctor；裸 `ENOENT` 不命中 |
 | `lib/last-good.mjs` + `bin/drydock-last-good.mjs` | **last-good 快照与回滚（1.2.0 A1）**：R1 健康 / R2 稳定窗口 / R3 崩溃签名 / R4 fail-open；`--status` / `--diff` / `--rollback --yes` |

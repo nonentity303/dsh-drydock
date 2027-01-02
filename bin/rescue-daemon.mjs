@@ -162,6 +162,7 @@ CORS 预检（1.1.0 M6）：桌面页带 X-DSH-PM-Token 跨源 fetch 时浏览�
 function parseArgs(argv) {
 	const args = {
 		profile: PROFILE_DEFAULT, port: rescuePortFromEnv(), dsh: "dsh", cwd: null, help: false,
+		waitMs: 90000,
 		unknown: [], usageError: null,
 		trustBackup: null, untrustBackup: null, listBackupTrust: false
 	};
@@ -600,7 +601,9 @@ async function handleApi(pathname, method, req, res, url, ctx = args) {
 		}
 		try {
 			// 带运行期失败条目自动隔离：启动失败 → 解析日志隔离坏条目 → 重试一次
-			const result = await startEngineWithQuarantine({ profileDir: ctx.profile, dshCmd: ctx.dsh, isolateFailedEntries, cwd: ctx.cwd });
+			// 1.3.2 修：ctx.waitMs 未给时用 startEngineWithQuarantine 的默认值；open-boot 挂载时会传
+			// args.waitMs（与首页 boot / 插件页 restart 同一口径，90s），不再让救援口只有 45s。
+			const result = await startEngineWithQuarantine({ profileDir: ctx.profile, dshCmd: ctx.dsh, isolateFailedEntries, cwd: ctx.cwd, waitMs: ctx.waitMs });
 			serverLog(result.ok ? `引擎启动成功：${result.message}` : `引擎启动失败：${result.message}`);
 			json(200, result);
 		} catch (error) {

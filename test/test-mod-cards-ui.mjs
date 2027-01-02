@@ -1,6 +1,6 @@
 // test-mod-cards-ui.mjs — 1.3.2：mod 卡片聚合 / 向下折叠菜单 / 自动折叠 / 卸载预演 UI（jsdom + 真实构建产物 lib/client.js）
 // 覆盖用户 2026-12-31 需求：
-//   ① 同一 packageName 的多个子包跨分区聚合成一张卡片（dsh-plugin-wallpaper-engine 主包 builtin + 子包 user）
+//   ① 同一用户 bundle 的多个真实包名各异的子包按 bundleName 聚合成一张卡片（主包 user、子包随主包安装）
 //   ② 卡片表层有「展开详情」按钮；点击向下展开折叠菜单（位于卡片内部、卡片之后）
 //   ③ 折叠菜单聚合：自选更新源 select / 卸载按钮 / 摘要 / 子包包名（moduleName）/ 仓库跳转链接
 //   ④ 自动折叠：点另一张卡「展开详情」时旧卡自动收起（手风琴，同一时刻最多一张）；开始操作（启停开关/换源/卸载）时自动折叠
@@ -58,16 +58,22 @@ const changeSelect = async (node, value) => {
 	});
 };
 
-// ---------- 快照：dsh-plugin-wallpaper-engine 主包（builtin）+ 3 个子包（user，散落在「用户」分区）----------
+// ---------- 快照：用户安装的 wallpaper bundle —— 主包 user + 2 个真实包名各异的子包（bundleName 相同，随主包安装）----------
 const WALL = "dsh-plugin-wallpaper-engine";
+const baseEntry = (over = {}) => ({
+	entryId: "id", configId: "cfg", moduleName: "pkg", packageName: "pkg", description: "", descriptionFull: "", necessity: "optional",
+	enabled: true, phase: "active", error: null, protected: false, protectionReason: null, archived: false,
+	origin: "builtin", section: "builtin", source: "builtin", sourceOverride: null, installedVersion: "1.5.6",
+	latestVersion: "1.5.6", updateSource: null, needsUpdate: false, managed: false, repositoryUrl: null, ...over
+});
 const snapshot = () => ({
 	profileName: "web",
 	sources: [{ name: "官方源 (npm)", url: "https://registry.npmjs.org", enabled: true, official: true, type: "registry" }],
 	entries: [
-		{ entryId: "w-main", configId: "wallpaper-engine", moduleName: WALL, packageName: WALL, description: "壁纸引擎主包：把 Windows 壁纸渲染到聊天背景", necessity: "recommended", enabled: true, phase: "active", error: null, protected: false, protectionReason: null, archived: false, origin: "builtin", section: "builtin", source: "npm", sourceOverride: null, installedVersion: "1.5.6", latestVersion: "1.5.6", updateSource: "官方源 (npm)", needsUpdate: false, managed: false, repositoryUrl: "git+https://github.com/elysia395/dsh-wallpaper-engine.git" },
-		{ entryId: "w-fx", configId: "wallpaper-engine-fx", moduleName: "dsh-plugin-wallpaper-engine-fx", packageName: WALL, description: "点击拖尾效果", necessity: "optional", enabled: true, phase: "active", error: null, protected: false, protectionReason: null, archived: false, origin: "user", section: "user", source: "npm", sourceOverride: null, installedVersion: "1.5.6", latestVersion: "1.5.6", updateSource: "官方源 (npm)", needsUpdate: false, managed: true },
-		{ entryId: "w-parallax", configId: "wallpaper-engine-parallax", moduleName: "dsh-plugin-wallpaper-engine-parallax", packageName: WALL, description: "视差效果", necessity: "optional", enabled: false, phase: null, error: null, protected: false, protectionReason: null, archived: false, origin: "user", section: "user", source: "npm", sourceOverride: null, installedVersion: "1.5.6", latestVersion: "1.5.6", updateSource: "官方源 (npm)", needsUpdate: false, managed: true },
-		{ entryId: "solo", configId: "free-search", moduleName: "dsh-free-search", packageName: "dsh-free-search", description: "联网搜索插件", necessity: "optional", enabled: true, phase: "active", error: null, protected: false, protectionReason: null, archived: false, origin: "user", section: "user", source: "npm", sourceOverride: null, installedVersion: "1.7.9", latestVersion: "1.8.0", updateSource: "官方源 (npm)", needsUpdate: true, managed: true, repositoryUrl: "https://github.com/nonentity303/dsh-free-search" }
+		baseEntry({ entryId: "w-main", configId: "wallpaper-engine", moduleName: WALL, packageName: WALL, bundleName: WALL, description: "壁纸引擎主包：把 Windows 壁纸渲染到聊天背景。支持视频壁纸、静态壁纸、透明效果…", descriptionFull: "壁纸引擎主包：把 Windows 壁纸渲染到聊天背景。支持视频壁纸、静态壁纸、透明效果与性能节流；展开摘要后可查看全部说明，收起时保留三行预览，以确保很长的 mod 摘要不会挤占其他内容。", necessity: "recommended", origin: "user", section: "user", source: "npm", updateSource: "官方源 (npm)", managed: true, repositoryUrl: "git+https://github.com/elysia395/dsh-wallpaper-engine.git" }),
+		baseEntry({ entryId: "w-fx", configId: "wallpaper-engine-fx", moduleName: `${WALL}-fx`, packageName: `${WALL}-fx`, bundleName: WALL, description: "点击拖尾效果" }),
+		baseEntry({ entryId: "w-parallax", configId: "wallpaper-engine-parallax", moduleName: `${WALL}-parallax`, packageName: `${WALL}-parallax`, bundleName: WALL, description: "视差效果", enabled: false, phase: null }),
+		baseEntry({ entryId: "solo", configId: "free-search", moduleName: "dsh-free-search", packageName: "dsh-free-search", description: "联网搜索插件", origin: "user", section: "user", source: "npm", updateSource: "官方源 (npm)", installedVersion: "1.7.9", latestVersion: "1.8.0", needsUpdate: true, managed: true, repositoryUrl: "https://github.com/nonentity303/dsh-free-search" })
 	]
 });
 const makeApi = (over = {}) => {
@@ -108,10 +114,10 @@ const expandAllSections = async (container) => {
 	const el = document.getElementById("root");
 	await expandAllSections(el);
 	const cards = Array.from(el.querySelectorAll("[data-mod-card]"));
-	ok(cards.length === 2, `4 个 entry（wallpaper 主包 builtin + 2 子包 user + free-search）聚合成 2 张卡（实际 ${cards.length}）`);
+	ok(cards.length === 2, `4 个 entry（wallpaper 主包 user + 2 个独立包名子包 builtin + free-search）聚合成 2 张卡（实际 ${cards.length}）`);
 	const wall = el.querySelector(`[data-mod-card="${WALL}"]`);
-	ok(wall !== null, "wallpaper 卡片按 packageName 聚合存在");
-	ok(wall.getAttribute("data-mod-card-section") === "builtin" && wall.getAttribute("data-mod-card-count") === "3", "跨 builtin/user 的 3 个子包归入 builtin 分区的一张卡");
+	ok(wall !== null, "wallpaper 卡片按 bundleName 聚合存在");
+	ok(wall.getAttribute("data-mod-card-section") === "user" && wall.getAttribute("data-mod-card-count") === "3", "主包 user → 3 条 bundle 行（主包 + 2 个子包）归成 user 分区的一张卡");
 	ok(el.querySelectorAll(`[data-mod-card="${WALL}"]`).length === 1, "wallpaper 卡只出现一次（不因跨分区重复）");
 	ok(el.querySelector('[data-mod-card="dsh-free-search"]') !== null, "另一张卡 = dsh-free-search（user 分区）");
 	ok(wall.getAttribute("data-mod-card-open") === "false", "默认折叠");
@@ -129,10 +135,26 @@ const expandAllSections = async (container) => {
 	ok(menu !== null && wall.contains(menu), "折叠菜单向下弹出在卡片内部（位于卡片表层之后）");
 	ok(menu.getAttribute("data-mod-card-menu") === WALL && toggle.getAttribute("aria-controls") === menu.id, "aria-controls 指向菜单 id");
 	ok(wall.querySelector("[data-mod-card-summary]") !== null && wall.querySelector("[data-mod-card-summary]").textContent.includes("壁纸引擎主包"), "菜单含摘要");
+	const summary = wall.querySelector("[data-mod-card-summary]");
+	const summaryToggle = wall.querySelector("[data-mod-card-summary-toggle]");
+	const summaryText = wall.querySelector("[data-mod-card-summary-text]");
+	ok(summaryToggle !== null && summaryToggle.tagName === "BUTTON" && summaryToggle.getAttribute("aria-expanded") === "false", "摘要默认为三行预览，并有「展开摘要」按钮（aria-expanded=false）");
+	ok(summaryToggle.textContent.includes("modCardSummaryExpand") && summaryToggle.getAttribute("aria-controls") === summaryText.id, "摘要按钮文案 = 展开摘要，aria-controls 指向摘要正文");
+	ok(summary.getAttribute("data-mod-card-summary-expanded") === "false" && summaryText.style.maxHeight === "54px" && summaryText.style.overflow === "hidden", "折叠态只预览三行（54px）并隐藏溢出正文");
+	await click(summaryToggle);
+	await settle(10);
+	ok(summaryToggle.getAttribute("aria-expanded") === "true" && summaryToggle.textContent.includes("modCardSummaryCollapse"), "点「展开摘要」→ aria-expanded=true、按钮变为收起摘要");
+	ok(summary.getAttribute("data-mod-card-summary-expanded") === "true" && summaryText.style.maxHeight === "none" && summaryText.style.overflow === "visible", "展开态解除高度限制，完整显示 mod 摘要");
+	ok(summaryText.textContent.includes("展开摘要后可查看全部说明") && summaryText.textContent.includes("收起时保留三行预览"), "展开态保留完整摘要正文（不是替换成截断文本）");
+	await click(summaryToggle);
+	await settle(10);
+	ok(summaryToggle.getAttribute("aria-expanded") === "false" && summary.getAttribute("data-mod-card-summary-expanded") === "false" && summaryText.style.maxHeight === "54px", "再点摘要按钮 → 恢复三行预览");
 	const sub = wall.querySelectorAll("[data-mod-subpackage]");
 	ok(sub.length === 3, `菜单列出 3 个子包包名（实际 ${sub.length}）`);
 	const modules = Array.from(wall.querySelectorAll("[data-mod-subpackage-module]")).map((n) => n.textContent);
 	ok(modules.includes(WALL) && modules.includes("dsh-plugin-wallpaper-engine-fx") && modules.includes("dsh-plugin-wallpaper-engine-parallax"), "子包包名（moduleName）完整列出");
+	const subBadges = Array.from(sub).filter((n) => n.textContent.includes("badgeSubpackage"));
+	ok(subBadges.length === 2, `展开后两个子包显示「子包」徽章（不误标成内置；实际 ${subBadges.length}）`);
 	ok(wall.querySelector("[data-mod-card-source]") !== null && wall.querySelector("[data-mod-card-source]").tagName === "SELECT", "菜单含自选更新源 select");
 	ok(wall.querySelector("[data-mod-card-uninstall]") !== null && wall.querySelector("[data-mod-card-uninstall]").textContent.includes("rescueUninstall"), "菜单含卸载按钮");
 	const repo = wall.querySelector("[data-mod-repo-link]");
@@ -146,6 +168,9 @@ const expandAllSections = async (container) => {
 	ok(solo.getAttribute("data-mod-card-open") === "true", "点另一张卡 → 新卡展开");
 	ok(wall.getAttribute("data-mod-card-open") === "false" && wall.querySelector("[data-mod-card-menu]") === null, "原卡自动折叠（同一时刻最多一张展开）");
 	ok(el.querySelectorAll("[data-mod-card-menu]").length === 1, "整页只有一张卡展开");
+	const soloSummary = solo.querySelector("[data-mod-card-summary-text]");
+	ok(soloSummary !== null && soloSummary.textContent.includes("联网搜索插件"), "短摘要卡的完整摘要正常显示");
+	ok(solo.querySelector("[data-mod-card-summary-toggle]") === null, "完整短摘要（与短简介相同）不显示无效的「展开摘要」死按钮");
 
 	// 点同一张卡按钮 = toggle 收起
 	await click(solo.querySelector("[data-mod-card-toggle]"));
@@ -393,6 +418,103 @@ const openUninstallFromPage = async ({ noRehearse = false, rehearse = null, rehe
 	ok(flow.calls.rehearse.length === before + 1 && JSON.stringify(flow.calls.rehearse.at(-1)[1]) === JSON.stringify({ cascade: true }), "重新预演带 {cascade:true}");
 	ok(c.querySelector("[data-mod-rehearse-gate='pass']") !== null, "级联预演通过 → 可确认");
 	await act(async () => { flow.root.unmount(); });
+	c.remove();
+}
+
+// ============================================================ ⑥ 1.3.2：摘要跟随当前 DSH 界面语言
+// 用与官方 LocaleRuntime 同形的假 runtime（冻结快照 / subscribe / resolveText）模拟语言切换：
+// 不卸载、不重新 list()，同一张已展开卡片的摘要应从 zh locale meta.description 直接变为 en。
+{
+	const ZH = "把本机 Wallpaper Engine 壁纸带进 DSH 对话界面：Scene / Web 实时渲染、Video 直接播放，还能直接从 Steam 创意工坊下载壁纸，配合液态玻璃、字体、吉祥物与外观预设。";
+	const EN = "Bring your local Wallpaper Engine wallpapers into the DSH chat UI: real-time Scene and Web rendering, direct video playback, plus Steam Workshop downloads — with liquid glass, typography, a mascot and shareable presets.";
+	const short80 = (text) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
+	const localizedSnapshot = () => ({
+		profileName: "web",
+		sources: [{ name: "官方源 (npm)", url: "https://registry.npmjs.org", enabled: true, official: true, type: "registry" }],
+		entries: [
+			baseEntry({
+				entryId: "w-loc-main", configId: "wallpaper-engine", moduleName: WALL, packageName: WALL, bundleName: WALL,
+				description: "旧默认短摘要（不应在本地化快照显示）", descriptionFull: "旧默认完整摘要（不应在本地化快照显示）",
+				descriptionByLocale: { zh: short80(ZH), en: short80(EN) },
+				descriptionFullByLocale: { zh: ZH, en: EN },
+				necessity: "recommended", origin: "user", section: "user", source: "npm", updateSource: "官方源 (npm)", managed: true
+			}),
+			baseEntry({
+				entryId: "w-loc-child", configId: "wallpaper-engine-fx", moduleName: `${WALL}-fx`, packageName: `${WALL}-fx`, bundleName: WALL,
+				description: "子包旧摘要", descriptionFull: "子包旧完整摘要",
+				descriptionByLocale: { zh: "子包中文摘要（本地化）", en: "Child English summary (localized)" },
+				descriptionFullByLocale: { zh: "子包中文摘要（本地化）", en: "Child English summary (localized)" }
+			})
+		]
+	});
+	let localeSnapshot = Object.freeze({ active: "zh", locales: Object.freeze([{ id: "zh", label: "中文" }, { id: "en", label: "English" }]), revision: 0 });
+	const localeListeners = new Set();
+	const localeRuntime = {
+		getSnapshot: () => localeSnapshot,
+		subscribe: (listener) => {
+			localeListeners.add(listener);
+			return () => localeListeners.delete(listener);
+		},
+		// 官方 LocaleRuntime.resolveText：map 按 active 的 fallback 链（内置 zh / en 都是 en 兜底）。此处只需这个子集。
+		resolveText: (text) => {
+			if (typeof text === "string") return text;
+			if (text === null || typeof text !== "object") return undefined;
+			return text[localeSnapshot.active] ?? text.en;
+		}
+	};
+	const switchLocale = async (next) => {
+		await act(async () => {
+			localeSnapshot = Object.freeze({ ...localeSnapshot, active: next, revision: localeSnapshot.revision + 1 });
+			for (const listener of [...localeListeners]) listener();
+		});
+		await settle(10);
+	};
+	let listCalls = 0;
+	const { api } = makeApi({ list: async () => { listCalls += 1; return localizedSnapshot(); } });
+	const c = document.createElement("div");
+	document.body.appendChild(c);
+	const root = createRoot(c);
+	await act(async () => { root.render(React.createElement(PluginManagerTab, { ...api, t, localeRuntime })); });
+	await settle();
+	await expandAllSections(c);
+	const wall = () => c.querySelector(`[data-mod-card="${WALL}"]`);
+	ok(wall() !== null, "语言切换夹具：wallpaper 卡片已渲染");
+	await click(wall().querySelector("[data-mod-card-toggle]"));
+	await settle(10);
+	const summaryText = () => c.querySelector("[data-mod-card-summary-text]");
+	ok(summaryText() !== null && summaryText().textContent.includes("液态玻璃") && summaryText().textContent.includes("外观预设。"),
+		"中文界面（active=zh）：摘要显示官方 locale/zh.json 的中文 meta.description 全文");
+	ok(summaryText().textContent === ZH, "中文摘要逐字等于 locale/zh.json 的 meta.description");
+	ok(!summaryText().textContent.includes("Wallpaper Engine wallpapers") && !summaryText().textContent.includes("旧默认完整摘要"),
+		"中文界面不显示英文 locale 摘要 / 旧英文 package desc");
+	ok(!summaryText().textContent.includes("[object Object]"), "localized map 没有被当作 React child 渲染成 [object Object]");
+	const zhToggle = wall().querySelector("[data-mod-card-summary-toggle]");
+	ok(zhToggle !== null, "中文全文比 80 字短简介长 → 保留有效的「展开摘要」按钮");
+	await click(zhToggle);
+	await settle(10);
+	ok(summaryText().style.maxHeight === "none" && summaryText().textContent.endsWith("外观预设。"), "中文界面展开后显示不截断的中文全文");
+	const beforeSwitch = listCalls;
+	await switchLocale("en");
+	ok(listCalls === beforeSwitch, "切换界面语言不重新调用 list()（无需重载插件/重拉快照）");
+	ok(wall() !== null && wall().getAttribute("data-mod-card-open") === "true", "切换语言不关闭正在查看的卡片");
+	ok(summaryText() !== null && summaryText().textContent.includes("shareable presets") && summaryText().textContent.includes("a mascot"),
+		"切换到英文界面后同一张卡片自动显示 locale/en.json 的英文摘要（无需刷新页面）");
+	ok(summaryText().textContent === EN, "英文摘要逐字等于 locale/en.json 的 meta.description");
+	ok(!summaryText().textContent.includes("液态玻璃") && !summaryText().textContent.includes("[object Object]"),
+		"英文界面不再显示中文 locale 摘要，也没有 map 对象");
+	ok(wall().querySelector("[data-mod-card-summary-toggle]") !== null, "英文全文仍需展开 → 声明式按钮继续有效");
+	ok(summaryText().style.maxHeight === "none" && wall().querySelector("[data-mod-card-summary-toggle]").getAttribute("aria-expanded") === "true",
+		"切换语言不丢失摘要展开状态（仍是展开的同一张卡）");
+	await switchLocale("zh");
+	ok(summaryText().textContent.includes("液态玻璃") && !summaryText().textContent.includes("shareable presets"), "切回中文立即恢复中文摘要");
+	// 非 zh/en 的界面语言：官方 fallback 链落到 en（不是回退到旧默认英文全文或中文）
+	await switchLocale("ja");
+	ok(summaryText().textContent.includes("shareable presets"), "无 ja 字典时按官方 fallback 落 en 摘要");
+	await switchLocale("en");
+	ok(summaryText().textContent === EN, "再次切到 en 仍逐字显示英文摘要");
+	ok(listCalls === beforeSwitch, "多次切换界面语言仍未重新调用 list()");
+	ok(c.querySelector(`[data-mod-card="${WALL}"]`).getAttribute("data-mod-card-count") === "2", "切换语言不改变卡片聚合计数 / bundle 仍是同一张卡");
+	await act(async () => { root.unmount(); });
 	c.remove();
 }
 

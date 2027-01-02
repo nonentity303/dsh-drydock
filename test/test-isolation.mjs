@@ -64,6 +64,11 @@ const HOST_ALLOWED_LOCAL = new Set([
 	// 1.3.2（P7）：桌面官方委托的回执翻译 —— 纯函数（ChangeResult / PluginUpdateResult → 客户端既有 item 形状），
 	// 无 import、无 I/O、无网络、无进程、无环境探测；真正的官方 manager 调用留在 host 的 desktop* 方法里。
 	"./dd13-desktop.mjs",
+	// 1.3.2（bundle 归属聚合修复）：从用户 bundle 的 package.json / bundle patch 读顶层 insert 行归属 ——
+	// 只读（node:fs readFileSync、yaml parseDocument），无网络、无进程、无写盘、无环境探测；
+	// 与 host 既有 resolveBundleExportsPatch / verifyProfileNow 同类的只读盘调用；解析失败返回 []（归属未知），
+	// host.snapshot 对整段 try/catch，失败只退回按 packageName 聚合。
+	"./bundle-owner-rows.mjs",
 ]);
 
 /** 桌面专用（或进程专用）模块：绝不允许进入网页宿主运行时。 */

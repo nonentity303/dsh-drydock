@@ -81,7 +81,7 @@ import { entryUrlOf, launcherPortFromEnv, lockPortOf, rescuePortFromEnv } from "
 import {
 	ENGINE_PORT, LAUNCHER_APP, bootWindowPlan, chdirStable, corsPreflightResponse, corsResponseHeaders, createSingleFlight, detectAvailableTerminals, engineHealth,
 	guardWriteRequest, isAlive, killTreeForce, launchViaCandidates, launcherHealth, looksLikeProfileDir, newApiToken, portOwner,
-	portOwnerProbe, probe, processImage, processImageProbe, readPidInfo, refreshEnginePid, resolveEngineCwd, startEngineWithQuarantine, stopEngine,
+	portOwnerProbe, probe, processCommandLine, processImage, processImageProbe, readPidInfo, refreshEnginePid, resolveEngineCwd, startEngineWithQuarantine, stopEngine,
 	readEngineLog,
 	validateCliValue, validateIntegerValue, validatePortValue, waitForEngine, writeOriginPolicyFromEnv
 } from "../lib/enginectl.mjs";
@@ -1020,6 +1020,40 @@ function acquireLock(lockPort) {
 	});
 }
 
+/**
+ * 判定一段进程命令行是不是**本端口、本 profile 的 open-boot 启动器**。
+ * 1.3.2 修（PID 复用误杀）：`.open-boot.pid` 只有 pid + app 标记，Windows 把旧 pid 复用给
+ * 一个普通的 node（例如 3080 的 dsh web）后，仅凭"映像是 node"就回收会打到别的进程。
+ * 必须同时看到 open-boot 脚本名 + `--port <本端口>` + 本 profile 路径（或 --profile-name 简写）。
+ * 纯函数，便于单测。
+ */
+function isOwnLauncherCommandLine(line, args) {
+	const text = String(line ?? "");
+	// 必须是命令行里的脚本路径段（`\bin\open-boot.mjs` / `bin/open-boot.mjs`），
+	// 不能只是别的文件名里恰好带了 open-boot 字样（例如 not-open-boot.mjs）。
+	if (!/(?:^|[\\/"\s])open-boot(?:\.mjs)?(?=["'\s]|$)/i.test(text)) return false;
+	const port = String(args?.port ?? "");
+	if (!port || !new RegExp(`--port(?:=|\\s+)${port}(?:\\s|$)`).test(text)) return false;
+	// 只认**参数值**，不能全命令行里 includes —— 安装形态的脚本路径本身就在 profile 目录里
+	// （`<profile>\node_modules\dsh-drydock\bin\open-boot.mjs`），那样 profile 校验会恒真。
+	const valueOf = (flag) => {
+		const m = new RegExp(`${flag}(?:=|\\s+)(?:"([^"]+)"|'([^']+)'|(\\S+))`).exec(text);
+		return m ? (m[1] ?? m[2] ?? m[3] ?? null) : null;
+	};
+	const profileArg = valueOf("--profile");
+	if (profileArg !== null) {
+		try {
+			const a = resolve(String(args?.profile ?? "")).replace(/\\/g, "/").toLowerCase();
+			const b = resolve(profileArg).replace(/\\/g, "/").toLowerCase();
+			return a !== "" && a === b;
+		} catch { return false; }
+	}
+	// 外置自启/快捷方式形态只写 `--profile-name <目录名>`（open-boot.mjs parseArgs 会展开）
+	const nameArg = valueOf("--profile-name");
+	if (nameArg === null) return false;
+	try { return nameArg.toLowerCase() === basename(String(args?.profile ?? "")).toLowerCase(); } catch { return false; }
+}
+
 /** 读启动器 pid 文件并做存活 + 身份校验（取不到可信 pid 返回 null）。 */
 function readLivePid(args) {
 	try {
@@ -1039,6 +1073,18 @@ function readLivePid(args) {
 		const image = processImage(pid);
 		if (image !== null && !/^node(\.exe)?$/.test(image)) {
 			supLog(args, `启动器 pid 文件里的 ${pid} 现在是 ${image}（不是 node），忽略以免误杀`);
+			return null;
+		}
+		// 1.3.2 修：映像是 node 只说明"能跑 JS"，不能证明它还是这个启动器（旧 pid 会被复用给
+		// dsh web 等别的 node 进程）——必须再验命令行：open-boot + 本端口 + 本 profile。
+		// 读不到命令行时也**不认领**：宁可不回收，也不把别人的进程当卡死启动器结束。
+		const cmd = processCommandLine(pid);
+		if (!cmd.ok) {
+			supLog(args, `无法确认 pid ${pid} 的命令行（${cmd.reason ?? "未知原因"}），不把它当启动器回收`);
+			return null;
+		}
+		if (!isOwnLauncherCommandLine(cmd.line, args)) {
+			supLog(args, `启动器 pid 文件里的 ${pid} 命令行不是本端口/本 profile 的 open-boot 启动器，忽略以免误杀`);
 			return null;
 		}
 		return pid;
@@ -4160,7 +4206,9 @@ function startServer(args) {
 	// 1.2.0 E3/E4：启动时只读探测一次外部备份能力（缺目录属正常：不报错、不 spawn）。探测结果只做展示，
 	// 恢复动作永远由用户点击触发、只拉起外部程序（不代理、不解析归档）。
 	const backup = detectBackupCapability();
-	const rescueCtx = { profile: args.profile, dsh: args.dsh, cwd: args.cwd, port: args.port, flight, backup };
+	// 1.3.2 修：救援口 /api/start 原本没带 waitMs，rescue-daemon 用 45s 默认值 —— 比首页 boot /
+	// 插件页 restart 的 90s（args.waitMs）短一半，慢启动（pnpm/依赖加载期）会被提前判失败。
+	const rescueCtx = { profile: args.profile, dsh: args.dsh, cwd: args.cwd, port: args.port, flight, backup, waitMs: args.waitMs };
 	// A2：演习上下文 = 同一份 ctx + 服务端事实 previewOnly（不从 URL/header 读取，前端 disabled 只是体验层）。
 	const previewCtx = { ...rescueCtx, previewOnly: true };
 	// A-04（P3 信息项）：无令牌 GET 的诊断响应不暴露本机布局 —— 字段名与诊断语义保留，绝对路径值统一换成占位符。
@@ -4643,5 +4691,7 @@ export {
 	prepareExternalRescue, syncExternalRescue, externalRootOf, externalProfileArg, cleanupExternalForProfile,
 	autostartTombstonePath, autostartMarkerPath, readAutostartMarker, writeAutostartMarker, readHealState, writeHealState,
 	// 1.2.0 E2 测试面：自启三项校验探针（真实注册表/进程探针；测试一律传 deps 覆盖）
-	probeAutostartForHeal
+	probeAutostartForHeal,
+	// 1.3.2 测试面：启动器 pid 归属必须验命令行（防 PID 复用把 dsh web 当卡死启动器结束）
+	readLivePid, isOwnLauncherCommandLine
 };

@@ -8,7 +8,7 @@
 
 ![dsh](https://img.shields.io/badge/dsh-0.1.7%20~%200.2.x%20%2B%200.3.0--rc.x-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![latest](https://img.shields.io/npm/v/dsh-drydock?label=latest&color=orange) ![desktop](https://img.shields.io/npm/v/dsh-drydock/desktop?label=desktop&color=blue) ![next](https://img.shields.io/npm/v/dsh-drydock/next?label=next&color=lightgrey) [![dsh-plugin](https://img.shields.io/badge/dsh-plugin-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
-**Current version: 1.3.2-rc.3** (published prerelease, npm `next`). Community plugin, not an official DSH package; npm: `dsh-drydock`. **The live badges are authoritative for channels** (`latest` = 1.3.1, `next` = 1.3.2-rc.3).
+**Current version: 1.3.2** (stable, published to `latest` on 2027-01-02, with DSH 0.3 desktop delegation, Web all-plugin cards / uninstall rehearsal and three P1 regression fixes; the preview channel remains `1.3.2-rc.3` and the legacy `desktop` channel is `1.2.3-desktop.1`; **the live badges are authoritative for channels**). Community plugin, not an official DSH package; npm: `dsh-drydock`.
 
 ## Capability overview
 
@@ -18,7 +18,7 @@ Start with the big picture, then dive into a task. Full capability details live 
 | --- | --- | --- |
 | **Standalone rescue toolchain** | The 3081 launcher / fallback page and 3082 backup daemon run independently of the engine, so you can diagnose, repair and start/stop even when it will not boot. | [RESCUE](docs/RESCUE.md) |
 | **Pre-update rehearsal** | Install and boot the target in an isolated environment first; update only if it passes and roll back on failure. **Not a sandbox: candidate code runs with your user privileges.** | [Self-update](docs/自更新.md) |
-| **Transactional uninstall / rollback / undo** | Preview impact and back up first; roll back automatically on failure. Undo from operation history, and save enablement sets as scenarios. | [USAGE](docs/USAGE.md) |
+| **Transactional uninstall / rollback / undo** | Preview impact, then rehearse the uninstall in an isolated environment; back up and roll back automatically on failure. Undo from operation history, and save enablement sets as scenarios. | [USAGE](docs/USAGE.md) |
 | **Update-source trust model + provenance** | Registry is authoritative; custom sources are fallback only. Plaintext sources are clearly marked. Download-folder installs must match the content digest and provenance. | [SECURITY](docs/SECURITY.md) |
 | **3081 fallback page + watchdog** | Toggle, update and uninstall with the engine down. Two failed health checks start it automatically; a manual stop is respected. | [USAGE](docs/USAGE.md) |
 | **Operations core** | `doctor` reports the host, compatibility gate and patches to replay; `verify` emits 30-day evidence. | [Compatibility gate](docs/兼容门禁-reviewed-hosts.md) · [Patch inventory](docs/补丁清点与升级.md) |
@@ -31,23 +31,23 @@ Start with the big picture, then dive into a task. Full capability details live 
 
 ```sh
 # Current stable; pinning the version avoids the 24-hour cool-down for a new release
-dsh plugin --profile web add dsh-drydock@1.3.1
+dsh plugin --profile web add dsh-drydock@1.3.2
 dsh web
 ```
 
-For the preview channel use `@next` (currently `1.3.2-rc.3`, published; you can also pin `@1.3.2-rc.3`).
+For the preview channel use `@next` (currently `1.3.2-rc.3`, published; you can also pin `@1.3.2-rc.3`). 1.3.2 is the current stable release; immediately after release, pin the version to avoid pnpm's 24-hour minimum-release-age cool-down.
 
 ### DSH Desktop
 
 Start DSH Desktop once so it initializes the desktop profile, then **fully quit from the tray**; use the CLI bundled with the desktop installation (the global `dsh` rejects `--profile desktop`), and reopen DSH Desktop after installation.
 
 ```powershell
-# DSH 0.3 Desktop uses next (1.3.2-rc.3) from npm today; adjust the first line to your install directory
+# DSH 0.3 Desktop uses stable 1.3.2, which includes official delegation; adjust the first line to your install directory
 $dshCli = "C:\dsh\resources\runtime\cli\bin\dsh.cmd"
-& $dshCli plugin --profile desktop add dsh-drydock@1.3.2-rc.3
+& $dshCli plugin --profile desktop add dsh-drydock@1.3.2
 ```
 
-**Pick the right package**: official desktop delegation starts in 1.3.2-rc.1. `latest` 1.3.1 is primarily verified for Web, and the legacy `desktop` channel (1.2.3-desktop.1) does not include DSH 0.3. Download the matching `.tgz` from [GitHub Releases](https://github.com/nonentity303/dsh-drydock/releases). See [Version adaptation](docs/版本适配.md) for the full table.
+**Pick the right package**: official desktop delegation starts in 1.3.2-rc.1 and stable 1.3.2 inherits it. The legacy `desktop` channel (1.2.3-desktop.1) does not include DSH 0.3. Download the matching `.tgz` from [GitHub Releases](https://github.com/nonentity303/dsh-drydock/releases). See [Version adaptation](docs/版本适配.md) for the full table.
 
 ## Documentation map
 

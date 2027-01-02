@@ -541,7 +541,7 @@ if (rescueChecks.length > 0) {
 console.log("RESCUE WIRE OK: full-namespace rpc calls, passthrough method");
 
 // ---- readme-intro 提取：标题/徽章/空行/链接/代码/截断 + 缓存 + zh 优先
-const { extractIntro, readmeIntro } = await import("../lib/readme-intro.js");
+const { extractIntro, extractIntroFull, readmeIntro, readmeIntroFull } = await import("../lib/readme-intro.js");
 const introChecks = [];
 const sample = [
 	"# dsh-market",
@@ -559,6 +559,9 @@ if (!extracted.startsWith("Visual plugin market inside DeepSeek Harness: browse,
 }
 const truncated = extractIntro("x\n\n" + "字".repeat(200));
 if (truncated.length > 84 || !truncated.endsWith("…")) introChecks.push(`extractIntro truncates to 80+ellipsis (got ${JSON.stringify(truncated)})`);
+const fullSentence = "字".repeat(200);
+if (extractIntroFull("x\n\n" + fullSentence) !== fullSentence) introChecks.push("extractIntroFull 不截断完整首句");
+if (!extractIntroFull(sample).endsWith("community plugins.") || extractIntroFull(sample).endsWith("…")) introChecks.push("extractIntroFull 保留完整英文首句");
 if (extractIntro("# only a title\n\n") !== null) introChecks.push("extractIntro returns null when only titles");
 if (extractIntro("") !== null) introChecks.push("extractIntro returns null for empty");
 const zhSample = "# demo\n\n中文简介：这是一个演示插件，用于测试。\n\n## Install";
@@ -577,14 +580,17 @@ const { join: joinPath } = await import("node:path");
 const tmp = mkdtempSync(joinPath(tmpdir(), "pm-intro-"));
 const pkgDir = joinPath(tmp, "node_modules", "demo-mod");
 mkdirSync(pkgDir, { recursive: true });
-writeFileSync(joinPath(pkgDir, "package.json"), JSON.stringify({ name: "demo-mod", description: "package desc fallback" }), "utf8");
+const longPkgDesc = "package desc fallback " + "很长的插件说明".repeat(20);
+writeFileSync(joinPath(pkgDir, "package.json"), JSON.stringify({ name: "demo-mod", description: longPkgDesc }), "utf8");
 const nmRoot = joinPath(tmp, "node_modules");
 const viaPkg = readmeIntro("demo-mod", [nmRoot]);
-if (viaPkg !== "package desc fallback") introChecks.push(`readmeIntro uses package.json description (got ${JSON.stringify(viaPkg)})`);
+if (viaPkg !== `${longPkgDesc.slice(0, 80)}…`) introChecks.push(`readmeIntro uses package.json description (truncated to 80+ellipsis) (got ${JSON.stringify(viaPkg)})`);
+if (readmeIntroFull("demo-mod", [nmRoot]) !== longPkgDesc) introChecks.push("readmeIntroFull returns the untruncated package.json description");
 writeFileSync(joinPath(pkgDir, "README.md"), "# demo\n\nEnglish first paragraph about the plugin.\n", "utf8");
 writeFileSync(joinPath(pkgDir, "README.zh.md"), "# demo\n\n中文第一段简介。\n", "utf8");
 const viaZh = readmeIntro("demo-mod", [nmRoot]);
 if (viaZh !== "中文第一段简介。") introChecks.push(`readmeIntro prefers README.zh.md (got ${JSON.stringify(viaZh)})`);
+if (readmeIntroFull("demo-mod", [nmRoot]) !== "中文第一段简介。") introChecks.push("readmeIntroFull shares the README.zh.md priority");
 const missing = readmeIntro("no-such-pkg", [nmRoot]);
 if (missing !== null) introChecks.push(`readmeIntro returns null for missing pkg (got ${JSON.stringify(missing)})`);
 if (introChecks.length > 0) {
