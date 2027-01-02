@@ -10,6 +10,8 @@
 
 **Current version: 1.3.2** (stable, published to `latest` on 2027-01-02, with DSH 0.3 desktop delegation, Web all-plugin cards / uninstall rehearsal and three P1 regression fixes; the preview channel remains `1.3.2-rc.3` and the legacy `desktop` channel is `1.2.3-desktop.1`; **the live badges are authoritative for channels**). Community plugin, not an official DSH package; npm: `dsh-drydock`.
 
+![DSH Web All-plugins page: an expanded drydock card showing its summary, entries, update source and uninstall action](https://raw.githubusercontent.com/nonentity303/dsh-drydock/master/assets/readme/all-plugins-en.png)
+<sub>**Figure** · Captured on an isolated engine (DSH Web + drydock 1.3.2, liquid-glass theme, no wallpaper): the All-plugins page groups user plugins into one card per bundle; expanding the drydock card shows its summary, entries, per-bundle update source and Uninstall. Source: `assets/readme/all-plugins-en.png`.</sub>
 ## Capability overview
 
 Start with the big picture, then dive into a task. Full capability details live in [docs/能力总览.md](docs/能力总览.md) (Chinese).
@@ -34,7 +36,6 @@ Start with the big picture, then dive into a task. Full capability details live 
 dsh plugin --profile web add dsh-drydock@1.3.2
 dsh web
 ```
-
 For the preview channel use `@next` (currently `1.3.2-rc.3`, published; you can also pin `@1.3.2-rc.3`). 1.3.2 is the current stable release; immediately after release, pin the version to avoid pnpm's 24-hour minimum-release-age cool-down.
 
 ### DSH Desktop
@@ -77,8 +78,7 @@ For version changes see [CHANGELOG](CHANGELOG.md) and the [per-release notes](do
 ## Platform and requirements
 
 - **Systems**: Windows 10/11 tested; macOS / Linux have experimental Node-layer CI only; global root paths and autostart are untested.
-- **Runtime**: Node ≥ 22.12 (24.x recommended; DSH 0.3 itself requires `^24.22.3 || >=26.13.1`) + pnpm. For supported DSH ranges see [COMPATIBILITY](docs/COMPATIBILITY.md).
-- **Ports** (loopback only): `3080` engine, `3081` launcher, `3082` backup rescue, `4081` supervisor lock.
+- **Runtime**: Node ≥ 22.12 (24.x recommended; DSH 0.3 itself requires `^24.22.3 || >=26.13.1`) + pnpm. For supported DSH ranges see [COMPATIBILITY](docs/COMPATIBILITY.md). **Ports** (loopback only): `3080` engine, `3081` launcher, `3082` backup rescue, `4081` supervisor lock.
 
 ## License
 
