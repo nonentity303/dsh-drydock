@@ -55,10 +55,14 @@ function portOpen(port) {
 }
 
 // ── ① 纯函数：命令行身份 ──────────────────────────────────────────────────────
-const PROFILE = "C:\\Users\\demo\\.dsh\\profiles\\web";
+const WINDOWS = process.platform === "win32";
+// 身份函数用宿主 path 规则解析真实 profile；POSIX CI 上不能拿 Windows 反斜杠串充当本机路径。
+const PROFILE = WINDOWS ? "C:\\Users\\demo\\.dsh\\profiles\\web" : "/home/runner/.dsh/profiles/web";
 const A = { profile: PROFILE, port: 3081 };
-const NODE = '"C:\\Program Files\\nodejs\\node.exe"';
-const LAUNCHER = `${NODE} "C:\\Users\\demo\\.dsh\\profiles\\web\\node_modules\\dsh-drydock\\bin\\open-boot.mjs"`;
+const NODE = WINDOWS ? '"C:\\Program Files\\nodejs\\node.exe"' : '"/usr/bin/node"';
+const LAUNCHER = WINDOWS
+	? `${NODE} "C:\\Users\\demo\\.dsh\\profiles\\web\\node_modules\\dsh-drydock\\bin\\open-boot.mjs"`
+	: `${NODE} "${PROFILE}/node_modules/dsh-drydock/bin/open-boot.mjs"`;
 
 check("isOwnLauncherCommandLine：真启动器（完整 --profile）→ true", () => {
 	eq(openBoot.isOwnLauncherCommandLine(`${LAUNCHER} --profile "${PROFILE}" --port 3081 --dsh dsh`, A), true, "launcher");
