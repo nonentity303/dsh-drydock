@@ -10,6 +10,8 @@
 
 **本页对应版本：1.3.2**（正式版，2027-01-02 发布到 `latest`；包含桌面 0.3 委托、Web 全部插件卡片 / 卸载预演与三项 P1 回归修复。预发布通道仍为 `1.3.2-rc.3`，旧 `desktop` 通道为 `1.2.3-desktop.1`；线上实际状态以三个实时徽章为准）。社区插件，非 DSH 官方包；npm 包名 `dsh-drydock`。
 
+![DSH Web 全部插件页：drydock 卡片展开后可见摘要、条目、更新源与卸载入口](https://raw.githubusercontent.com/nonentity303/dsh-drydock/master/assets/readme/all-plugins-zh.png)
+<sub>**图** · 隔离引擎实拍（DSH Web + drydock 1.3.2，液态玻璃主题、无壁纸）：全部插件页按组合包聚合为卡片，展开 drydock 卡片可见摘要、条目、自选更新源与「卸载」。图源：`assets/readme/all-plugins-zh.png`。</sub>
 ## 能力总览
 
 先看全貌，再按需要往下读。每条能力的完整说明在 [docs/能力总览.md](docs/能力总览.md)。
@@ -34,7 +36,6 @@
 dsh plugin --profile web add dsh-drydock@1.3.2
 dsh web
 ```
-
 想试预发布，用 `@next`（当前 `1.3.2-rc.3`，已发布；也可显式写 `@1.3.2-rc.3`）。1.3.2 是当前正式版；刚发布时可用显式版本号避开 pnpm 的 24 小时新版本冷静期。
 
 ### DSH Desktop
@@ -82,5 +83,4 @@ $dshCli = "C:\dsh\resources\runtime\cli\bin\dsh.cmd"
 
 ## 许可证
 
-MIT。补丁持久化机制借鉴 [hrhgit/deepseek-harness-plugin-manager](https://github.com/hrhgit/deepseek-harness-plugin-manager)（MIT）。
-English: [README.en.md](README.en.md)。
+MIT。补丁持久化机制借鉴 [hrhgit/deepseek-harness-plugin-manager](https://github.com/hrhgit/deepseek-harness-plugin-manager)（MIT）。English: [README.en.md](README.en.md)。

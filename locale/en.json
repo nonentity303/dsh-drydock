@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH engine drydock",
+    "description": "The engine's spare drydock: dock when it stalls, repair when it breaks, roll back when a change goes wrong. The official plugin page gets plugins in; drydock handles what happens afterwards: grouped plugin switches, rehearsal in isolation before updates, transactional uninstall with rollback and undo, and a 3081 fallback page plus 3082 backup daemon that still work when the engine will not boot.",
+    "detail": "assets/readme/plugin-detail.en.md"
+  }
+}
